@@ -570,8 +570,12 @@ class ConcurrencyAndRaceTest {
     void businessFaultInjectionRollbackOnIncidentUpdateAndAudit() {
         // Chuẩn bị đơn hoàn tất và tạo hồ sơ sự cố
         String bookingId = "test-incident-rb-" + System.currentTimeMillis();
-        Instant tStart = Instant.now().minus(Duration.ofDays(3));
-        Instant tEnd = Instant.now().minus(Duration.ofDays(1));
+        // R1: IncidentService checks custody against the shared test clock, which other tests in this class leave at
+        // fixed dates. Pin it here and derive every time from it, so the case no longer depends on the real date or test order.
+        Instant now = Instant.parse("2026-12-15T08:00:00Z");
+        clock.value = now;
+        Instant tStart = now.minus(Duration.ofDays(3));
+        Instant tEnd = now.minus(Duration.ofDays(1));
 
         jdbc.update("insert into bookings(id,user_id,vehicle_id,customer_name,vehicle_name,pickup_branch_id,return_branch_id,actual_return_branch_id,pickup_name,return_name,start_at,end_at,expires_at,daily_price,rental_days,rental_total,one_way_fee,total,status,policy_version,created_at,version) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             bookingId, "demo-user", "v3", "User", "Veh", "dn", "dn", "dn", "DN", "DN",
