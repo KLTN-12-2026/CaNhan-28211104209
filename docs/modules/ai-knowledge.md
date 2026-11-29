@@ -5,6 +5,7 @@ Trợ lý chỉ được trả lời câu hỏi về dịch vụ KDrive từ cá
 ## Cấu trúc
 
 - `version`, `approvedOn` (YYYY-MM-DD): phiên bản và ngày duyệt. Backend tính thêm SHA-256 của file để truy vết câu trả lời theo đúng nội dung đã nạp.
+- `answersUnchangedSince` (tùy chọn): phiên bản gần nhất có cùng nội dung `answer`, khi lần đổi chỉ thêm câu hỏi mẫu. Backend không dùng trường này; công cụ chấm điểm chat chấp nhận bộ câu hỏi đánh giá viết cho phiên bản đó. Đổi bất kỳ `answer` nào thì bỏ hoặc cập nhật trường này.
 - `hotline`: `number` (chỉ chữ số) và `sample`. Khi `sample` là true, mọi câu trả lời nhắc số này phải ghi rõ là số mẫu.
 - `fallbackReply`: câu trả lời khi kho không có thông tin cho câu hỏi.
 - `entries`: mỗi mục có `id` dạng `K-[A-H]NN` (không trùng, chữ cái khớp `group`), `kind` (`ANSWER` hoặc `REFUSAL` cho câu ngoài phạm vi), `status` (`APPROVED` hoặc `DRAFT`), `experimental`, `questions` (câu hỏi mẫu dùng để tìm mục, không phải nội dung trả lời), `answer` (tối đa 1200 ký tự) và `sources`.
@@ -15,7 +16,7 @@ Chỉ mục `APPROVED` được nạp; mục `DRAFT` bị bỏ qua. Trạng thá
 
 A. Giới thiệu và cách dùng trợ lý · B. Đặt xe và giá · C. Giấy phép lái xe · D. Nhận và trả xe · E. Hủy đơn · F. Sau chuyến đi · G. Ngoài phạm vi · H. Chính sách bổ sung.
 
-Các mục `experimental` (cọc giữ chỗ, chính sách trả xe, hoàn tiền) mô tả chính sách đang thử nghiệm, chỉ áp dụng khi cấu hình tương ứng được bật. Nhóm H là chính sách mô tả; hệ thống chưa tự kiểm tra hoặc tính tiền các nội dung này. Giá, phí tuyến và danh sách chi nhánh không được ghi cứng trong kho; trợ lý lấy từ backend tại thời điểm hỏi.
+Các mục `experimental` (cọc giữ chỗ, chính sách trả xe, hoàn tiền) mô tả chính sách đang thử nghiệm, chỉ áp dụng khi cấu hình tương ứng được bật. Nhóm H là chính sách mô tả; hệ thống chưa tự kiểm tra hoặc tính tiền các nội dung này. Giá, phí tuyến và danh sách chi nhánh không được ghi cứng trong kho. Câu hỏi đáp không nêu các con số này; chỉ thẻ xe ở lượt tìm xe có tổng tiền, do backend tính tại thời điểm hỏi.
 
 ## Sửa kho
 

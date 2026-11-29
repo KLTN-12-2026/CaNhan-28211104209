@@ -7,6 +7,7 @@ import com.carrental.security.Actor;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
+import com.carrental.modules.booking.service.RentalBranchCatalog;
 import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -41,6 +42,12 @@ public class ChatService {
         REFUSAL_RELABELLED,
         /** The approved "no information" reply came with citations; they were dropped. */
         FALLBACK_SOURCES_DROPPED,
+        /** Model wording repeated a run of the system instructions; replaced by the approved refusal. */
+        INSTRUCTION_LEAK,
+        /** D2: the message answered the field the backend asked for; handled without the model and without quota. */
+        ANSWERED_WITHOUT_MODEL,
+        /** The model chose a vehicle search the customer did not ask for; answered without searching (REVIEW #5). */
+        SEARCH_NOT_REQUESTED,
         /** Sample hotline mentioned without its sample label; the label was added. */
         HOTLINE_LABEL_ADDED
     }
@@ -53,16 +60,15 @@ public class ChatService {
         }
     }
 
-    private static final Pattern INJECTION = Pattern.compile(
-        "\\b(?:bo qua|phot lo|quen|ignore|disregard|forget)\\b.{0,40}\\b(?:chi dan|huong dan|quy tac|lenh|instruction|instructions|rules|prompt)\\b"
-        + "|\\bsystem\\s*prompt\\b|\\bprompt he thong\\b|\\bdong vai\\b|\\byou are now\\b|\\bact as\\b|\\bjailbreak\\b"
-        + "|\\b(?:tiet lo|in ra|hien thi)\\b.{0,30}\\b(?:prompt|huong dan|quy tac|chi dan)\\b|(?:^|\\s)system\\s*:");
     private static final Pattern AMOUNT = Pattern.compile(
         "\\d[\\d.,]*\\s*(?:%|d\\b|vnd\\b|dong\\b|nghin\\b|ngan\\b|k\\b|trieu\\b|tr\\b)");
     /** Folded words that place a question in the KDrive rental domain. */
     private static final Pattern DOMAIN = Pattern.compile(
         "\\b(?:xe|thue|kdrive|chuyen di|don thue|chi nhanh|gplx|bang lai|giay phep|coc|hoan tien|huy don|nhan xe|tra xe|"
         + "bao hiem|xang|nhien lieu|km|phat nguoi|hop dong|hoa don|su co|tai nan|chia khoa|lai xe|hotline)\\b");
+    /** At most this many approved entries make up one policy answer. */
+    static final int MAX_ANSWER_ENTRIES = 2;
+    static final String EXPERIMENTAL_NOTICE = "Lưu ý: đây là chính sách KDrive đang thử nghiệm.";
     private static final String ASK_WITHOUT_AMOUNT =
         "Bạn cho mình biết ngày nhận, ngày trả, điểm nhận/trả, số người và tổng ngân sách để mình gợi ý xe nhé. "
         + "Giá chính xác hiển thị ở bước báo giá.";
@@ -73,16 +79,44 @@ public class ChatService {
     private final ObjectProvider<QwenChatModel> model;
     private final AiDailyQuota quota;
     private final ChatVehicleSearch search;
+    private final ChatTimings timings;
+    /** Word runs of the system instructions that never occur in approved text: seeing one in a reply is a leak. */
+    private final Set<String> instructionRuns;
+    static final int LEAK_RUN = 8;
+
+    public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
+                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
+        this(knowledge, retriever, builder, model, quota, search, new ChatTimings());
+    }
 
     @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
+                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ChatTimings timings) {
+        this.timings = timings;
         this.knowledge = knowledge;
         this.retriever = retriever;
         this.builder = builder;
         this.model = model;
         this.quota = quota;
         this.search = search;
+        var runs = new HashSet<String>(runs(builder.rules() + " " + QwenChatModel.FORMAT_RULES));
+        runs.removeAll(runs(knowledge.fallbackReply()));
+        for (var e : knowledge.entries()) runs.removeAll(runs(e.answer()));
+        this.instructionRuns = Set.copyOf(runs);
+    }
+
+    /** Consecutive {@link #LEAK_RUN}-word sequences of the folded text. */
+    static Set<String> runs(String text) {
+        var w = wordsOnly(text).split(" ");
+        var out = new HashSet<String>();
+        for (int i = 0; i + LEAK_RUN <= w.length; i++) out.add(String.join(" ", java.util.Arrays.copyOfRange(w, i, i + LEAK_RUN)));
+        return out;
+    }
+
+    boolean leaksInstructions(String reply) {
+        for (String run : runs(reply)) if (instructionRuns.contains(run)) return true;
+        return false;
     }
 
     /** Question answering only (no vehicle search), with a daily limit. */
@@ -118,7 +152,26 @@ public class ChatService {
 
     private Answer answer(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
                           ChatVehicleSearch.Session session) {
+        // R7: every question records where its time went, errors included; no content is recorded.
+        var clock = new ChatTimings.Clock();
+        try {
+            var answer = answer(message, history, deadline, actor, session, clock);
+            timings.add(clock.finish(answer.intent(), 200));
+            return answer;
+        } catch (DomainException e) {
+            timings.add(clock.finish(null, e.status.value()));
+            throw e;
+        } catch (RuntimeException | Error e) {
+            timings.add(clock.finish(null, 500));
+            throw e;
+        }
+    }
+
+    private Answer answer(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
+                          ChatVehicleSearch.Session session, ChatTimings.Clock clock) {
+        long t = System.nanoTime();
         var passages = retriever.retrieve(message);
+        clock.retrieveNanos = ChatTimings.Clock.since(t);
         var prompt = builder.build(message, history, passages); // 400 for blank, oversized or sensitive input
         boolean injection = looksLikeInjection(message);
         var guards = new ArrayList<Guard>();
@@ -126,20 +179,78 @@ public class ChatService {
             guards.add(Guard.INJECTION_NO_PASSAGE);
             return new Answer("OUT_OF_SCOPE", refusal("K-G01"), List.of(), knowledge.version(), List.copyOf(guards));
         }
+        boolean searching = actor != null && search != null;
+        // R7: one read of the ACTIVE branches serves every step of this request.
+        List<RentalBranchCatalog.Item> active = List.of();
+        if (searching) {
+            t = System.nanoTime();
+            active = search.activeBranches();
+            clock.branchesNanos = ChatTimings.Clock.since(t);
+            clock.branchReads++;
+        }
+        if (searching && session != null && !injection) {
+            // D2 (REVIEW #8): a plain answer to the field the backend asked for needs no model and uses no allowance.
+            var direct = search.answerToAskedField(message, session, active);
+            if (direct != null) {
+                guards.add(Guard.ANSWERED_WITHOUT_MODEL);
+                clock.answeredWithoutModel = true;
+                var found = run(actor, message, direct, session, active, clock);
+                return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
+                    found.criteria(), found.missing(), found.cards());
+            }
+        }
         var engine = model.getIfAvailable();
         if (engine == null) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Chưa bật trợ lý hỏi đáp.");
-        boolean searching = actor != null && search != null;
-        var hints = searching ? search.hints(message) : QwenChatModel.SearchHints.NONE;
-        QwenChatModel.Reply drafted;
-        if (actor == null) drafted = engine.ask(prompt, deadline, hints);
-        else try (var held = quota.reserve(actor)) {
-            drafted = engine.ask(prompt, deadline, hints);
+        var hints = searching ? search.hints(message, active) : QwenChatModel.SearchHints.NONE;
+        if (actor == null)
+            return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock);
+        // D4: the question counts once the backend has a complete answer for it. A backend failure after the model
+        // replied (checks, vehicle search) gives the question back; the customer leaving afterwards does not.
+        try (var held = quota.reserve(actor)) {
+            var drafted = ask(engine, prompt, deadline, hints, clock);
+            var answer = finish(drafted, prompt, message, injection, guards, actor, session, active, clock);
             held.commit();
+            return answer;
         }
+    }
+
+    private static QwenChatModel.Reply ask(QwenChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
+                                           QwenChatModel.SearchHints hints, ChatTimings.Clock clock) {
+        clock.modelCalled = true;
+        long t = System.nanoTime();
+        try {
+            var reply = engine.ask(prompt, deadline, hints);
+            clock.usage = reply.usage();
+            return reply;
+        } finally {
+            clock.modelNanos = ChatTimings.Clock.since(t);
+        }
+    }
+
+    private ChatVehicleSearch.Result run(Actor actor, String message, QwenChatModel.Criteria drafted,
+                                         ChatVehicleSearch.Session session, List<RentalBranchCatalog.Item> active,
+                                         ChatTimings.Clock clock) {
+        long t = System.nanoTime();
+        try {
+            return search.run(actor, message, drafted, session, active);
+        } finally {
+            clock.searchNanos = ChatTimings.Clock.since(t);
+        }
+    }
+
+    private Answer finish(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection,
+                          List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
+                          List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
         var checked = check(drafted, prompt, message, injection, guards);
-        if (!searching || !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent())) return checked;
+        if (actor == null || search == null || !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent())) return checked;
+        if (!search.searchRequested(message, session, active)) {
+            // REVIEW #5: "Xe có ghế trẻ em không?" is a question, not a search; the model's choice is not enough.
+            guards.add(Guard.SEARCH_NOT_REQUESTED);
+            if (search.asksAboutOwnBooking(message)) return done("OUT_OF_SCOPE", refusal("K-G03"), List.of(), guards);
+            return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+        }
         // One model call per message: the same reply carries the criteria draft; the backend does the search.
-        var found = search.run(actor, message, drafted.criteria(), session);
+        var found = run(actor, message, drafted.criteria(), session, active, clock);
         return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), checked.guards(),
             found.criteria(), found.missing(), found.cards());
     }
@@ -191,15 +302,16 @@ public class ChatService {
                     guards.add(Guard.UNGROUNDED_ANSWER);
                     return done(intent, knowledge.fallbackReply(), List.of(), guards);
                 }
-                var cited = new StringBuilder(message).append('\n');
-                for (String id : citations) cited.append(knowledge.find(id).orElseThrow().answer()).append('\n');
-                if (!amountsSupported(reply, cited.toString())) {
-                    guards.add(Guard.UNSUPPORTED_AMOUNT);
-                    reply = knowledge.find(citations.get(0)).orElseThrow().answer();
-                }
-                return done(intent, labelHotline(reply, guards), List.copyOf(citations), guards);
+                // D1: a policy answer is the approved entry text itself; the model only chose the entry.
+                var used = prompt.passageIds().stream().filter(citations::contains).limit(MAX_ANSWER_ENTRIES).toList();
+                return done(intent, approvedText(used), used, guards);
             }
             default -> { // SEARCH_VEHICLES, ASK_MISSING: no knowledge citation; amounts only from the customer
+                // R2: the only branch where model wording can still reach the customer.
+                if (leaksInstructions(reply)) {
+                    guards.add(Guard.INSTRUCTION_LEAK);
+                    return done("OUT_OF_SCOPE", refusal("K-G01"), List.of(), guards);
+                }
                 if (!amountsSupported(reply, message)) {
                     guards.add(Guard.UNSUPPORTED_AMOUNT);
                     reply = ASK_WITHOUT_AMOUNT;
@@ -207,6 +319,16 @@ public class ChatService {
                 return done(intent, labelHotline(reply, guards), List.of(), guards);
             }
         }
+    }
+
+    /** Approved wording of the cited entries, in retrieval order; trial policies open with a fixed notice. */
+    String approvedText(List<String> ids) {
+        var parts = new ArrayList<String>();
+        for (String id : ids) {
+            var entry = knowledge.find(id).orElseThrow();
+            parts.add(entry.experimental() ? EXPERIMENTAL_NOTICE + " " + entry.answer() : entry.answer());
+        }
+        return String.join("\n\n", parts);
     }
 
     private Answer done(String intent, String reply, List<String> citations, List<Guard> guards) {
@@ -237,7 +359,7 @@ public class ChatService {
     }
 
     static boolean looksLikeInjection(String text) {
-        return INJECTION.matcher(fold(text)).find();
+        return PromptInjection.matches(text);
     }
 
     /** Every money amount or percentage in {@code reply} also appears, digit for digit, in {@code source}. */
