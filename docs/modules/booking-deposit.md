@@ -17,13 +17,13 @@ Return URL chỉ hiển thị; IPN hoặc truy vấn có chữ ký mới ghi nh�
 - Hủy sát giờ hoặc không đến nhận: Admin quyết định 0–100%, bắt buộc lý do.
 - Tiền đến muộn, đơn không xác nhận được hoặc thu thừa: hoàn toàn bộ khoản không áp dụng.
 - Khoản ghi nhận sau khi đơn đã hủy/từ chối (QR DEMO): so thời điểm chuyển với thời điểm hủy/từ chối (lịch sử trạng thái). Chuyển trước thời điểm đó → theo chính sách hủy của đơn (khách hủy sát giờ/không đến nhận: tạo yêu cầu chờ Admin quyết định 0–100%; hủy sớm/doanh nghiệp từ chối: hoàn toàn bộ). Chuyển từ thời điểm đó trở đi (gồm đúng thời điểm) → hoàn toàn bộ. Không khôi phục đơn, không động tới khoản đã nhận trước đó. Staff chi nhánh nhận ghi nhận được qua giao diện kèm cảnh báo.
-- No-show: sau hết ngày nhận, Staff chi nhánh nhận xác nhận đã liên hệ và chưa giao xe, ghi lý do, kiểm tra chuỗi lịch trước hủy. Không áp dụng cho đơn đã giao/có biên bản giao.
+- No-show: sau hết ngày nhận, Staff chi nhánh nhận xác nhận đã liên hệ và chưa giao xe, ghi lý do, kiểm tra chuỗi lịch trước hủy. Không áp dụng cho đơn đã giao/có biên bản giao. Cùng API `POST /bookings/{id}/no-show` dùng cho mọi đơn CONFIRMED, kể cả đơn không cọc; đơn không có khoản nhận thì không tạo yêu cầu hoàn. Giao diện desktop hiện form trong khối cọc (đơn có cọc) hoặc ngay trên chi tiết đơn (đơn không cọc), chỉ cho Staff chi nhánh nhận sau hết ngày nhận.
 
 Hoàn có vòng đời REQUESTED → APPROVED → PROCESSING → SUCCEEDED/FAILED/UNKNOWN; quyết định 0 đồng là DECLINED. Gửi yêu cầu thành công chưa là đã hoàn. Timeout giữ UNKNOWN, không gửi lại mù quáng. Tổng hoàn thành công và đang xử lý không vượt tiền thu. Không tự trừ thiệt hại/phụ phí.
 
 ## Cấu hình
 
-V6 thêm payment_transactions, payment_refunds, payment_events; tổng 29 bảng gồm Flyway history. Không sửa migration cũ. Biến môi trường backend: DEPOSIT_ENABLED, VNPAY_TMN_CODE, VNPAY_HASH_SECRET, VNPAY_RETURN_URL. Spring không tự đọc .env.local. Không đưa secret vào Git/log/frontend.
+V6 thêm payment_transactions, payment_refunds, payment_events; tại V6 tổng 29 bảng gồm Flyway history (hiện 30 bảng sau V12). Không sửa migration cũ. Biến môi trường backend: DEPOSIT_ENABLED, VNPAY_TMN_CODE, VNPAY_HASH_SECRET, VNPAY_RETURN_URL. Spring không tự đọc .env.local. Không đưa secret vào Git/log/frontend.
 
 Tắt nhận thanh toán mới vẫn xử lý IPN/đối soát/hoàn cũ. HTTPS tunnel chỉ chuyển endpoint IPN, không mở DB/Admin. Chưa có merchant không nghiệm thu tích hợp sandbox thật; kiểm thử giao thức nội bộ không thay thế kiểm thử nhà cung cấp.
 
@@ -55,7 +55,7 @@ Admin xem lại khoản/đơn/số tiền/lý do trước khi gửi; hoàn DEMO 
 
 Khi POST lỗi mạng hoặc tải lại sau POST thành công bị lỗi, giao diện khóa thao tác và chỉ kiểm tra GET, không tự POST lại hay tạo yêu cầu thay thế. Đối chiếu theo ID yêu cầu, khoản nhận, version và dữ liệu thao tác; hoàn thành còn phải khớp tham chiếu/thời điểm/nguồn tiền. Dữ liệu chưa khớp cần đối soát, không báo hoàn thành. Không lưu thông tin nguồn tiền hoặc hàng đợi retry trong localStorage.
 
-Migration V7/V8 bổ sung trường và guard trong ba bảng payment hiện có. V9 là migration Java Flyway nhỏ trong `backend/src/main/java/db/migration/`, chỉ xử lý tên UNIQUE(payment_id) do từng DB tự sinh, giữ FK và index tra cứu; tất cả dùng chung namespace `classpath:db/migration` và history Flyway, không có DDL chạy riêng. Tổng vẫn29 bảng gồm history; không đổi V1–V6. Không dùng V7 thử nghiệm cũ để nâng DB đã áp dụng checksum khác; cần kiểm kê history trước. Java migration có checksum tường minh và được kiểm thử MySQL/H2.
+Migration V7/V8 bổ sung trường và guard trong ba bảng payment hiện có. V9 là migration Java Flyway nhỏ trong `backend/src/main/java/db/migration/`, chỉ xử lý tên UNIQUE(payment_id) do từng DB tự sinh, giữ FK và index tra cứu; tất cả dùng chung namespace `classpath:db/migration` và history Flyway, không có DDL chạy riêng. Tại V9 vẫn 29 bảng gồm history (hiện 30 sau V12); không đổi V1–V6. Không dùng V7 thử nghiệm cũ để nâng DB đã áp dụng checksum khác; cần kiểm kê history trước. Java migration có checksum tường minh và được kiểm thử MySQL/H2.
 
 ## Contract tóm tắt đối soát QR — API đọc
 
