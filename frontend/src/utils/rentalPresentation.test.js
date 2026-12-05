@@ -38,15 +38,16 @@ test('New booking uses explicit dates and invalidates quote after changing retur
  const c=await mount('/user/bookings/new?vehicleId=v1&start=2030-11-01&end=2030-11-05&pickupBranchId=dn&returnBranchId=hn');assert.equal(c.querySelector('input[type="datetime-local"]'),null);assert.deepEqual([...c.querySelectorAll('input[type="date"]')].map(i=>i.value),['2030-11-01','2030-11-05']);
  await act(async()=>c.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));assert.equal(payload.pickupDate,'2030-11-01');assert.equal(payload.returnDate,'2030-11-05');assert.equal(payload.startAt,undefined);assert.equal(payload.endAt,undefined);assert.match(c.textContent,/2.675.000/);await change(c.querySelectorAll('input[type="date"]')[1],'2030-11-06');assert.equal(c.querySelector('section[aria-label="Báo giá chuyến đi"]'),null);
 });
+async function readings(c,fuel='6',km='12000'){const sel=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Mức nhiên liệu'))?.querySelector('select');const inp=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Số km trên đồng hồ'))?.querySelector('input');assert.ok(sel&&inp,'readings fields');await change(sel,fuel);await change(inp,km);}
 test('Staff handover keeps required checks, reports success after API acceptance and opens delivered group',async()=>{
  let posted,delivered=false;const active={...booking,startAt:new Date(Date.now()-60000).toISOString(),endAt:new Date(Date.now()+86400000).toISOString()};
  handler=q=>{if(q.url==='/me/branches')return ['dn'];if(q.method==='post'&&q.url.includes('/actions')){posted=JSON.parse(q.data);delivered=true;return {};}if(q.url==='/bookings/'+id)return {...defaults(q),booking:{...active,status:delivered?'IN_PROGRESS':'CONFIRMED'}};return defaults(q);};
  const c=await mount('/staff/bookings/'+id,'staff');await change(c.querySelector('select'),'IN_PROGRESS');const condition=c.querySelector('textarea'),license=c.querySelector('input[type="checkbox"]');assert.equal(condition.required,true);assert.equal(license.required,true);assert.equal(condition.checkValidity(),false);assert.equal(license.checked,false);assert.equal(posted,undefined);
- await change(condition,'Xe nguyên trạng, đủ phụ kiện');await act(async()=>license.click());await act(async()=>button(c,'Bàn giao xe').click());assert.equal(posted.next,'IN_PROGRESS');assert.equal(posted.licenseChecked,true);assert.equal(posted.condition,'Xe nguyên trạng, đủ phụ kiện');assert.equal(posted.version,7);assert.match(c.textContent,/Đã bàn giao xe thành công — đơn chuyển sang Đang thuê/);assert.match(c.textContent,/Hiện tại: Đang thuê/);assert.equal([...c.querySelectorAll('a')].find(a=>a.textContent==='Xem danh sách Đã bàn giao').getAttribute('href'),'/staff/handover?group=delivered');assert.equal(c.querySelector('option[value="IN_PROGRESS"]'),null);
+ await change(condition,'Xe nguyên trạng, đủ phụ kiện');await act(async()=>license.click());await act(async()=>button(c,'Bàn giao xe').click());assert.equal(posted,undefined,'L5: no handover without readings');{const fuel=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Mức nhiên liệu')).querySelector('select');assert.equal(fuel.required,true);assert.equal(fuel.checkValidity(),false);}await readings(c);await act(async()=>button(c,'Bàn giao xe').click());assert.equal(posted.next,'IN_PROGRESS');assert.equal(posted.fuelLevel,6);assert.equal(posted.odometerKm,12000);assert.equal(posted.licenseChecked,true);assert.equal(posted.condition,'Xe nguyên trạng, đủ phụ kiện');assert.equal(posted.version,7);assert.match(c.textContent,/Đã bàn giao xe thành công — đơn chuyển sang Đang thuê/);assert.match(c.textContent,/Hiện tại: Đang thuê/);assert.equal([...c.querySelectorAll('a')].find(a=>a.textContent==='Xem danh sách Đã bàn giao').getAttribute('href'),'/staff/handover?group=delivered');assert.equal(c.querySelector('option[value="IN_PROGRESS"]'),null);
 });
 test('Rejected handover never reports success or changes the displayed confirmed state',async()=>{
  handler=q=>{if(q.url==='/me/branches')return ['dn'];if(q.method==='post'&&q.url.includes('/actions'))throw new Error('Xe chưa đủ điều kiện bàn giao');if(q.url==='/bookings/'+id)return {...defaults(q),booking:{...booking,status:'CONFIRMED',startAt:new Date(Date.now()-60000).toISOString()}};return defaults(q);};
- const c=await mount('/staff/bookings/'+id,'staff');await change(c.querySelector('select'),'IN_PROGRESS');await change(c.querySelector('textarea'),'Ghi nhận xe');await act(async()=>c.querySelector('input[type="checkbox"]').click());await act(async()=>button(c,'Bàn giao xe').click());assert.match(c.textContent,/Xe chưa đủ điều kiện bàn giao/);assert.match(c.textContent,/Hiện tại: Đã xác nhận/);assert.doesNotMatch(c.textContent,/Đã bàn giao xe thành công|Xem danh sách Đã bàn giao/);
+ const c=await mount('/staff/bookings/'+id,'staff');await change(c.querySelector('select'),'IN_PROGRESS');await change(c.querySelector('textarea'),'Ghi nhận xe');await act(async()=>c.querySelector('input[type="checkbox"]').click());await readings(c);await act(async()=>button(c,'Bàn giao xe').click());assert.match(c.textContent,/Xe chưa đủ điều kiện bàn giao/);assert.match(c.textContent,/Hiện tại: Đã xác nhận/);assert.doesNotMatch(c.textContent,/Đã bàn giao xe thành công|Xem danh sách Đã bàn giao/);
 });
 test('Cancellation uses Vietnamese action text, requires reason and preserves API enum and version',async()=>{
  let posted,cancelled=false;handler=q=>{if(q.method==='post'&&q.url.includes('/actions')){posted=JSON.parse(q.data);cancelled=true;return {};}if(q.url==='/bookings/'+id)return {...defaults(q),booking:{...booking,status:cancelled?'CANCELLED':'CONFIRMED'}};return defaults(q);};
@@ -54,6 +55,28 @@ test('Cancellation uses Vietnamese action text, requires reason and preserves AP
  assert.equal(select.querySelector('option[value="CANCELLED"]').textContent,'Hủy đơn thuê');assert.doesNotMatch(c.textContent,/CANCELLED|Cập nhật đơn|Thay đổi yêu cầu/);assert.equal(button(c,'Chọn thao tác').disabled,true);
  await change(select,'CANCELLED');const reason=c.querySelector('textarea');assert.equal(reason.required,true);assert.equal(reason.checkValidity(),false);assert.equal(posted,undefined);assert.match(c.textContent,/hệ thống xử lý thành công/);
  await change(reason,'Thay đổi kế hoạch');await act(async()=>button(c,'Xác nhận hủy đơn').click());assert.equal(posted.next,'CANCELLED');assert.equal(posted.version,7);assert.equal(posted.reason,'Thay đổi kế hoạch');assert.match(c.textContent,/Hiện tại: Đã hủy/);assert.equal(c.querySelector('select'),null);
+});
+test('L6/Q6: pickup Staff cancel a confirmed booking before the pickup day; a business cause needs the contact confirmation',async()=>{
+ let posted;handler=q=>{if(q.url==='/me/branches')return ['dn'];if(q.method==='post'&&q.url.includes('/actions')){posted=JSON.parse(q.data);return {};}if(q.url==='/bookings/'+id)return {...defaults(q),booking:{...booking,status:'CONFIRMED'}};return defaults(q);};
+ const c=await mount('/staff/bookings/'+id,'staff');const action=c.querySelector('select');
+ assert.deepEqual([...action.options].map(o=>o.value),['','CANCELLED'],'before the pickup day: cancel only, no handover');
+ await change(action,'CANCELLED');await change(c.querySelector('textarea'),'Xe hỏng hộp số, không kịp sửa');
+ const cause=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Nguyên nhân hủy')).querySelector('select');
+ assert.equal(cause.required,true);assert.deepEqual([...cause.options].map(o=>o.textContent),['Chọn nguyên nhân','Doanh nghiệp không giao được xe','Khách yêu cầu hủy']);
+ await act(async()=>button(c,'Xác nhận hủy đơn').click());assert.equal(posted,undefined,'cause required');
+ await change(cause,'BUSINESS');const contact=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Đã liên hệ báo khách')).querySelector('input');
+ assert.equal(contact.required,true);assert.equal(contact.checkValidity(),false);assert.equal(c.querySelector('[data-testid="cancel-refund-rule"]'),null,'no deposit: no refund line');
+ await act(async()=>button(c,'Xác nhận hủy đơn').click());assert.equal(posted,undefined,'contact must be confirmed');
+ await act(async()=>contact.click());await act(async()=>button(c,'Xác nhận hủy đơn').click());
+ assert.equal(posted.next,'CANCELLED');assert.equal(posted.cancellationKind,'BUSINESS');assert.equal(posted.customerContacted,true);assert.equal(posted.reason,'Xe hỏng hộp số, không kịp sửa');assert.equal(posted.version,7);
+});
+test('L6: a customer cause sends no contact flag and the return branch is offered no cancellation',async()=>{
+ let posted;let branchesFor=['dn'];handler=q=>{if(q.url==='/me/branches')return branchesFor;if(q.method==='post'&&q.url.includes('/actions')){posted=JSON.parse(q.data);return {};}if(q.url==='/bookings/'+id)return {...defaults(q),booking:{...booking,status:'CONFIRMED'}};return defaults(q);};
+ const c=await mount('/staff/bookings/'+id,'staff');await change(c.querySelector('select'),'CANCELLED');await change(c.querySelector('textarea'),'Khách gọi xin hủy');
+ const cause=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Nguyên nhân hủy')).querySelector('select');await change(cause,'LATE_CUSTOMER');
+ assert.equal([...c.querySelectorAll('label')].some(l=>l.textContent.includes('Đã liên hệ báo khách')),false);
+ await act(async()=>button(c,'Xác nhận hủy đơn').click());assert.equal(posted.cancellationKind,'LATE_CUSTOMER');assert.equal(posted.customerContacted,false);
+ branchesFor=['hn'];const d=await mount('/staff/bookings/'+id,'staff');assert.equal(d.querySelector('option[value="CANCELLED"]'),null);
 });
 test('Cancellation rejection retains current status and terminal orders expose no action',async()=>{
  handler=q=>{if(q.method==='post'&&q.url.includes('/actions'))throw new Error('Không đủ điều kiện hủy');return defaults(q);};
@@ -65,4 +88,19 @@ test('R3b server quote, unchecked consent and invalidation after date changes',a
 });
 test('R3b late quote and GPLX failure never expose stale submit controls',async()=>{
  let resolve;handler=c=>c.url==='/bookings/quote'?new Promise(r=>{resolve=r;}):defaults(c);const c=await mount(entry),form=c.querySelector('form');await act(async()=>form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));await change(form.querySelector('input[type="date"]'),'2030-11-02');await act(async()=>resolve(quote));assert.equal(c.querySelector('section[aria-label="Báo giá chuyến đi"]'),null);handler=q=>{if(q.url==='/bookings/quote')throw new Error('GPLX không còn hiệu lực');return defaults(q);};await act(async()=>form.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));assert.match(c.textContent,/GPLX không còn hiệu lực/);assert.ok([...c.querySelectorAll('a')].some(a=>a.textContent==='Cập nhật giấy phép lái xe'));assert.equal(button(c,'Gửi yêu cầu thuê'),undefined);
+});
+test('L5: return compares with the handover reading, refuses a lower odometer and shows how far the car went',async()=>{
+ let posted,returned=false;const records=[{kind:'HANDOVER',occurred_at:'2030-11-01T03:00:00Z',condition_note:'Giao',maintenance:false,fuel_level:6,odometer_km:12000}];
+ const active={...booking,status:'IN_PROGRESS',returnBranchId:'dn',startAt:new Date(Date.now()-86400000).toISOString(),endAt:new Date(Date.now()+86400000).toISOString()};
+ handler=q=>{if(q.url==='/me/branches')return ['dn'];if(q.method==='post'&&q.url.includes('/actions')){posted=JSON.parse(q.data);returned=true;return {};}
+  if(q.url==='/bookings/'+id)return {...defaults(q),booking:{...active,status:returned?'RETURNED':'IN_PROGRESS'},records:returned?[...records,{kind:'RETURN',occurred_at:'2030-11-03T03:00:00Z',condition_note:'Nhận',maintenance:false,fuel_level:5,odometer_km:12150}]:records};return defaults(q);};
+ const c=await mount('/staff/bookings/'+id,'staff');
+ assert.match(c.textContent,/Nhiên liệu 6\/8 vạch · đồng hồ 12\.000 km/);
+ const actionSelect=[...c.querySelectorAll('select')].find(x=>[...x.options].some(op=>op.value==='RETURNED'));assert.ok(actionSelect,'return is offered');await change(actionSelect,'RETURNED');const note=actionSelect.closest('form').querySelector('textarea');await change(note,'Xe trả đủ phụ kiện');
+ assert.match(c.textContent,/Lúc giao: nhiên liệu 6\/8 vạch · đồng hồ 12\.000 km/);
+ await readings(c,'5','11999');const kmInput=[...c.querySelectorAll('label')].find(l=>l.textContent.includes('Số km trên đồng hồ')).querySelector('input');
+ assert.equal(kmInput.checkValidity(),false,'below the handover odometer');await act(async()=>button(c,'Nhận trả xe').click());assert.equal(posted,undefined);
+ await readings(c,'5','12150');await act(async()=>button(c,'Nhận trả xe').click());
+ assert.equal(posted.next,'RETURNED');assert.equal(posted.fuelLevel,5);assert.equal(posted.odometerKm,12150);
+ assert.match(c.textContent,/Đã chạy 150 km · nhiên liệu 6\/8 → 5\/8 vạch/);
 });

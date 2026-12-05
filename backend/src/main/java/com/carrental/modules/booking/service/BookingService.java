@@ -206,7 +206,7 @@ public class BookingService {
         var now = clock.instant();
         result.put("booking", view(b, scheduleWarnings(a, List.of(b), now).get(b.id), qrSummaries(List.of(b), now).get(b.id), now, a.is("STAFF") || a.is("ADMIN")));
         result.put("history", jdbc.queryForList("select previous_status,next_status,occurred_at,reason from booking_status_history where booking_id=? order by occurred_at", id));
-        result.put("records", jdbc.queryForList("select kind,occurred_at,condition_note,maintenance from vehicle_handover_records where booking_id=? order by occurred_at", id));
+        result.put("records", jdbc.queryForList("select kind,occurred_at,condition_note,maintenance,fuel_level,odometer_km from vehicle_handover_records where booking_id=? order by occurred_at", id));
         if (a.is("STAFF")) result.put("license", licenses.forBooking(b.userId));
         return result;
     }
@@ -319,8 +319,20 @@ public class BookingService {
         return view(b);
     }
 
+    /**
+     * fuelLevel (0–8 on an 8-step gauge) and odometerKm are the L5 handover/return readings; null where not applicable.
+     * customerContacted (L6/Q6): Staff/Admin confirm they told the customer before a BUSINESS cancellation.
+     */
     public record Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind,
-                         LocalDate returnPreviewDate, Long expectedLateAmount) {
+                         LocalDate returnPreviewDate, Long expectedLateAmount, Integer fuelLevel, Long odometerKm, boolean customerContacted) {
+        public Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind,
+                      LocalDate returnPreviewDate, Long expectedLateAmount, Integer fuelLevel, Long odometerKm) {
+            this(next, version, reason, condition, licenseChecked, maintenance, cancellationKind, returnPreviewDate, expectedLateAmount, fuelLevel, odometerKm, false);
+        }
+        public Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind,
+                      LocalDate returnPreviewDate, Long expectedLateAmount) {
+            this(next, version, reason, condition, licenseChecked, maintenance, cancellationKind, returnPreviewDate, expectedLateAmount, null, null);
+        }
         public Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind) {
             this(next, version, reason, condition, licenseChecked, maintenance, cancellationKind, null, null);
         }
@@ -356,15 +368,20 @@ public class BookingService {
         switch (next) {
             case "CANCELLED" -> {
                 if (!Set.of("PENDING", "CONFIRMED").contains(old)) throw DomainException.conflict("Không thể hủy ở trạng thái này.");
+                // L6/Q6: only the pickup branch hands the car over, so only its Staff cancel (the return branch can read the booking).
+                if (a.is("STAFF")) branches.requireStaff(a, b.pickupBranchId);
                 if (a.is("USER") && Duration.between(clock.instant(), b.startAt).compareTo(Duration.ofHours(24)) < 0)
                     throw DomainException.bad("Cần liên hệ Staff khi còn dưới 24 giờ.");
                 reason(action.reason());
-                if (b.depositRequired) {
+                // L6/Q6: a deposit booking always needs the cause; a booking without deposit may record it (Staff/Admin only).
+                if (b.depositRequired || (!a.is("USER") && action.cancellationKind() != null)) {
                     b.cancellationKind = a.is("USER") ? "EARLY_USER" : action.cancellationKind();
                     if (!Set.of("EARLY_USER", "BUSINESS", "LATE_CUSTOMER").contains(b.cancellationKind == null ? "" : b.cancellationKind))
                         throw DomainException.bad("Chọn doanh nghiệp hủy hoặc khách hủy sát giờ để xử lý cọc.");
                     if (!a.is("USER") && "EARLY_USER".equals(b.cancellationKind))
                         throw DomainException.bad("Chọn đúng nguyên nhân khách hủy; hệ thống tự kiểm tra mốc 24 giờ.");
+                    if ("BUSINESS".equals(b.cancellationKind) && !action.customerContacted())
+                        throw DomainException.bad("Doanh nghiệp hủy: cần xác nhận đã liên hệ báo khách trước khi hủy.");
                     if ("LATE_CUSTOMER".equals(b.cancellationKind) && DepositPolicy.early(clock.instant(), b.startAt))
                         b.cancellationKind = "EARLY_USER";
                 }
@@ -407,6 +424,7 @@ public class BookingService {
                 if (rentalBalances.missing(b))
                     throw DomainException.bad("Cần ghi nhận phần tiền thuê còn lại (" + rentalBalances.due(b) + " đ) trước khi giao xe.");
                 if (!action.licenseChecked()) throw DomainException.bad("Staff phải kiểm tra GPLX thực tế trước giao.");
+                readings(action, true);
                 reason(action.condition());
                 licenses.verify(b.userId, a, vehicle.transmission, vehicle.seats, b.endAt);
             }
@@ -414,6 +432,12 @@ public class BookingService {
                 branches.requireStaff(a, b.returnBranchId);
                 if (!"IN_PROGRESS".equals(old)) throw DomainException.conflict("Đơn chưa ở trạng thái đang thuê.");
                 reason(action.condition());
+                var handoverReading = handoverReading(b.id);
+                if (handoverReading != null) {
+                    readings(action, true);
+                    if (action.odometerKm() < handoverReading)
+                        throw DomainException.bad("Số km lúc trả (" + action.odometerKm() + ") nhỏ hơn lúc giao (" + handoverReading + "). Kiểm tra lại đồng hồ.");
+                } else readings(action, false);
                 if (b.returnPolicyVersion != null) {
                     var assessment = assessReturn(b);
                     if (!assessment.actualReturnDate().equals(action.returnPreviewDate()) || action.expectedLateAmount() == null
@@ -460,6 +484,24 @@ public class BookingService {
         jdbc.update("update bookings set version=version+1 where id=?",id);
         entityManager.refresh(b);
         return view(b);
+    }
+
+    static final long MAX_ODOMETER_KM = 10_000_000L;
+
+    /** L5 (Q3): readings only, no fee. Required when the caller says so; otherwise both absent or both valid. */
+    private static void readings(Action action, boolean required) {
+        boolean none = action.fuelLevel() == null && action.odometerKm() == null;
+        if (none && !required) return;
+        if (action.fuelLevel() == null || action.odometerKm() == null)
+            throw DomainException.bad("Cần ghi mức nhiên liệu (0–8 vạch) và số km trên đồng hồ.");
+        if (action.fuelLevel() < 0 || action.fuelLevel() > 8) throw DomainException.bad("Mức nhiên liệu phải từ 0 đến 8 vạch.");
+        if (action.odometerKm() < 0 || action.odometerKm() > MAX_ODOMETER_KM) throw DomainException.bad("Số km phải là số nguyên không âm hợp lệ.");
+    }
+
+    /** Odometer recorded at handover, or null when the handover predates L5 (no readings). */
+    private Long handoverReading(String bookingId) {
+        var rows = jdbc.queryForList("select odometer_km from vehicle_handover_records where booking_id=? and kind='HANDOVER'", Long.class, bookingId);
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     private long appliedDeposit(String bookingId) {

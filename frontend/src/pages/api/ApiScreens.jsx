@@ -4,8 +4,14 @@ import ReturnReceipt, { ReturnAssessmentSummary } from '../../components/booking
 import LicensePhotos from "../../components/user/LicensePhotos";
 import BookingDeposit from "../../components/user/BookingDeposit";
 import NoShowForm from "../../components/booking/NoShowForm";
+import { cancellationCauses } from "../../utils/depositRules";
 import RentalBalance, { rentalBalanceBlocksHandover } from "../../components/booking/RentalBalance";
 import PaymentSchedule from "../../components/booking/PaymentSchedule";
+import ContractDocument, { isNumberedContract } from "../../components/booking/ContractDocument";
+import ContractAcceptance from "../../components/booking/ContractAcceptance";
+import { contractAcceptance, handoverBlockedByContract } from "../../utils/contractAcceptance";
+import HandoverReadingsFields from "../../components/booking/HandoverReadingsFields";
+import { fuelLabel, handoverBaseline, km as kmLabel, readingsComparison, readingsInput } from "../../utils/handoverReadings";
 import { quoteRemainderSentence } from "../../utils/paymentSchedule";
 import { nearPickup } from "../../utils/pickupTiming";
 import AdminBookingTable from "../../components/booking/AdminBookingTable";
@@ -1698,12 +1704,20 @@ export function ApiBookingDetailPage({ area = "user" }) {
   const { user: currentUser } = useAuth();
   const isStaff = currentUser?.role === "STAFF";
   const branchAssignmentsRequest = useApiData("/me/branches", isStaff);
+  // L8: a confirmed booking's contract tells whether the customer has accepted it (handover waits for it).
+  const contractRequest = useApiData(
+    `/bookings/${encodeURIComponent(bookingId)}/contract`,
+    request.data?.booking?.status === "CONFIRMED",
+  );
   const [next, setNext] = useState("");
   const [reason, setReason] = useState("");
   const [cancellationKind, setCancellationKind] = useState('');
+  const [customerContacted, setCustomerContacted] = useState(false);
   const [condition, setCondition] = useState("");
   const [licenseChecked, setLicenseChecked] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
+  const [fuelLevel, setFuelLevel] = useState("");
+  const [odometerKm, setOdometerKm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -1713,6 +1727,10 @@ export function ApiBookingDetailPage({ area = "user" }) {
   const detail = request.data || {};
   const booking = detail.booking;
   const license = detail.license;
+  const acceptance = booking?.status === "CONFIRMED" && !contractRequest.loading && !contractRequest.error
+    ? contractAcceptance(contractRequest.data)
+    : null;
+  const contractBlocksHandover = handoverBlockedByContract(acceptance);
   const assignedBranchIds = new Set(
     Array.isArray(branchAssignmentsRequest.data)
       ? branchAssignmentsRequest.data
@@ -1728,6 +1746,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
     setNext("");
     setReason("");
     setCancellationKind('');
+    setCustomerContacted(false);
     setCondition("");
     setLicenseChecked(false);
     setMaintenance(false);
@@ -1748,6 +1767,13 @@ export function ApiBookingDetailPage({ area = "user" }) {
   async function submitAction(event) {
     event.preventDefault();
     setError("");
+    const needsReadings = next === "IN_PROGRESS" || next === "RETURNED";
+    const baseline = next === "RETURNED" ? handoverBaseline(detail.records) : null;
+    const readings = needsReadings
+      ? readingsInput({ fuel: fuelLevel, odometer: odometerKm, required: next === "IN_PROGRESS" || Boolean(baseline), baseline })
+      : { ok: true, payload: { fuelLevel: null, odometerKm: null } };
+    if (!readings.ok) { setError(readings.error); return; }
+    const staffCancel = next === 'CANCELLED' && area !== 'user';
     setBusy(true);
     try {
       await applyBookingAction(booking.id, {
@@ -1757,13 +1783,18 @@ export function ApiBookingDetailPage({ area = "user" }) {
         condition: condition || null,
         licenseChecked,
         maintenance,
-        cancellationKind: booking.deposit?.required && next === 'CANCELLED' ? cancellationKind : null,
+        cancellationKind: staffCancel ? cancellationKind || null : null,
+        customerContacted: staffCancel && cancellationKind === 'BUSINESS' ? customerContacted : false,
+        ...(needsReadings && readings.payload.odometerKm !== null ? readings.payload : {}),
       });
       setNotice(next === "IN_PROGRESS" ? "Đã bàn giao xe thành công — đơn chuyển sang Đang thuê." : "Đã cập nhật trạng thái đơn.");
       setNext("");
       setReason("");
       setCancellationKind('');
+      setCustomerContacted(false);
       setCondition("");
+      setFuelLevel("");
+      setOdometerKm("");
       request.reload();
     } catch (actionError) {
       setError(getErrorMessage(actionError, "Không thể cập nhật đơn."));
@@ -1880,6 +1911,14 @@ export function ApiBookingDetailPage({ area = "user" }) {
                 </section>
                 <ScheduleWarnings booking={booking} area={area} />
                 <BookingProgress booking={booking} history={detail.history} role={currentUser?.role} actions={availableActions} area={area} now={now} />
+                {area === "user" && contractBlocksHandover ? (
+                  <div data-testid="user-contract-reminder">
+                    <Notice>
+                      Bạn cần đọc và bấm Đồng ý hợp đồng trước khi nhận xe.{" "}
+                      <Link className="font-semibold underline" to={`/user/bookings/${booking.id}/contract`}>Mở hợp đồng</Link>
+                    </Notice>
+                  </div>
+                ) : null}
                 {detail.records?.length ? (
                   <section className="panel">
                     <h2 className="mb-4 text-lg font-semibold">
@@ -1902,6 +1941,12 @@ export function ApiBookingDetailPage({ area = "user" }) {
                           <p className="mt-2 text-sm leading-6">
                             {record.condition_note}
                           </p>
+                          {record.odometer_km !== null && record.odometer_km !== undefined ? (
+                            <p className="mt-1 text-sm" data-testid={`readings-${record.kind}`}>
+                              Nhiên liệu {fuelLabel(record.fuel_level)} · đồng hồ {kmLabel(record.odometer_km)}
+                              {record.kind === "RETURN" && readingsComparison(detail.records) ? ` · ${readingsComparison(detail.records)}` : ""}
+                            </p>
+                          ) : null}
                           {record.maintenance ? (
                             <p className="mt-2 text-sm text-amber-800">
                               Đã chuyển tình trạng xe sang bảo trì.
@@ -2001,7 +2046,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
                 {isStaff && license && assignedBranchIds.has(booking.pickupBranchId) && ["PENDING", "CONFIRMED"].includes(booking.status) ? (
                   <div className="panel"><LicensePhotos key={`${booking.id}-${license.version}`} license={license} bookingId={booking.id} onSaved={request.reload} /></div>
                 ) : null}
-                {availableActions.includes('RETURNED') && booking.returnPolicy ? <ReturnReceipt key={`${booking.id}-${booking.version}`} booking={booking} onSaved={request.reload} /> : null}
+                {availableActions.includes('RETURNED') && booking.returnPolicy ? <ReturnReceipt key={`${booking.id}-${booking.version}`} booking={booking} records={detail.records || []} onSaved={request.reload} /> : null}
                 {regularActions.length ? (
                   <form
                     className="panel h-fit space-y-4"
@@ -2035,13 +2080,21 @@ export function ApiBookingDetailPage({ area = "user" }) {
                       />
                     </Field>
                   ) : null}
-                  {booking.deposit?.required && next === 'CANCELLED' && area !== 'user' ? <Field label="Nguyên nhân hủy và chính sách hoàn cọc">
-                    <select required value={cancellationKind} onChange={event => setCancellationKind(event.target.value)}>
+                  {next === 'CANCELLED' && area !== 'user' ? <Field label={booking.deposit?.required ? "Nguyên nhân hủy và chính sách hoàn cọc" : "Nguyên nhân hủy"}>
+                    <select required value={cancellationKind} onChange={event => { setCancellationKind(event.target.value); setCustomerContacted(false); }}>
                       <option value="">Chọn nguyên nhân</option>
-                      <option value="BUSINESS">Doanh nghiệp không cung cấp xe — hoàn toàn bộ</option>
-                      <option value="LATE_CUSTOMER">Khách hủy — Admin quyết định hoàn cọc</option>
+                      {cancellationCauses(booking).map(cause => <option key={cause.value} value={cause.value}>{cause.label}</option>)}
                     </select>
                   </Field> : null}
+                  {next === 'CANCELLED' && area !== 'user' && cancellationCauses(booking).find(cause => cause.value === cancellationKind)?.refund ? (
+                    <p className="text-sm text-muted" data-testid="cancel-refund-rule">{cancellationCauses(booking).find(cause => cause.value === cancellationKind).refund}</p>
+                  ) : null}
+                  {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'BUSINESS' ? (
+                    <label className="flex gap-3 text-sm">
+                      <input type="checkbox" required checked={customerContacted} onChange={event => setCustomerContacted(event.target.checked)} />
+                      <span>Đã liên hệ báo khách rằng chi nhánh không giao được xe và ghi rõ lý do bên trên.</span>
+                    </label>
+                  ) : null}
                   {["IN_PROGRESS", "RETURNED"].includes(next) ? (
                     <Field label="Tình trạng xe / ghi chú">
                       <textarea
@@ -2051,6 +2104,18 @@ export function ApiBookingDetailPage({ area = "user" }) {
                         onChange={(event) => setCondition(event.target.value)}
                       />
                     </Field>
+                  ) : null}
+                  {["IN_PROGRESS", "RETURNED"].includes(next) ? (
+                    <HandoverReadingsFields
+                      kind={next === "IN_PROGRESS" ? "HANDOVER" : "RETURN"}
+                      fuel={fuelLevel}
+                      odometer={odometerKm}
+                      onFuel={setFuelLevel}
+                      onOdometer={setOdometerKm}
+                      required={next === "IN_PROGRESS" || Boolean(handoverBaseline(detail.records))}
+                      baseline={next === "RETURNED" ? handoverBaseline(detail.records) : null}
+                      disabled={busy}
+                    />
                   ) : null}
                   {next === "IN_PROGRESS" ? (
                     <label className="flex gap-3 text-sm">
@@ -2064,6 +2129,12 @@ export function ApiBookingDetailPage({ area = "user" }) {
                       />{" "}
                       Đã kiểm tra GPLX và xe phù hợp đến hết chuyến.
                     </label>
+                  ) : null}
+                  {next === "IN_PROGRESS" && contractBlocksHandover ? (
+                    <div data-testid="handover-contract-block">
+                      <Notice error>Chưa giao xe được: khách chưa bấm Đồng ý hợp đồng. Nhờ khách mở hợp đồng trong tài khoản của mình và bấm Đồng ý, rồi tải lại trạng thái.</Notice>
+                      <button type="button" className="btn-secondary mt-2" onClick={() => contractRequest.reload()}>Tải lại trạng thái hợp đồng</button>
+                    </div>
                   ) : null}
                   {next === "IN_PROGRESS" && rentalBalanceBlocksHandover(booking) ? (
                     <Notice error>{`Chưa giao xe được: cần ghi nhận phần tiền thuê còn lại (${money(booking.rentalBalance.dueAmount)}) ở khối "Phần tiền thuê còn lại" trước.`}</Notice>
@@ -2081,7 +2152,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
                     </label>
                   ) : null}
                   {error ? <Notice error>{error}</Notice> : null}
-                  <button className="btn" disabled={busy || !next || (next === "IN_PROGRESS" && rentalBalanceBlocksHandover(booking))}>
+                  <button className="btn" disabled={busy || !next || (next === "IN_PROGRESS" && (rentalBalanceBlocksHandover(booking) || contractBlocksHandover))}>
                     {busy ? "Đang xử lý..." : next === "CANCELLED" ? "Xác nhận hủy đơn" : bookingActionLabels[next] || "Chọn thao tác"}
                   </button>
                   </form>
@@ -2112,6 +2183,11 @@ export function ApiDocumentPage({ kind, area }) {
   const { bookingId } = useParams();
   const request = useApiData(
     `/bookings/${encodeURIComponent(bookingId)}/${kind}`,
+  );
+  // L8: the customer may accept only while the booking is confirmed.
+  const ownBookingRequest = useApiData(
+    `/bookings/${encodeURIComponent(bookingId)}`,
+    kind === "contract" && area === "user",
   );
   const rawDocument = Array.isArray(request.data)
     ? request.data[0]
@@ -2201,6 +2277,25 @@ export function ApiDocumentPage({ kind, area }) {
             }
           />
         ) : (
+          kind === "contract" && isNumberedContract(doc) ? (
+          <section className="panel mx-auto max-w-3xl">
+            <ContractDocument doc={doc} formatDate={formatValue}>
+              <ReturnPolicySummary policy={doc.returnPolicy} />
+            </ContractDocument>
+            {contractAcceptance(rawDocument).required ? (
+              <ContractAcceptance
+                bookingId={bookingId}
+                acceptance={contractAcceptance(rawDocument)}
+                canAccept={area === "user" && ownBookingRequest.data?.booking?.status === "CONFIRMED"}
+                onAccepted={request.reload}
+              />
+            ) : (
+              <p className="mt-5 text-sm text-slate-500">
+                Hợp đồng là bản ghi nhận thỏa thuận; chữ ký/duyệt thực hiện theo quy trình bên ngoài.
+              </p>
+            )}
+          </section>
+          ) : (
           <section className="panel mx-auto max-w-3xl">
             <div className="mb-5 flex flex-wrap justify-between gap-3 border-b pb-4">
               <strong className="text-2xl text-teal-800">KDrive</strong>
@@ -2249,6 +2344,7 @@ export function ApiDocumentPage({ kind, area }) {
                 : "Hợp đồng là bản ghi nhận thỏa thuận; chữ ký/duyệt thực hiện theo quy trình bên ngoài."}
             </p>
           </section>
+          )
         )}
       </RequestState>
     </Page>
