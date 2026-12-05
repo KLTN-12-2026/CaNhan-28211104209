@@ -54,12 +54,16 @@ Script nạp các biến được hỗ trợ từ file env, ưu tiên biến đ�
 
 ## Migration
 
-- SQL V1–V8 và V10: `backend/src/main/resources/db/migration/`.
+- SQL V1–V8 và V10–V16: `backend/src/main/resources/db/migration/`.
 - Java V9: `backend/src/main/java/db/migration/`.
 - Hai loại cùng dùng `classpath:db/migration` và bảng `flyway_schema_history`.
-- V1 tạo 25 bảng nghiệp vụ. V6 bổ sung ba bảng giao dịch cọc/hoàn/audit; tổng đến V10 là 29 bảng tính cả history.
+- V1 tạo 25 bảng nghiệp vụ. V6 bổ sung ba bảng giao dịch cọc/hoàn/audit (29 bảng tính cả history); V12 thêm `booking_return_settlements`, tổng 30 bảng tính cả history, bằng giới hạn thiết kế.
 - V9 xử lý ràng buộc UNIQUE legacy của hoàn tiền theo metadata.
 - V10 thêm ba cột nullable của snapshot chính sách trả xe trong `bookings`, không thêm bảng hoặc truy thu đơn cũ.
+- V11 thêm `bookings.return_assessment`; V13 thêm `payment_refunds.customer_note` (lời nhắn cho khách, tách khỏi lý do nội bộ).
+- V14 thêm các cột ghi nhận thủ công phần tiền thuê còn lại trước bàn giao trong `bookings`; đơn cũ giữ NULL.
+- V15 thêm `fuel_level` (0–8) và `odometer_km` cho biên bản giao/nhận xe, có CHECK, hai giá trị cùng có hoặc cùng trống.
+- V16 thêm `contracts.accepted_at` (thời điểm khách bấm "Đồng ý" hợp đồng); hợp đồng cũ giữ NULL.
 
 Giữ Hibernate `validate`, Flyway validation, `clean-disabled=true` và `baseline-on-migrate=false`. Không sửa migration đã áp dụng, không tự clean/repair. Trước nâng cấp database có dữ liệu, kiểm tra history/checksum và sao lưu; MySQL DDL có thể tồn tại một phần sau lỗi.
 
