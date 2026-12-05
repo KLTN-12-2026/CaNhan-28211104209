@@ -86,7 +86,7 @@ def main():
     (out / "inputs.json").write_text(json.dumps(before, indent=2), encoding="utf-8")
     mvn = [str(backend / "mvnw.cmd")] if os.name == "nt" else ["bash", str(backend / "mvnw")]
     results = []
-    for suite, expected in (("MySqlMigrationTest",8),("CancelBoundaryFlywayHistoryTest",1)):
+    for suite, expected in (("MySqlMigrationTest",14),("CancelBoundaryFlywayHistoryTest",1)):
         cmd = mvn + ["-B","-ntp",f"-Dtest={suite}"]
         if args.maven_repo:
             cmd.append(f"-Dmaven.repo.local={Path(args.maven_repo).resolve()}")
