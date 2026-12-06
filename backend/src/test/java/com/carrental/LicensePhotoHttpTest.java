@@ -145,8 +145,10 @@ class LicensePhotoHttpTest {
             if(calls.incrementAndGet()==2)throw new IllegalStateException("Synthetic disk failure");
             return invocation.callRealMethod();
         }).when(store).write(org.mockito.ArgumentMatchers.any(byte[].class));
-        var failure=assertThrows(Exception.class,()->upload(before.version(),200));
-        assertTrue(failure.getMessage().contains("Synthetic disk failure"));assertEquals(2,calls.get());
+        // P4-M4.3 (ERR-R02): the disk failure reaches the client as a 500 with a reference, never the exception text.
+        var failure=upload(before.version(),500);
+        assertTrue(failure.path("reference").isTextual(),failure.toString());
+        assertFalse(failure.toString().contains("Synthetic disk failure"),failure.toString());assertEquals(2,calls.get());
         assertEquals(before,licenses.mine(user));assertEquals(beforeFiles,files());
     }
     Set<String> files()throws Exception {try(var stream=Files.list(ROOT)){return stream.map(p->p.getFileName().toString()).collect(java.util.stream.Collectors.toSet());}}

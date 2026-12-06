@@ -4,9 +4,10 @@ import ReturnReceipt, { ReturnAssessmentSummary } from '../../components/booking
 import LicensePhotos from "../../components/user/LicensePhotos";
 import BookingDeposit from "../../components/user/BookingDeposit";
 import NoShowForm from "../../components/booking/NoShowForm";
-import { cancellationCauses } from "../../utils/depositRules";
+import { REPORT_CHANNELS, cancellationCauses, customerReportNeeded } from "../../utils/depositRules";
 import RentalBalance, { rentalBalanceBlocksHandover } from "../../components/booking/RentalBalance";
 import PaymentSchedule from "../../components/booking/PaymentSchedule";
+import { invoiceSummary } from "../../utils/invoiceSummary";
 import ContractDocument, { isNumberedContract } from "../../components/booking/ContractDocument";
 import ContractAcceptance from "../../components/booking/ContractAcceptance";
 import { contractAcceptance, handoverBlockedByContract } from "../../utils/contractAcceptance";
@@ -1713,6 +1714,8 @@ export function ApiBookingDetailPage({ area = "user" }) {
   const [reason, setReason] = useState("");
   const [cancellationKind, setCancellationKind] = useState('');
   const [customerContacted, setCustomerContacted] = useState(false);
+  const [customerReportedAt, setCustomerReportedAt] = useState("");
+  const [reportChannel, setReportChannel] = useState("");
   const [condition, setCondition] = useState("");
   const [licenseChecked, setLicenseChecked] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
@@ -1747,6 +1750,8 @@ export function ApiBookingDetailPage({ area = "user" }) {
     setReason("");
     setCancellationKind('');
     setCustomerContacted(false);
+    setCustomerReportedAt("");
+    setReportChannel("");
     setCondition("");
     setLicenseChecked(false);
     setMaintenance(false);
@@ -1774,6 +1779,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
       : { ok: true, payload: { fuelLevel: null, odometerKm: null } };
     if (!readings.ok) { setError(readings.error); return; }
     const staffCancel = next === 'CANCELLED' && area !== 'user';
+    const reportCancel = staffCancel && cancellationKind === 'LATE_CUSTOMER' && customerReportNeeded(booking, now, currentUser?.role);
     setBusy(true);
     try {
       await applyBookingAction(booking.id, {
@@ -1785,6 +1791,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
         maintenance,
         cancellationKind: staffCancel ? cancellationKind || null : null,
         customerContacted: staffCancel && cancellationKind === 'BUSINESS' ? customerContacted : false,
+        ...(reportCancel ? { customerReportedAt: toUTC(customerReportedAt), reportChannel } : {}),
         ...(needsReadings && readings.payload.odometerKm !== null ? readings.payload : {}),
       });
       setNotice(next === "IN_PROGRESS" ? "Đã bàn giao xe thành công — đơn chuyển sang Đang thuê." : "Đã cập nhật trạng thái đơn.");
@@ -1792,6 +1799,8 @@ export function ApiBookingDetailPage({ area = "user" }) {
       setReason("");
       setCancellationKind('');
       setCustomerContacted(false);
+      setCustomerReportedAt("");
+      setReportChannel("");
       setCondition("");
       setFuelLevel("");
       setOdometerKm("");
@@ -2089,6 +2098,20 @@ export function ApiBookingDetailPage({ area = "user" }) {
                   {next === 'CANCELLED' && area !== 'user' && cancellationCauses(booking).find(cause => cause.value === cancellationKind)?.refund ? (
                     <p className="text-sm text-muted" data-testid="cancel-refund-rule">{cancellationCauses(booking).find(cause => cause.value === cancellationKind).refund}</p>
                   ) : null}
+                  {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'LATE_CUSTOMER' && customerReportNeeded(booking, now, currentUser?.role) ? (
+                    <>
+                      <p className="text-sm text-muted" data-testid="customer-report-rule">Đã hết ngày nhận: ghi thời điểm và kênh khách báo hủy. Khách báo sau khi hết ngày nhận thì ghi nhận khách không đến nhận (no-show).</p>
+                      <Field label="Thời điểm khách báo hủy (giờ Việt Nam)">
+                        <input type="datetime-local" required value={customerReportedAt} onChange={event => setCustomerReportedAt(event.target.value)} />
+                      </Field>
+                      <Field label="Kênh khách báo hủy">
+                        <select required value={reportChannel} onChange={event => setReportChannel(event.target.value)}>
+                          <option value="">Chọn kênh</option>
+                          {REPORT_CHANNELS.map(channel => <option key={channel.value} value={channel.value}>{channel.label}</option>)}
+                        </select>
+                      </Field>
+                    </>
+                  ) : null}
                   {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'BUSINESS' ? (
                     <label className="flex gap-3 text-sm">
                       <input type="checkbox" required checked={customerContacted} onChange={event => setCustomerContacted(event.target.checked)} />
@@ -2299,7 +2322,14 @@ export function ApiDocumentPage({ kind, area }) {
           <section className="panel mx-auto max-w-3xl">
             <div className="mb-5 flex flex-wrap justify-between gap-3 border-b pb-4">
               <strong className="text-2xl text-teal-800">KDrive</strong>
-              <span className="font-semibold">{doc.id}</span>
+              <div className="text-right">
+                <span className="font-semibold">{doc.id}</span>
+                {kind === "invoice" && invoiceSummary(doc).issuedAt != null ? (
+                  <p className="mt-1 text-sm text-slate-500">
+                    Ngày phát hành: {dateTime(invoiceSummary(doc).issuedAt)}
+                  </p>
+                ) : null}
+              </div>
             </div>
             <dl className="grid gap-4 text-sm sm:grid-cols-2">
               {Object.entries(labels).map(([key, label]) => {
@@ -2336,6 +2366,12 @@ export function ApiDocumentPage({ kind, area }) {
                     <strong>{money(item.amount)}</strong>
                   </div>
                 ))}
+                {invoiceSummary(doc).total != null ? (
+                  <div className="flex justify-between gap-3 border-t pt-3 text-base" data-testid="invoice-total">
+                    <span className="font-semibold">Tổng cộng</span>
+                    <strong className="text-teal-800">{money(invoiceSummary(doc).total)}</strong>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             <p className="mt-5 text-sm text-slate-500">

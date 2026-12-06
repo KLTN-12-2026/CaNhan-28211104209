@@ -70,6 +70,42 @@ class TimingSummaryTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 ts.main([str(src), '--out', str(out)])
 
+    # P3-M3.1: the approved thresholds, read from latency-thresholds.json.
+    def test_the_approved_thresholds_are_the_ones_the_owner_chose(self):
+        t = ts.load_thresholds()
+        self.assertEqual({'FAQ': {'p50Ms': 12000, 'p95Ms': 25000}, 'SEARCH': {'p50Ms': 18000, 'p95Ms': 25000}}, t['chat'])
+        self.assertEqual(60000, t['itinerary']['previewMaxMs'])
+        self.assertEqual(20, t['minSamples'])
+
+    def test_a_group_under_its_p95_but_over_its_p50_misses_the_target(self):
+        s = ts.summarize(report(*[timing(total=13000) for _ in range(20)]))
+        target = s['groups']['FAQ']['target']
+        self.assertEqual((13000, 13000, 12000, 25000), (target['warmP50Ms'], target['warmP95Ms'], target['p50Ms'], target['p95Ms']))
+        self.assertFalse(target['met'], 'p50 13 s is over the approved 12 s')
+        self.assertTrue(target['enoughSamples'])
+
+    def test_thresholds_are_strict_and_search_has_its_own(self):
+        at_limit = ts.summarize(report(*[timing(total=12000) for _ in range(20)]))
+        self.assertFalse(at_limit['groups']['FAQ']['target']['met'], 'exactly 12 s is not under 12 s')
+        search = ts.summarize(report(*[timing('SEARCH_VEHICLES', total=15000, search=40) for _ in range(20)]))
+        self.assertTrue(search['groups']['SEARCH']['target']['met'], '15 s search is under its 18 s p50 and 25 s p95')
+        self.assertEqual('2026-11-20', search['thresholds']['approvedOn'])
+
+    def test_a_thresholds_file_is_checked_and_can_be_given_on_the_command_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / 'bad.json'
+            bad.write_text(json.dumps({'schemaVersion': 'other'}), encoding='utf-8')
+            with self.assertRaises(ValueError):
+                ts.load_thresholds(bad)
+            custom = Path(tmp) / 't.json'
+            custom.write_text(json.dumps({'schemaVersion': 'kdrive-latency-thresholds-v1', 'minSamples': 1,
+                                          'chat': {'FAQ': {'p50Ms': 1000, 'p95Ms': 2000}}}), encoding='utf-8')
+            src, out = Path(tmp) / 'r.json', Path(tmp) / 's.json'
+            src.write_text(json.dumps(report(timing(total=5000))), encoding='utf-8')
+            ts.main([str(src), '--out', str(out), '--thresholds', str(custom)])
+            target = json.loads(out.read_text(encoding='utf-8'))['groups']['FAQ']['target']
+            self.assertEqual((1000, False, True), (target['p50Ms'], target['met'], target['enoughSamples']))
+
 
 if __name__ == '__main__':
     unittest.main()

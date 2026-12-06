@@ -115,6 +115,26 @@ class BusinessCancellationHttpTest {
             .andReturn().getResponse().getStatus();
     }
 
+    /** Q-NS (4.2): a Staff cancellation with when and how the customer asked; null leaves a field out. */
+    int cancelReported(String actorId, String id, long version, String reason, String kind, String reportedAt, String channel) throws Exception {
+        var body = new java.util.LinkedHashMap<String, Object>();
+        body.put("next", "CANCELLED"); body.put("version", version); body.put("reason", reason); body.put("cancellationKind", kind);
+        if (reportedAt != null) body.put("customerReportedAt", reportedAt);
+        if (channel != null) body.put("reportChannel", channel);
+        if ("BUSINESS".equals(kind)) body.put("customerContacted", true);
+        return mvc.perform(post("/api/v1/bookings/" + id + "/actions").header("Authorization", bearer(actorId))
+            .contentType("application/json").content(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(body)))
+            .andReturn().getResponse().getStatus();
+    }
+
+    String cancelledReason(String id) {
+        return jdbc.queryForObject("select reason from booking_status_history where booking_id=? and next_status='CANCELLED'", String.class, id);
+    }
+
+    int cancelledRows(String id) {
+        return jdbc.queryForObject("select count(*) from booking_status_history where booking_id=? and next_status='CANCELLED'", Integer.class, id);
+    }
+
     String kind(String id) { return jdbc.queryForObject("select cancellation_kind from bookings where id=?", String.class, id); }
 
     @Test
@@ -163,5 +183,110 @@ class BusinessCancellationHttpTest {
         clock.value = Instant.parse("2026-10-25T05:00:00Z"); // 12 hours before the pickup day starts in Vietnam
         assertEquals(200, cancel("demo-staff-dn", late.id(), late.version(), "Synthetic: khách xin hủy sát giờ", "LATE_CUSTOMER", null));
         assertEquals("LATE_CUSTOMER", kind(late.id()), "under 24 hours before the pickup day the customer cause stays late");
+    }
+
+    // Pickup 26/10/2026 (Vietnam): the pickup day ends at 2026-10-26T17:00:00Z.
+    static final String DAY_END = "2026-10-26T17:00:00Z", LAST_SECOND = "2026-10-26T16:59:59Z";
+
+    @Test
+    void qnsAfterThePickupDayStaffMustRecordWhenAndHowTheCustomerAsked() throws Exception {
+        var b = confirmedOneWay();
+        clock.value = Instant.parse(DAY_END); // 00:00 on 27/10 in Vietnam: the pickup day is over
+        String id = b.id(); long v = b.version();
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic: khách báo hủy", "LATE_CUSTOMER", null, null), "both fields required");
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic", "LATE_CUSTOMER", LAST_SECOND, null), "channel missing");
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic", "LATE_CUSTOMER", null, "PHONE"), "time missing");
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic", "LATE_CUSTOMER", LAST_SECOND, "EMAIL"), "unknown channel");
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic", "LATE_CUSTOMER", "2026-10-27T03:00:00Z", "PHONE"), "in the future");
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic", "LATE_CUSTOMER", "2026-10-22T03:00:00Z", "PHONE"), "before the booking existed");
+        assertEquals(400, cancelReported("demo-staff-dn", id, v, "Synthetic", "LATE_CUSTOMER", DAY_END, "PHONE"),
+            "first asked at 00:00 after the pickup day: a no-show, not a cancellation");
+        assertEquals("CONFIRMED", current(id).status(), "refused requests change nothing");
+        assertEquals(0, cancelledRows(id));
+        assertNull(kind(id));
+
+        // Asked at 23:59:59 on the pickup day, entered late by Staff: still a customer cancellation.
+        assertEquals(200, cancelReported("demo-staff-dn", id, v, "Synthetic: khách gọi hủy tối ngày nhận", "LATE_CUSTOMER", LAST_SECOND, "PHONE"));
+        assertEquals("CANCELLED", current(id).status());
+        assertEquals("LATE_CUSTOMER", kind(id));
+        assertEquals("Synthetic: khách gọi hủy tối ngày nhận | Khách báo hủy lúc 23:59 26/10/2026 (giờ Việt Nam) qua Điện thoại/hotline",
+            cancelledReason(id));
+    }
+
+    @Test
+    void qnsWithinThePickupDayTheRecordIsOptionalAndTheReportTimeSetsThe24HourMark() throws Exception {
+        var plain = confirmedOneWay();
+        clock.value = Instant.parse("2026-10-25T10:00:00Z"); // 17:00 on 25/10, 7 hours before the pickup day
+        assertEquals(200, cancelReported("demo-staff-dn", plain.id(), plain.version(), "Synthetic: khách xin hủy", "LATE_CUSTOMER", null, null));
+        assertEquals("LATE_CUSTOMER", kind(plain.id()));
+        assertEquals("Synthetic: khách xin hủy", cancelledReason(plain.id()), "nothing added without a record");
+
+        setup();
+        var reported = confirmedOneWay();
+        clock.value = Instant.parse("2026-10-25T10:00:00Z");
+        // The customer messaged 31 hours before the pickup day; Staff enters it later: counted as an early cancellation.
+        assertEquals(400, cancelReported("demo-staff-dn", reported.id(), reported.version(), "Synthetic", "LATE_CUSTOMER", "2026-10-25T10:00:01Z", "CHAT"),
+            "a time given within the day is still checked");
+        assertEquals(200, cancelReported("demo-staff-dn", reported.id(), reported.version(), "Synthetic: khách nhắn hủy hôm trước",
+            "LATE_CUSTOMER", "2026-10-24T10:00:00Z", "CHAT"));
+        assertEquals("EARLY_USER", kind(reported.id()), "the 24-hour mark counts from the customer's message");
+        assertEquals("Synthetic: khách nhắn hủy hôm trước | Khách báo hủy lúc 17:00 24/10/2026 (giờ Việt Nam) qua Tin nhắn/chat",
+            cancelledReason(reported.id()));
+    }
+
+    @Test
+    void qnsLeavesBusinessCancellationsAndAdminUnchanged() throws Exception {
+        var business = confirmedOneWay();
+        clock.value = Instant.parse(DAY_END);
+        assertEquals(200, cancelReported("demo-staff-dn", business.id(), business.version(), "Synthetic: xe hỏng", "BUSINESS", null, null));
+        assertEquals("BUSINESS", kind(business.id()));
+        assertEquals("Synthetic: xe hỏng", cancelledReason(business.id()));
+
+        setup();
+        var admin = confirmedOneWay();
+        clock.value = Instant.parse(DAY_END);
+        assertEquals(200, cancelReported("demo-admin", admin.id(), admin.version(), "Synthetic: Admin xử lý", "LATE_CUSTOMER", null, null),
+            "the existing Admin exception is not checked");
+        assertEquals("LATE_CUSTOMER", kind(admin.id()));
+    }
+
+    /** OP-06: a confirmed round trip at dn (Staff hn works at neither end). */
+    BookingService.View confirmedRoundTrip() {
+        var input = new BookingService.Input("v1", "dn", "dn", null, null, null, LocalDate.of(2026, 10, 26), LocalDate.of(2026, 10, 28));
+        long total = bookings.quote(user, input).total();
+        var b = bookings.create(user, new BookingService.Input("v1", "dn", "dn", null, null, total, LocalDate.of(2026, 10, 26), LocalDate.of(2026, 10, 28)));
+        rental.apply(staff, b.id(), new BookingService.Action("CONFIRMED", b.version(), null, null, false, false));
+        return current(b.id());
+    }
+
+    long version(String id) { return jdbc.queryForObject("select version from bookings where id=?", Long.class, id); }
+
+    @Test
+    void op06OnlyPickupBranchStaffCancelAndRefusalsLeaveTheBookingAsItWas() throws Exception {
+        var oneWay = confirmedOneWay();
+        long before = version(oneWay.id());
+        assertEquals(403, cancel("demo-staff-hn", oneWay.id(), oneWay.version(), "Synthetic: chi nhánh trả", "LATE_CUSTOMER", null), "return-branch Staff");
+        assertEquals("CONFIRMED", current(oneWay.id()).status());
+        assertEquals(before, version(oneWay.id()), "a refused cancellation writes nothing");
+        assertEquals(0, cancelledRows(oneWay.id()));
+        assertNull(kind(oneWay.id()));
+        assertEquals(200, cancel("demo-staff-dn", oneWay.id(), oneWay.version(), "Synthetic: chi nhánh nhận hủy", "LATE_CUSTOMER", null));
+
+        setup();
+        var round = confirmedRoundTrip();
+        assertEquals(403, cancel("demo-staff-hn", round.id(), round.version(), "Synthetic: chi nhánh ngoài tuyến", "LATE_CUSTOMER", null), "Staff outside the route");
+        assertEquals("CONFIRMED", current(round.id()).status());
+        assertEquals(200, cancel("demo-admin", round.id(), round.version(), "Synthetic: Admin hủy", "LATE_CUSTOMER", null), "Admin keeps the exception");
+    }
+
+    @Test
+    void op06TheCustomerCancelsUntilExactly24HoursBeforePickup() throws Exception {
+        var late = confirmedOneWay();
+        clock.value = Instant.parse("2026-10-24T17:00:01Z"); // pickup day starts 2026-10-25T17:00:00Z
+        assertEquals(400, cancel("demo-user", late.id(), late.version(), "Synthetic: khách tự hủy", null, null), "under 24 hours");
+        assertEquals("CONFIRMED", current(late.id()).status());
+        clock.value = Instant.parse("2026-10-24T17:00:00Z");
+        assertEquals(200, cancel("demo-user", late.id(), late.version(), "Synthetic: khách tự hủy", null, null), "exactly 24 hours");
+        assertEquals("CANCELLED", current(late.id()).status());
     }
 }

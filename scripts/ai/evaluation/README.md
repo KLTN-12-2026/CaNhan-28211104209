@@ -39,6 +39,16 @@ Chỉ dùng câu/dữ liệu tổng hợp, không sao chép hồ sơ, email/số
 - Đóng băng manifest/dataset/fixture hashes và split trước tuning. Baseline phát triển chỉ chạy dev; heldout không gửi model, không đọc kết quả để sửa prompt.
 - Gán nhãn heldout được phép đọc câu để xây gold, nhưng không dùng các câu đó làm ví dụ prompt hoặc nhóm sửa lỗi. Rà rubric bằng ví dụ dev trước khi chốt heldout.
 - Chỉ chạy heldout cuối sau khi đóng băng source/model/prompt. Đã dùng kết quả heldout để tối ưu thì lần sau không còn độc lập; phải lập tập kiểm chứng mới được rà và freeze. Không chuyển ca khó sang dev để tăng điểm.
+- **Đóng băng bằng pin.**
+  - Tạo pin: `python scripts/ai/freeze_pin.py create --out .runtime/<lượt>/FREEZE-PIN.json --graph-manifest <graph-manifest.json>`. Pin ghi HEAD và SHA-256 từng file theo nhóm: source, prompt (4 class Qwen), cấu hình, catalog (knowledge, pilot, seed), dataset (thư mục này) và ngưỡng. Pin cũng ghi manifest kèm digest các layer của model Ollama và manifest graph OSRM.
+  - Lệnh `create` từ chối khi file trong nhóm chưa commit, hoặc khi pin đã tồn tại.
+  - Trước và sau mỗi lần đo heldout chạy `python scripts/ai/freeze_pin.py check --pin …`: phải in `FROZEN`. `DRIFT` nghĩa là kết quả không còn thuộc bản đã đóng băng.
+  - Commit chỉ đổi file ngoài nhóm (báo cáo, tài liệu) không làm lệch pin.
+  - Pin và kết quả đo là dữ liệu runtime, không commit.
+- **Ngưỡng độ trễ đã duyệt** nằm ở [latency-thresholds.json](latency-thresholds.json) và được `chat_timing_summary.py` dùng.
+  - Chỉ tính lượt warm (model đã nạp), lấy `totalMs` do backend đo. Mỗi nhóm cần ít nhất 20 mẫu.
+  - FAQ: p50 < 12 s, p95 < 25 s. Tìm xe: p50 < 18 s, p95 < 25 s. Preview hành trình: ≤ 60 s mỗi lượt.
+  - Đổi ngưỡng cần quyết định mới và tạo pin mới.
 
 ## 3. Định dạng dữ liệu
 
@@ -127,7 +137,7 @@ Manifest evaluation có đủ `{schemaVersion, datasetVersion, datasets, profile
 - Chỉ placeholder nguyên token `{{bindingName}}` từ bindings allowlist đã khai báo; render input/expected một lần trước validation. Placeholder là toàn giá trị JSON giữ kiểu bindings, hoặc nằm trong text dùng string; không eval expression/shell. Thiếu binding là DATASET_INVALID. Ngày sau render là ISO đủ năm; nhãn không tự suy năm theo ngày máy.
 - Mapping logical ID→fixture ID cố định trong run, giữ dữ liệu synthetic cùng version/hash. Seed fixtures qua nguồn test được quản lý, không gọi công cụ đánh giá ghi vào DB người dùng.
 - Live series ghi model ID/digest có sẵn nếu lấy được, runtime/version, settings/prompt/source hashes, graph manifest/hash, fixture facts hash; không tự pull model/extract graph. Thiếu model digest phải ghi unknown, không suy bản model từ tên tag.
-- MySQL/OSRM chỉ dùng pool đã xác minh và schema/marker riêng theo [fixture policy](../../../skills/kltn-docker-fixtures/SKILL.md). Không33385/3306, không start/stop provider của người khác; series synthetic không thay bằng chứng live.
+- MySQL/OSRM chỉ dùng pool đã xác minh và schema/marker riêng theo chính sách fixture của dự án. Không33385/3306, không start/stop provider của người khác; series synthetic không thay bằng chứng live.
 
 ## 5. Phân loại kết quả từng ca
 

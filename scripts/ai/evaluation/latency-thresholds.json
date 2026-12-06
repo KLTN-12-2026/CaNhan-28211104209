@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "kdrive-latency-thresholds-v1",
+  "approvedOn": "2026-11-20",
+  "approvedBy": "project owner (P3-M3.1 decision)",
+  "basis": "warm turns only (model already loaded); totalMs measured by the backend for one chat turn",
+  "minSamples": 20,
+  "chat": {
+    "FAQ": {"p50Ms": 12000, "p95Ms": 25000},
+    "SEARCH": {"p50Ms": 18000, "p95Ms": 25000}
+  },
+  "itinerary": {
+    "previewMaxMs": 60000
+  }
+}

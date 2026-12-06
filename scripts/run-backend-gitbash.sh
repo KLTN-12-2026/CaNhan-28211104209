@@ -34,7 +34,12 @@ if [[ -n "$ENV_FILE" && -f "$ENV_FILE" ]]; then
       key=${BASH_REMATCH[2]}
       value=${BASH_REMATCH[3]}
       case "$key" in
-        DB_URL|DB_USER|DB_PASSWORD|JWT_SECRET|PORT|FRONTEND_ORIGIN|TOKEN_MINUTES|SEED_ENABLED|SEED_PASSWORD)
+        # Connection/auth settings plus the feature flags application.yml reads (deposit, rent, return, AI); any other key is ignored.
+        DB_URL|DB_USER|DB_PASSWORD|JWT_SECRET|PORT|FRONTEND_ORIGIN|TOKEN_MINUTES|SEED_ENABLED|SEED_PASSWORD|\
+        DEPOSIT_ENABLED|DEPOSIT_METHOD|VNPAY_TMN_CODE|VNPAY_HASH_SECRET|VNPAY_RETURN_URL|\
+        RENTAL_BALANCE_ENABLED|RENTAL_BALANCE_DEMO|RETURN_POLICY_ENABLED|RETURN_SETTLEMENT_DEMO|CONTRACT_ACCEPTANCE_ENABLED|\
+        LICENSE_PHOTO_DIRECTORY|AI_RECOMMENDATION_ENABLED|AI_ROUTING_ENABLED|AI_DAILY_LIMIT|AI_HOTLINE|AI_HOTLINE_SAMPLE|\
+        QWEN_PARSER_ENABLED|QWEN_MODEL|QWEN_KEEP_ALIVE|QWEN_NUM_GPU|GEMINI_PARSER_ENABLED|GEMINI_API_KEY|GEMINI_MODEL)
           if [[ ${#value} -ge 2 && ( ( ${value:0:1} == '"' && ${value: -1} == '"' ) || ( ${value:0:1} == "'" && ${value: -1} == "'" ) ) ]]; then
             value=${value:1:${#value}-2}
           fi
