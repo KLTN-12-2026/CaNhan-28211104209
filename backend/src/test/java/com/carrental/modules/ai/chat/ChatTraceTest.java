@@ -3,23 +3,16 @@ package com.carrental.modules.ai.chat;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.carrental.security.Actor;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,32 +33,20 @@ class ChatTraceTest {
     final AtomicReference<String> content = new AtomicReference<>();
     final AtomicInteger modelCalls = new AtomicInteger();
     final Actor renter = new Actor("u1", "USER", "Renter");
-    HttpServer stub;
-    QwenChatModel model;
+    ScriptedChatModel model;
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+        model = new ScriptedChatModel(call -> {
             modelCalls.incrementAndGet();
-            byte[] body = JSON.writeValueAsBytes(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get())));
-            exchange.sendResponseHeaders(200, body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+            return new ScriptedChatModel.Response(200, content.get());
         });
-        stub.start();
-        model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:8b", new AiProviderCapacity(), new AiDiagnostics());
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     ChatService service(ChatTimings timings) {
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
-        return new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
+        beans.addBean("chatModel", model);
+        return new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class),
             new AiDailyQuota(100, "10008888", true, Clock.systemUTC()), null, timings);
     }
 

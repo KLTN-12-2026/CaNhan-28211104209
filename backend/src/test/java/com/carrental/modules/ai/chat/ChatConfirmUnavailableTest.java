@@ -3,24 +3,17 @@ package com.carrental.modules.ai.chat;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
 import com.carrental.security.Actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,33 +38,21 @@ class ChatConfirmUnavailableTest {
     final Actor renter = new Actor("u1", "USER", "Renter");
     final ChatTimings timings = new ChatTimings(true);
     AiDailyQuota quota;
-    HttpServer stub;
     ChatService service;
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+        var model = new ScriptedChatModel(call -> {
             modelCalls.incrementAndGet();
             var step = steps.isEmpty() ? new Step(500, "{}") : steps.poll();
-            byte[] body = JSON.writeValueAsBytes(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", step.content())));
-            exchange.sendResponseHeaders(step.status(), body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+            return new ScriptedChatModel.Response(step.status(), step.content());
         });
-        stub.start();
-        var model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:8b", new AiProviderCapacity(), new AiDiagnostics());
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         quota = new AiDailyQuota(10, "10008888", true, Clock.systemUTC());
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
-            beans.getBeanProvider(QwenChatModel.class), quota, null, timings);
+            beans.getBeanProvider(ChatModel.class), quota, null, timings);
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     void draftThen(int confirmStatus, String confirmContent) throws Exception {
         steps.add(new Step(200, JSON.writeValueAsString(Map.of("intent", "ANSWER",

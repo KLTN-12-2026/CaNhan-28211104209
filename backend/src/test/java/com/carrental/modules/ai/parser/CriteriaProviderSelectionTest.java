@@ -12,13 +12,14 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.io.ClassPathResource;
 
 /**
- * G2 (RT-GEM-PARSER): the criteria reader defaults to Gemini; qwen stays selectable; an unknown value stops
- * startup. Test suites pin qwen in test application.properties, so this class runs without that file.
+ * G2 (RT-GEM-PARSER): the criteria reader defaults to Gemini; none turns it off; any other value (the removed qwen
+ * included, RM-QWEN 05/12/2026) stops startup. Test suites pin none in test application.properties, so this class
+ * runs without that file.
  */
 class CriteriaProviderSelectionTest {
     private ApplicationContextRunner runner() {
         return new ApplicationContextRunner()
-            .withUserConfiguration(CriteriaParserConfiguration.class, GeminiCriteriaParser.class, QwenCriteriaParser.class)
+            .withUserConfiguration(CriteriaParserConfiguration.class, GeminiCriteriaParser.class)
             .withBean(ObjectMapper.class, ObjectMapper::new).withBean(AiProviderCapacity.class)
             .withBean(AiDiagnostics.class).withBean(GeminiDailyLimit.class, () -> new GeminiDailyLimit(Clock.systemUTC(), 450));
     }
@@ -32,42 +33,33 @@ class CriteriaProviderSelectionTest {
         assertNull(app.getProperty("app.gemini-parser-enabled"), "the old switch is gone");
     }
 
-    @Test void noProviderSettingSelectsGeminiAndNoQwenBean() {
+    @Test void noProviderSettingSelectsGemini() {
         runner().withPropertyValues("GEMINI_API_KEY=fake-default-test-key").run(context -> {
             assertNull(context.getStartupFailure());
-            var selected = context.getBean("selectedCriteriaParser", CriteriaParser.class);
+            var selected = context.getBean(CriteriaParser.class);
             var gemini = assertInstanceOf(GeminiCriteriaParser.class, selected);
             assertTrue(gemini.configured());
-            assertTrue(context.getBeansOfType(QwenCriteriaParser.class).isEmpty());
         });
     }
 
     @Test void missingKeyStillStartsButStaysUnconfigured() {
         runner().run(context -> {
             assertNull(context.getStartupFailure());
-            assertFalse(((GeminiCriteriaParser) context.getBean("selectedCriteriaParser")).configured());
+            assertFalse(((GeminiCriteriaParser) context.getBean(CriteriaParser.class)).configured());
         });
     }
 
-    @Test void qwenIsSelectableAndGeminiIsThenNotCreated() {
-        runner().withPropertyValues("app.ai-criteria-provider=qwen", "app.qwen-parser-enabled=true",
-                "GEMINI_API_KEY=fake-default-test-key").run(context -> {
-            assertNull(context.getStartupFailure());
-            assertInstanceOf(QwenCriteriaParser.class, context.getBean("selectedCriteriaParser", CriteriaParser.class));
-            assertTrue(context.getBeansOfType(GeminiCriteriaParser.class).isEmpty(), "no Gemini fallback bean");
-        });
-    }
-
-    @Test void qwenChosenButDisabledLeavesNoReader() {
-        runner().withPropertyValues("app.ai-criteria-provider=qwen").run(context -> {
+    @Test void noneLeavesNoReader() {
+        runner().withPropertyValues("app.ai-criteria-provider=none", "GEMINI_API_KEY=fake-default-test-key").run(context -> {
             assertNull(context.getStartupFailure());
             assertTrue(context.getBeansOfType(CriteriaParser.class).isEmpty(), "service answers 503 form instead");
         });
     }
 
     @Test void unknownProviderFailsStartup() {
-        runner().withPropertyValues("app.ai-criteria-provider=openai").run(context ->
-            assertNotNull(context.getStartupFailure()));
+        for (String provider : List.of("openai", "qwen"))
+            runner().withPropertyValues("app.ai-criteria-provider=" + provider).run(context ->
+                assertNotNull(context.getStartupFailure(), provider));
     }
 
     @Test void geminiSchemaReplacesIntegerEnumAndOneOf() {
@@ -92,7 +84,7 @@ class CriteriaProviderSelectionTest {
             CriteriaExtractionContract.forGemini(Map.of("type", "integer", "enum", List.of(1, 2))));
     }
 
-    @Test void qwenAndGeminiShareThePromptAndSchemaContent() {
+    @Test void plainAndBranchPromptsAndSchemaContent() {
         var text = "4 người, ngân sách 3 triệu, nhận Đà Nẵng";
         assertEquals(CriteriaExtractionContract.DECISION_PROMPT + CriteriaExtractionContract.SYSTEM_PROMPT,
             CriteriaExtractionContract.prompt(List.of("Đà Nẵng")));

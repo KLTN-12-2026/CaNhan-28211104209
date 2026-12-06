@@ -8,18 +8,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.*;
 
 /**
  * G2 (RT-GEM-PARSER): Gemini is the default criteria reader. Without GEMINI_API_KEY the application still starts,
- * /ai/criteria/parse answers 503 pointing to the form, the customer's question is given back, and Qwen is not used.
+ * /ai/criteria/parse answers 503 pointing to the form, the customer's question is given back, and no other model is used.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=gemini-criteria-missing-key-secret-at-least-32-bytes",
-    "app.ai-criteria-provider=gemini", "GEMINI_API_KEY=", "app.qwen-parser-enabled=true",
+    "app.ai-criteria-provider=gemini", "GEMINI_API_KEY=",
     "app.seed-enabled=true", "app.seed-password=GeminiCriteriaKey123!",
     "spring.datasource.url=jdbc:h2:mem:gemini_criteria_missing_key;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",
@@ -29,7 +28,7 @@ class GeminiCriteriaMissingKeyHttpTest {
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired AccountService accounts;
-    @Autowired @Qualifier("selectedCriteriaParser") CriteriaParser selected;
+    @Autowired CriteriaParser selected;
 
     HttpHeaders headers() {
         var headers = new HttpHeaders(); headers.setContentType(MediaType.APPLICATION_JSON);
@@ -43,7 +42,7 @@ class GeminiCriteriaMissingKeyHttpTest {
     }
 
     @Test void applicationStartsParseIs503AndTheQuestionIsGivenBack() {
-        var gemini = assertInstanceOf(GeminiCriteriaParser.class, selected, "Qwen is enabled but not selected");
+        var gemini = assertInstanceOf(GeminiCriteriaParser.class, selected);
         assertFalse(gemini.configured());
 
         var health = http.getForEntity("/api/v1/health", JsonNode.class);

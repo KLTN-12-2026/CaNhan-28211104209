@@ -202,7 +202,7 @@ public class ChatService {
     private final KnowledgeBase knowledge;
     private final KnowledgeRetriever retriever;
     private final ChatPromptBuilder builder;
-    private final ObjectProvider<? extends ChatModel> model;
+    private final ObjectProvider<ChatModel> model;
     private final AiDailyQuota quota;
     @Autowired private VerifiedEmailGuard emailVerification;
     private final ChatVehicleSearch search;
@@ -216,19 +216,19 @@ public class ChatService {
     static final int LEAK_RUN = 8;
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
+                       ObjectProvider<ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
         this(knowledge, retriever, builder, model, quota, search, new ChatTimings());
     }
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ObjectProvider<ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings) {
         this(knowledge, retriever, builder, model, quota, search, timings, new ChatGaps(java.time.Clock.systemUTC()));
     }
 
     @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       @org.springframework.beans.factory.annotation.Qualifier("selectedChatModel") ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ObjectProvider<ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings, ChatGaps gaps) {
         this.timings = timings;
         this.gaps = Objects.requireNonNull(gaps);
@@ -239,7 +239,7 @@ public class ChatService {
         this.quota = quota;
         this.search = search;
         var selected = model.getIfAvailable();
-        var runs = new HashSet<String>(runs(builder.rules() + " " + QwenChatModel.FORMAT_RULES
+        var runs = new HashSet<String>(runs(builder.rules() + " " + ChatContract.FORMAT_RULES
             + " " + (selected == null ? "" : selected.additionalInstructionRules())));
         runs.removeAll(runs(knowledge.fallbackReply()));
         for (var e : knowledge.entries()) runs.removeAll(runs(e.answer()));
@@ -282,13 +282,13 @@ public class ChatService {
 
     /** Question answering only (no vehicle search), with a daily limit. */
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota) {
+                       ObjectProvider<ChatModel> model, AiDailyQuota quota) {
         this(knowledge, retriever, builder, model, quota, null);
     }
 
     /** No daily limit: unit tests and offline tools. */
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<? extends ChatModel> model) {
+                       ObjectProvider<ChatModel> model) {
         this(knowledge, retriever, builder, model, AiDailyQuota.unlimited());
     }
 
@@ -398,7 +398,7 @@ public class ChatService {
         var passages = retriever.retrieve(message);
         clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
         var candidates = retriever.candidates(message);
-        clock.retrieveNanos = ChatTimings.Clock.since(t); // G3: includes the embedding call when the combined ranking is on
+        clock.retrieveNanos = ChatTimings.Clock.since(t);
         var prompt = builder.build(message, history, candidates); // 400 for blank, oversized or sensitive input
         var guards = new ArrayList<Guard>();
         if (choice != null) {
@@ -478,7 +478,7 @@ public class ChatService {
             // P4-M4.4-F2: a date the backend cannot read (no year, not on the calendar) is explained by the backend
             // and the search goes on, instead of the model's general fallback.
             if (direct == null && search.unreadDateAnswer(message, session, active))
-                direct = new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of());
+                direct = new ChatContract.Criteria(null, null, null, null, null, null, null, List.of());
             if (direct != null) {
                 guards.add(Guard.ANSWERED_WITHOUT_MODEL);
                 clock.answeredWithoutModel = true;
@@ -489,7 +489,7 @@ public class ChatService {
         }
         var engine = model.getIfAvailable();
         if (engine == null) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Chưa bật trợ lý hỏi đáp.");
-        var hints = searching ? search.hints(message, active) : QwenChatModel.SearchHints.NONE;
+        var hints = searching ? search.hints(message, active) : ChatContract.SearchHints.NONE;
         if (actor == null)
             return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock, deadline);
         // D4: the question counts once the backend has a complete answer for it. A backend failure after the model
@@ -502,13 +502,12 @@ public class ChatService {
         }
     }
 
-    private static QwenChatModel.Reply ask(ChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
-                                           QwenChatModel.SearchHints hints, ChatTimings.Clock clock) {
+    private static ChatContract.Reply ask(ChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
+                                           ChatContract.SearchHints hints, ChatTimings.Clock clock) {
         clock.modelCalled = true;
         long t = System.nanoTime();
         try {
             var reply = engine.ask(prompt, deadline, hints);
-            clock.usage = reply.usage();
             clock.drafted(reply.intent(), reply.citations());
             return reply;
         } finally {
@@ -516,7 +515,7 @@ public class ChatService {
         }
     }
 
-    private ChatVehicleSearch.Result run(Actor actor, String message, QwenChatModel.Criteria drafted,
+    private ChatVehicleSearch.Result run(Actor actor, String message, ChatContract.Criteria drafted,
                                          ChatVehicleSearch.Session session, List<RentalBranchCatalog.Item> active,
                                          ChatTimings.Clock clock) {
         long t = System.nanoTime();
@@ -527,20 +526,20 @@ public class ChatService {
         }
     }
 
-    private Answer finish(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection,
+    private Answer finish(ChatContract.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection,
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
                           List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock, AiRequestDeadline deadline) {
-        boolean none = QwenChatModel.CODE_NONE.equals(drafted.reply()) && session == null && !injection;
+        boolean none = ChatContract.CODE_NONE.equals(drafted.reply()) && session == null && !injection;
         // N2: "no information" for "Kể tên ba loài chim" (no rental word, no entry near it, and not "Có … không?", which
         // may ask what the service offers) is off-topic; for "Đơn của tôi thanh toán chưa" it is the own-booking refusal.
         String code = none && CriteriaResolver.asksAboutOwnBooking(message) && !CriteriaResolver.asksHowTo(message)
                 && !CriteriaResolver.asksBookingPolicy(message)
                 && (" " + questionKey(message) + " ").contains(" đơn ")
-            ? QwenChatModel.CODE_OWN_BOOKING
+            ? ChatContract.CODE_OWN_BOOKING
             : none && !inDomain(message) && prompt.passageIds().isEmpty() && !CriteriaResolver.asksAboutService(message)
-                && !questionKey(message).matches("có .* không.*") ? QwenChatModel.CODE_OFF_TOPIC : null;
-        var checked = check(withApprovedText(code == null ? drafted : new QwenChatModel.Reply("OUT_OF_SCOPE", code, List.of(),
-            drafted.criteria(), drafted.usage())), prompt, message, injection, guards);
+                && !questionKey(message).matches("có .* không.*") ? ChatContract.CODE_OFF_TOPIC : null;
+        var checked = check(withApprovedText(code == null ? drafted : new ChatContract.Reply("OUT_OF_SCOPE", code, List.of(),
+            drafted.criteria())), prompt, message, injection, guards);
         checked = confirmed(checked, message, guards, deadline, clock);
         String approved = injection ? null : approvedQuestions.get(questionKey(message));
         if (approved != null && !checked.citations().contains(approved)) {
@@ -617,14 +616,14 @@ public class ChatService {
     }
 
     /** N2: the approved sentence a reply code stands for; a reply that is no code is left as it is. */
-    private QwenChatModel.Reply withApprovedText(QwenChatModel.Reply d) {
+    private ChatContract.Reply withApprovedText(ChatContract.Reply d) {
         return switch (d.reply()) {
-            case QwenChatModel.CODE_NONE -> new QwenChatModel.Reply("ANSWER", knowledge.fallbackReply(), List.of(), d.criteria(), d.usage());
-            case QwenChatModel.CODE_OFF_TOPIC -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G01"), List.of(), d.criteria(), d.usage());
-            case QwenChatModel.CODE_ON_BEHALF -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G02"), List.of(), d.criteria(), d.usage());
-            case QwenChatModel.CODE_OWN_BOOKING -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G03"), List.of(), d.criteria(), d.usage());
-            case QwenChatModel.CODE_ANSWER -> new QwenChatModel.Reply("ANSWER", d.reply(), d.citations(), d.criteria(), d.usage());
-            case QwenChatModel.CODE_SEARCH -> new QwenChatModel.Reply(d.intent(), ASK_WITHOUT_AMOUNT, d.citations(), d.criteria(), d.usage());
+            case ChatContract.CODE_NONE -> new ChatContract.Reply("ANSWER", knowledge.fallbackReply(), List.of(), d.criteria());
+            case ChatContract.CODE_OFF_TOPIC -> new ChatContract.Reply("OUT_OF_SCOPE", refusal("K-G01"), List.of(), d.criteria());
+            case ChatContract.CODE_ON_BEHALF -> new ChatContract.Reply("OUT_OF_SCOPE", refusal("K-G02"), List.of(), d.criteria());
+            case ChatContract.CODE_OWN_BOOKING -> new ChatContract.Reply("OUT_OF_SCOPE", refusal("K-G03"), List.of(), d.criteria());
+            case ChatContract.CODE_ANSWER -> new ChatContract.Reply("ANSWER", d.reply(), d.citations(), d.criteria());
+            case ChatContract.CODE_SEARCH -> new ChatContract.Reply(d.intent(), ASK_WITHOUT_AMOUNT, d.citations(), d.criteria());
             default -> d;
         };
     }
@@ -635,8 +634,6 @@ public class ChatService {
         var near = retriever.candidates(message);
         if (checked.citations().stream().anyMatch(id -> near.stream()
                 .anyMatch(m -> m.entry().id().equals(id) && m.score() >= CONFIRM_BELOW))) return checked;
-        // G4: with the combined ranking on, an entry it ranks confidently needs no second look either.
-        if (checked.citations().stream().anyMatch(id -> retriever.confidentByMeaning(message, id))) return checked;
         String id = checked.citations().get(0);
         var engine = model.getIfAvailable();
         if (engine != null) {
@@ -665,7 +662,7 @@ public class ChatService {
         return all.size() > 1 && all.get(0).score() < CLEAR_LEAD * all.get(1).score() ? null : near.get(0).entry().id();
     }
 
-    Answer check(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection, List<Guard> guards) {
+    Answer check(ChatContract.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection, List<Guard> guards) {
         String intent = drafted.intent();
         String reply = drafted.reply();
         var citations = new ArrayList<String>();
@@ -858,12 +855,6 @@ public class ChatService {
     private List<Option> followUps(List<String> parts, Set<String> suggested) {
         var out = new LinkedHashMap<String, Option>();
         for (String p : parts.subList(1, parts.size())) {
-            // G3: with the combined ranking on, its best entry gives the button (a button, never a source).
-            var byMeaning = retriever.followUp(p);
-            if (byMeaning.isPresent()) {
-                out.putIfAbsent(byMeaning.get().id(), option(byMeaning.get()));
-                continue;
-            }
             var found = retriever.retrieve(p);
             if (!found.isEmpty()) {
                 out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));

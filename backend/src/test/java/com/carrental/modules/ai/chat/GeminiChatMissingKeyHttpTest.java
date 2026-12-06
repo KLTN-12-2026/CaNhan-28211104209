@@ -8,19 +8,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.*;
 
 /**
  * G1 (RT-GEM-CHAT): Gemini is the default chat model. Without GEMINI_API_KEY the whole application still starts,
- * the chat answers 503 with a clear reason, the customer's question is given back, and Qwen is never called.
+ * the chat answers 503 with a clear reason, the customer's question is given back, and no other provider is called.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=gemini-missing-key-test-secret-at-least-32-bytes",
     "app.ai-chat-provider=gemini", "GEMINI_API_KEY=",
-    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-criteria-provider=none",
     "app.seed-enabled=true", "app.seed-password=GeminiMissingKey123!",
     "spring.datasource.url=jdbc:h2:mem:gemini_missing_key;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",
@@ -30,7 +29,7 @@ class GeminiChatMissingKeyHttpTest {
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired AccountService accounts;
-    @Autowired @Qualifier("selectedChatModel") ChatModel selected;
+    @Autowired ChatModel selected;
 
     HttpHeaders headers() {
         var headers = new HttpHeaders(); headers.setContentType(MediaType.APPLICATION_JSON);

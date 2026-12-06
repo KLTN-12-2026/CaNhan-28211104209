@@ -5,19 +5,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.chat.ChatPromptBuilder;
-import com.carrental.modules.ai.chat.QwenChatModel;
+import com.carrental.modules.ai.chat.ScriptedChatModel;
 import com.carrental.modules.user.service.AccountService;
 import com.carrental.security.TokenService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,12 +26,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * C2.4 over HTTP: the production chat stack (retriever, prompt builder, QwenChatModel, grounding checks,
- * daily allowance) against a loopback stub speaking the Ollama chat protocol. Not evidence of answer quality.
+ * C2.4 over HTTP: the production chat stack (retriever, prompt builder, grounding checks, daily allowance) with a
+ * scripted chat model in place of the provider (RM-QWEN). Not evidence of answer quality.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-http-test-secret-at-least-32-bytes",
-    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-criteria-provider=none",
     "app.seed-enabled=true", "app.seed-password=AiChatOnly123!",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
@@ -45,34 +40,25 @@ class AiChatHttpTest {
     static final Instant NOW = Instant.parse("2026-11-11T03:00:00Z");
     static final String FAILING = "Câu này làm provider trả 500 về đặt cọc?";
     static final List<JsonNode> PROVIDER_REQUESTS = new CopyOnWriteArrayList<>();
-    static HttpServer stub;
     static AiProviderCapacity sharedCapacity;
 
     @TestConfiguration static class Config {
         @Bean @Primary Clock chatClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
-        @Bean QwenChatModel scriptedQwenChat(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) throws Exception {
+        @Bean ScriptedChatModel scriptedChat(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) {
             sharedCapacity = capacity;
-            stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            stub.createContext("/api/chat", exchange -> {
-                var request = mapper.readTree(exchange.getRequestBody().readAllBytes());
-                PROVIDER_REQUESTS.add(request);
-                var messages = request.path("messages");
-                String text = messages.get(messages.size() - 1).path("content").asText();
-                byte[] reply = FAILING.equals(text) ? new byte[0] : mapper.writeValueAsBytes(Map.of(
-                    "model", "qwen3:8b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", mapper.writeValueAsString(Map.of(
+            return new ScriptedChatModel(call -> {
+                PROVIDER_REQUESTS.add(mapper.valueToTree(Map.of("messages", call.messages(),
+                    "branchNames", call.hints() == null ? List.of() : call.hints().branchNames())));
+                if (FAILING.equals(call.lastContent())) return new ScriptedChatModel.Response(500, null);
+                try {
+                    return ScriptedChatModel.Response.ok(mapper.writeValueAsString(Map.of(
                         "intent", "ANSWER",
                         "reply", "Yêu cầu thuê được giữ lịch tối đa 2 giờ và không quá hết ngày nhận xe.",
-                        "citations", List.of("K-B04"))))));
-                exchange.sendResponseHeaders(reply.length == 0 ? 500 : 200, reply.length == 0 ? -1 : reply.length);
-                try (var out = exchange.getResponseBody()) { out.write(reply); }
-            });
-            stub.start();
-            return new QwenChatModel(mapper, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-                Duration.ofSeconds(10), "qwen3:8b", capacity, diagnostics);
+                        "citations", List.of("K-B04"))));
+                } catch (Exception error) { throw new IllegalStateException(error); }
+            }, capacity, diagnostics);
         }
     }
-    @AfterAll static void stopStub() { if (stub != null) stub.stop(0); }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry r) { AssistantReviewQuoteFlowSupport.database(r, "ai_chat_http"); }
 
@@ -271,7 +257,7 @@ class AiChatHttpTest {
             assertFalse(PROVIDER_REQUESTS.get(0).toString().contains("\"" + forbidden + "\""), forbidden);
 
         // Busy provider and provider failure: errors, not answers, and free.
-        try (var held = sharedCapacity.acquire(AiProviderCapacity.Provider.QWEN)) {
+        try (var held = sharedCapacity.acquire(AiProviderCapacity.Provider.GEMINI)) {
             var busy = ask("demo-user", question);
             assertEquals(429, busy.getStatusCode().value());
             assertFalse(busy.getBody().has("code"), "provider busy is not the daily limit");

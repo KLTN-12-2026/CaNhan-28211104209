@@ -16,14 +16,11 @@ import org.springframework.stereotype.Component;
 @Component
 public final class AiDiagnostics {
     public enum Provider {
-        QWEN,
         GEMINI,
         OSRM
     }
 
     public enum Model {
-        QWEN3_8B,
-        QWEN3_4B,
         GEMINI_CHAT,
         NOT_PINNED,
         UNSUPPORTED
@@ -149,8 +146,6 @@ public final class AiDiagnostics {
     public static Model modelLabel(String configuredModel) {
         if (configuredModel != null && configuredModel.matches("gemini-[a-z0-9.-]{1,80}")) return Model.GEMINI_CHAT;
         return switch (configuredModel == null ? "" : configuredModel) {
-            case "qwen3:8b" -> Model.QWEN3_8B;
-            case "qwen3:4b" -> Model.QWEN3_4B;
             case "NOT_PINNED" -> Model.NOT_PINNED;
             default -> Model.UNSUPPORTED;
         };

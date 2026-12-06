@@ -29,8 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "app.seed-enabled=true",
     "app.seed-password=LocationApiTestOnly123!",
     "app.jwt-secret=preview-http-test-secret-at-least-32-bytes",
-    "app.qwen-parser-enabled=false",
-    "app.ai-criteria-provider=qwen",
+    "app.ai-criteria-provider=none",
     "app.ai-routing-enabled=false"
 })
 @AutoConfigureMockMvc
@@ -195,8 +194,9 @@ public class ItineraryPreviewHttpIntegrationTest {
         mvc.perform(get("/api/v1/health"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("UP"))
-            .andExpect(jsonPath("$.ai.qwen.configuredEnabled").value(false))
-            .andExpect(jsonPath("$.ai.qwen.readiness").value("DISABLED"))
+            .andExpect(jsonPath("$.ai.qwen").doesNotExist())
+            .andExpect(jsonPath("$.ai.chat.readiness").value("DISABLED"))
+            .andExpect(jsonPath("$.ai.criteria.readiness").value("DISABLED"))
             .andExpect(jsonPath("$.ai.osrm.readiness").value("NOT_CHECKED"));
     }
 

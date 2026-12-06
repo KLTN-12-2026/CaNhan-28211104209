@@ -71,42 +71,10 @@ Output mới gồm manifest.json, results.jsonl (flush sau từng ca), summary.j
 python -X utf8 scripts/ai/evaluation/test_evaluation.py -v
 python -X utf8 scripts/ai/evaluation/test_validate_scenarios.py -v
 python -X utf8 scripts/ai/evaluation/test_validate_parser_dataset.py -v
-python -X utf8 scripts/ai/evaluation/test_live_baseline.py -v
 ```
 
 Test runner gồm vectors đúng/sai, công thức tính tay, response ngoài top3, witness khác, mutation, adverse sai cause, zero denominators, exits0/1/2, duplicate/missing cases, refuse-existing, redaction, và HTTP loopback no redirect/retry/timeout. Các server test dùng cổng0 và dừng đúng instance do test tạo. Trong sandbox chặn loopback, cần quyền chạy test ngoài sandbox; không đổi assertions để PASS. Khi đổi backend test, chạy JDK21 `./mvnw.cmd verify` theo AGENTS.md; H2 và test-double không thay gate MySQL/model/OSRM thực của giai đoạn sau.
 
-## Baseline local có provider thật
+## Baseline local có provider thật (đã gỡ)
 
-`run_live_baseline.py` dành cho Windows, JDK21, Python và Ollama đã cài. Qwen3:8b phải có sẵn trong model store; pool OSRM phải có registry hợp lệ, graph đúng hash và đang dừng. Runner từ chối cổng bận, không tải model/image, tạo container hoặc dùng DB website. Thư mục output phải mới dưới `.runtime/`.
-
-```powershell
-python -X utf8 scripts/ai/evaluation/run_live_baseline.py --evidence .runtime/ai-baseline-new --java-home E:/Tools/Java/jdk-21.0.12.1+1
-```
-
-Có thể chỉ định `--ollama-exe` và `--models` cho đường dẫn đã cài khác. Runner thực hiện Maven verify trước khi start provider; giữ log/XML và hash source/dataset. Nó khởi động Ollama riêng và đúng pool OSRM đã xác minh, rồi dừng đúng PID/container sở hữu trong finally. Không chạy cùng agent hay dịch vụ khác; không sửa source/dataset khi đang đo.
-
-- `AiLiveBaselineIT` là entrypoint opt-in, không thuộc Surefire mặc định: H2/catalog/Clock riêng, API HTTP thật, token chỉ trong môi trường child. Chạy100dev quality và20×3 performance, đọc lại DB để kiểm không mutation. Không gửi heldout.
-- `--ollama-observe` của HTTP runner ghim digest/runtime từ API metadata, kiểm lại cuối series, ghi trạng thái `/api/ps` trước từng request. COLD nghĩa model chưa resident tại thời điểm quan sát; WARM nghĩa cùng digest đang resident; lỗi metadata hoặc digest khác là UNKNOWN. Đây là latency HTTP toàn request, kể cả guard không gọi model, không phải thời gian inference thuần. Không ép unload hoặc gộp60attempt với100quality.
-- `AiEvaluationFixtureTest -Dai.eval.liveQwen=true` dùng Qwen thật cho ca hành trình thường. Recommendation vẫn là quy tắc; adverse dùng provider có kiểm soát; graph vẫn synthetic để giữ oracle. Capture live này là series hỗn hợp, không phải60lần inference hay tuyến OSRM thật.
-- OSRM thật được kiểm riêng bằng `LocationRouteHttpServerTest#onlineRoutePreview_RequiresLiveOsrm_MustBeVerified_BothDirectionsAndMultiPoint`, với graph/image được pin. Bài kiểm tra này không thay baseline semantic của30ca itinerary hoặc chứng minh MySQL.
-
-`status.json` ghi tiến độ và exit từng command. Chất lượng có exit1 vẫn được giữ để phân tích finding; exit2/missing execution làm lượt bị chặn. `BASELINE_COLLECTED_EXPLORATORY` chỉ xác nhận thu thập, không đồng nghĩa numeric gates hoặc review nhãn đạt. DRAFT luôn giữ certified=false. Kiểm log/XML từng lượt; các test có điều kiện bị skip không được tính là PASS.
-
-## G4 one-shot Qwen smoke
-
-`backend/src/test/java/com/carrental/AiLiveSmokeIT.java` is an explicit two-inference smoke through the real Spring Boot HTTP server. It uses a dedicated H2 database, synthetic user and location fixtures, the real Qwen parser/planner/shared capacity/diagnostics, and one synthetic OSRM route stub. It does not call live OSRM, persist itineraries, or run the 100+60 baseline. The parser and planner case IDs and expected results are fixed in the test; each is attempted once in order, and sanitized per-attempt evidence records HTTP status, duration, observed diagnostics cause, and summarized output without tokens, raw prompts, or response bodies.
-
-Before running, verify the existing loopback Ollama identity, `/api/version`, `/api/tags`, `/api/ps`, `qwen3:8b` tag digest against the local manifest, and blob sizes. A model not resident before the first case is recorded as such; do not unload or otherwise manipulate a user-owned service to create a cold run. Never start a second Ollama server or call a provider health/inference probe outside the two planned backend requests. Use a new output directory under this task's `.runtime` evidence folder:
-
-```powershell
-$runId = [guid]::NewGuid().ToString('N')
-$evidence = 'E:/AI/BERT_Project/codepython/KLTN/.runtime/coordination-ai-g4-smoke-copilot-20261103-01/evidence'
-$preflight = "$evidence/ollama-preflight-$runId.json"
-$output = "$evidence/smoke-run-$runId"
-# Write a fresh metadata-only preflight to $preflight before starting the focused test.
-Set-Location 'E:/AI/BERT_Project/codepython/KLTN/backend'
-./mvnw.cmd "-Dtest=AiLiveSmokeIT" "-Dai.eval.liveSmoke=true" "-Dai.eval.preflight=$preflight" "-Dai.eval.output=$output" test
-```
-
-The test refuses an existing output directory and verifies its H2 URL. It records both attempts even when one has a provider/API/quality failure; a non-matching expected result fails the focused test and remains a finding, not a reason to retry. The itinerary preview uses a test-only OSRM stub, so results support only the Qwen/backend itinerary smoke, not route or OSRM acceptance. Read the resulting summary together with Ollama metadata readback; test success alone does not certify the model or the G4 system.
+RM-QWEN (05/12/2026): Qwen/Ollama đã bị gỡ khỏi dự án. `run_live_baseline.py`, `AiLiveBaselineIT`, `AiLiveSmokeIT`, cờ `--ollama-observe`/`--ollama-model` của HTTP runner và chế độ `-Dai.eval.liveQwen` của `AiEvaluationFixtureTest` không còn. Evidence các lượt đã chạy giữ nguyên trong `.runtime/` làm nguồn gốc; capture cũ vẫn phát lại được (`validate_model` vẫn nhận metadata qwen3 đã ghim). Đo chat thật dùng `run_chat_live.py` với Gemini; OSRM thật vẫn kiểm bằng `LocationRouteHttpServerTest#onlineRoutePreview_RequiresLiveOsrm_MustBeVerified_BothDirectionsAndMultiPoint`.

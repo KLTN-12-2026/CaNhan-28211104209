@@ -5,17 +5,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiProviderCapacity;
-import com.carrental.modules.ai.parser.QwenCriteriaParser;
+import com.carrental.modules.ai.parser.ScriptedCriteriaParser;
 import com.carrental.modules.booking.service.BookingService;
 import com.carrental.modules.user.service.AccountService;
 import com.carrental.modules.user.service.LicenseService;
 import com.carrental.security.Actor;
 import com.carrental.security.TokenService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -29,14 +25,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
 
 /**
- * Scripted provider: the production QwenCriteriaParser (schema, envelope and extraction validation)
- * talks to a loopback stub speaking the Ollama chat protocol with pre-written model content.
- * This proves the backend parse → review/edit → recommendation → vehicle → quote chain over HTTP;
- * it is not evidence of Qwen extraction quality. AssistantReviewQuoteLiveIT covers the live model.
+ * Scripted provider: a ScriptedCriteriaParser answers pre-written model content, which goes through the production
+ * criteria contract (schema and extraction validation). This proves the backend parse → review/edit →
+ * recommendation → vehicle → quote chain over HTTP; it is not evidence of model extraction quality.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=assistant-flow-test-secret-at-least-32-bytes",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-recommendation-enabled=true", "app.ai-criteria-provider=none",
     // These flows share one context and one renter across tests; AiDailyQuotaHttpTest covers the allowance.
     "app.ai-daily-limit=1000",
     "app.seed-enabled=true", "app.seed-password=AssistantFlowOnly123!",
@@ -47,7 +42,6 @@ class AssistantReviewQuoteFlowHttpTest {
     static final Instant NOW = Instant.parse("2026-10-20T08:00:00Z");
     static final Map<String, String> SCRIPT = new HashMap<>();
     static final List<String> PROVIDER_REQUESTS = new CopyOnWriteArrayList<>();
-    static HttpServer stub;
     /** Test-only hook executed inside the provider call, i.e. while the HTTP parse request is in flight. */
     static volatile Runnable duringParse;
 
@@ -70,28 +64,16 @@ class AssistantReviewQuoteFlowHttpTest {
 
     @TestConfiguration static class Config {
         @Bean @Primary Clock flowClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
-        @Bean QwenCriteriaParser scriptedQwen(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) throws Exception {
-            stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            stub.createContext("/api/chat", exchange -> {
-                String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                PROVIDER_REQUESTS.add(request);
+        @Bean ScriptedCriteriaParser scriptedReader(AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+            return new ScriptedCriteriaParser(call -> {
+                PROVIDER_REQUESTS.add(call.toString());
                 var hook = duringParse;
                 if (hook != null) hook.run();
-                var body = mapper.readTree(request);
-                String text = body.path("messages").get(1).path("content").asText();
-                String content = SCRIPT.get(text);
-                byte[] reply = content == null ? new byte[0] : mapper.writeValueAsBytes(Map.of(
-                    "model", "qwen3:8b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", content)));
-                exchange.sendResponseHeaders(content == null ? 500 : 200, reply.length == 0 ? -1 : reply.length);
-                try (var out = exchange.getResponseBody()) { out.write(reply); }
-            });
-            stub.start();
-            return new QwenCriteriaParser(mapper, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-                Duration.ofSeconds(10), "qwen3:8b", capacity, diagnostics);
+                String content = SCRIPT.get(call.text());
+                return new ScriptedCriteriaParser.Response(content == null ? 500 : 200, content);
+            }, capacity, diagnostics);
         }
     }
-    @AfterAll static void stopStub() { if (stub != null) stub.stop(0); }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry r) { AssistantReviewQuoteFlowSupport.database(r, "assistant_flow"); }
 

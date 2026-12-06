@@ -4,6 +4,9 @@ Reads the report written by AiChatEvaluationIT (each turn carries the backend's 
 counts only) and groups turns by what the backend did: a knowledge answer from the model (FAQ), a vehicle-search
 turn from the model (SEARCH), a search turn answered without the model (DIRECT), other answers without the model,
 and errors. A model call whose Ollama load took at least COLD_LOAD_MS counts as cold (the model was being loaded).
+RM-QWEN (05/12/2026): only reports from runs on the removed local Qwen carry the `usage` (Ollama) figures; they are
+still read so those runs summarise as before. Gemini turns have no usage, so they are never cold and the `ollama`
+group is empty for them.
 The warm-up question is left out. Targets are the approved P3-M3.1 thresholds (latency-thresholds.json: p50 and p95 per
 group, warm turns only); they are reported, never enforced here.
 

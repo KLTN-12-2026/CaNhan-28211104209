@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 
 /**
- * Customer flow shared by the scripted-provider and live-Qwen suites:
+ * Customer flow used by the scripted-provider suite:
  * parse text, the renter edits the reviewed draft, the renter asks for recommendations,
  * opens a vehicle and requests a quote. Every step goes through the public HTTP API.
  */

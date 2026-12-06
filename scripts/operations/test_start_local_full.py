@@ -53,17 +53,16 @@ class EnvLoading(unittest.TestCase):
         self.assertEqual(values, {'DB_USER': 'kdrive', 'DB_PASSWORD': 'p=1', 'DEPOSIT_ENABLED': 'false'})
 
     def test_precedence_shell_over_file_over_default(self):
-        shell = {'QWEN_PARSER_ENABLED': 'false', 'DB_USER': 'shell', 'SPRING_PROFILES_ACTIVE': 'x',
+        shell = {'DEPOSIT_ENABLED': 'false', 'DB_USER': 'shell', 'SPRING_PROFILES_ACTIVE': 'x',
                  'VITE_DATA_MODE': 'demo'}
         file_values = {'DEPOSIT_METHOD': 'VNPAY_SANDBOX', 'DB_USER': 'file', 'DB_URL': 'jdbc:x'}
         env, sources = launcher.build_env(shell, file_values)
-        self.assertEqual(env['QWEN_PARSER_ENABLED'], 'false')
-        self.assertEqual(sources['QWEN_PARSER_ENABLED'], 'shell')
+        self.assertEqual(env['DEPOSIT_ENABLED'], 'false')
+        self.assertEqual(sources['DEPOSIT_ENABLED'], 'shell')
         self.assertEqual(env['DEPOSIT_METHOD'], 'VNPAY_SANDBOX')
         self.assertEqual(sources['DEPOSIT_METHOD'], 'env file')
-        self.assertEqual(env['DEPOSIT_ENABLED'], 'true')
         self.assertEqual(env['AI_RECOMMENDATION_ENABLED'], 'true')
-        self.assertEqual(sources['DEPOSIT_ENABLED'], 'script default')
+        self.assertEqual(sources['AI_RECOMMENDATION_ENABLED'], 'script default')
         self.assertEqual(env['DB_USER'], 'shell')
         self.assertEqual(env['DB_URL'], 'jdbc:x')
         self.assertNotIn('SPRING_PROFILES_ACTIVE', env)
@@ -72,10 +71,9 @@ class EnvLoading(unittest.TestCase):
     def test_defaults_turn_on_qr_demo_and_ai(self):
         env, sources = launcher.build_env({}, {})
         self.assertEqual(env['DEPOSIT_METHOD'], 'DEMO_QR_MANUAL')
-        self.assertNotIn('QWEN_PARSER_ENABLED', env)
-        self.assertNotIn('QWEN_PARSER_ENABLED', sources)
+        self.assertFalse(any(key.startswith('QWEN_') for key in env), 'RM-QWEN: no Qwen flag')
         self.assertEqual(launcher.effective_providers(env), ('gemini', 'gemini'))
-        self.assertFalse(launcher.needs_ollama(env))
+        launcher.check_providers(env)
         self.assertEqual(env['MAIL_MODE'], 'dev-log')
         self.assertEqual(env['RENTAL_BALANCE_ENABLED'], 'true')
         self.assertEqual(env['RETURN_POLICY_ENABLED'], 'true')
@@ -92,38 +90,29 @@ class EnvLoading(unittest.TestCase):
 
 
 class ProviderSelection(unittest.TestCase):
-    def test_either_qwen_provider_enables_ollama(self):
-        for key, expected in (('AI_CHAT_PROVIDER', ('qwen', 'gemini')),
-                              ('AI_CRITERIA_PROVIDER', ('gemini', 'qwen'))):
-            with self.subTest(key=key):
-                env, sources = launcher.build_env({}, {key: 'qwen'})
-                self.assertEqual(launcher.effective_providers(env), expected)
-                self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
-                self.assertEqual(sources['QWEN_PARSER_ENABLED'], 'script default')
-                self.assertTrue(launcher.needs_ollama(env))
-                self.assertFalse(launcher.needs_ollama(env, no_ollama=True))
-
-    def test_shell_disable_wins_for_qwen(self):
-        env, sources = launcher.build_env({'QWEN_PARSER_ENABLED': 'false'},
-                                         {'AI_CHAT_PROVIDER': 'qwen', 'QWEN_PARSER_ENABLED': 'true'})
-        self.assertEqual(env['QWEN_PARSER_ENABLED'], 'false')
-        self.assertEqual(sources['QWEN_PARSER_ENABLED'], 'shell')
-        self.assertFalse(launcher.needs_ollama(env))
+    def test_only_gemini_or_none_providers_are_accepted(self):
+        # RM-QWEN (05/12/2026): the backend refuses any other provider, so the launcher stops first.
+        for values in ({}, {'AI_CHAT_PROVIDER': 'none'}, {'AI_CRITERIA_PROVIDER': 'none'},
+                       {'AI_CHAT_PROVIDER': 'gemini', 'AI_CRITERIA_PROVIDER': 'none'}):
+            with self.subTest(values=values):
+                env, _ = launcher.build_env({}, values)
+                launcher.check_providers(env)
+        for key in ('AI_CHAT_PROVIDER', 'AI_CRITERIA_PROVIDER'):
+            for value in ('qwen', 'openai'):
+                with self.subTest(key=key, value=value):
+                    env, _ = launcher.build_env({}, {key: value})
+                    with self.assertRaisesRegex(launcher.StartError, key):
+                        launcher.check_providers(env)
 
     def test_provider_shell_override_is_used_before_defaults(self):
-        env, _ = launcher.build_env({'AI_CHAT_PROVIDER': 'gemini'}, {'AI_CHAT_PROVIDER': 'qwen'})
+        env, _ = launcher.build_env({'AI_CHAT_PROVIDER': 'gemini'}, {'AI_CHAT_PROVIDER': 'none'})
         self.assertEqual(launcher.effective_providers(env), ('gemini', 'gemini'))
-        self.assertNotIn('QWEN_PARSER_ENABLED', env)
-        self.assertFalse(launcher.needs_ollama(env))
 
-    def test_explicit_qwen_flag_passes_through_without_qwen_provider(self):
-        for shell, values, source in (({'QWEN_PARSER_ENABLED': 'true'}, {}, 'shell'),
-                                       ({}, {'QWEN_PARSER_ENABLED': 'true'}, 'env file')):
-            with self.subTest(source=source):
-                env, sources = launcher.build_env(shell, values)
-                self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
-                self.assertEqual(sources['QWEN_PARSER_ENABLED'], source)
-                self.assertFalse(launcher.needs_ollama(env))
+    def test_the_launcher_no_longer_knows_ollama(self):
+        for name in ('needs_ollama', 'ensure_ollama', 'model_present', 'OLLAMA_EXE', 'OLLAMA_PORT'):
+            self.assertFalse(hasattr(launcher, name), name)
+        with self.assertRaises(SystemExit), patch('sys.stderr', new_callable=io.StringIO):
+            launcher.parse_args(['--no-ollama'])
 
     def test_gemini_missing_or_blank_key_warns_without_secret(self):
         fake_key = 'fake-secret-kept-elsewhere'
@@ -146,9 +135,9 @@ class ProviderSelection(unittest.TestCase):
                 self.assertEqual('WARNING' in output.getvalue(), warning)
                 self.assertNotIn(fake_key, output.getvalue())
 
-    def test_only_qwen_does_not_warn_about_gemini_key(self):
+    def test_both_off_does_not_warn_about_gemini_key(self):
         with patch('sys.stdout', new_callable=io.StringIO) as output:
-            launcher.warn_missing_gemini_key({'AI_CHAT_PROVIDER': 'qwen', 'AI_CRITERIA_PROVIDER': 'qwen'})
+            launcher.warn_missing_gemini_key({'AI_CHAT_PROVIDER': 'none', 'AI_CRITERIA_PROVIDER': 'none'})
             self.assertEqual(output.getvalue(), '')
 
     def test_health_summary_missing_keys(self):
@@ -157,8 +146,8 @@ class ProviderSelection(unittest.TestCase):
             with self.subTest(health=health):
                 self.assertEqual(launcher.ai_summary(health), expected)
         self.assertEqual(launcher.ai_summary({'ai': {'chat': {'provider': 'gemini', 'readiness': 'READY'},
-                                                   'criteria': {'provider': 'qwen'}}}),
-                         'AI chat: provider=gemini, readiness=READY; AI criteria: provider=qwen, readiness=?')
+                                                   'criteria': {'provider': 'none'}}}),
+                         'AI chat: provider=gemini, readiness=READY; AI criteria: provider=none, readiness=?')
 
 
 class Guards(unittest.TestCase):
@@ -259,52 +248,6 @@ class Guards(unittest.TestCase):
     def test_missing_env_file_refused(self):
         with self.assertRaisesRegex(launcher.StartError, 'Env file not found'):
             launcher.main(['--env-file', 'does-not-exist.env'])
-
-
-class Ollama(unittest.TestCase):
-    class FakeLauncher:
-        def __init__(self):
-            self.calls = []
-
-        def spawn(self, label, args, cwd, env):
-            self.calls.append((label, args, env))
-            return type('P', (), {'pid': 1})()
-
-    def test_running_ollama_is_reused_not_started(self):
-        fake = self.FakeLauncher()
-        tags = {'models': [{'name': 'qwen3:8b'}]}
-        with patch.object(launcher, 'port_open', return_value=True), \
-                patch.object(launcher, 'get_json', return_value=tags):
-            launcher.ensure_ollama(fake, 'qwen3:8b', 5)
-        self.assertEqual(fake.calls, [])
-
-    def test_stopped_ollama_is_started_on_loopback(self):
-        fake = self.FakeLauncher()
-        with tempfile.NamedTemporaryFile(suffix='.exe', delete=False) as exe:
-            exe_path = Path(exe.name)
-        try:
-            with patch.object(launcher, 'OLLAMA_EXE', exe_path), \
-                    patch.object(launcher, 'port_open', return_value=False), \
-                    patch.object(launcher, 'get_json', return_value={'models': [{'name': 'qwen3:8b'}]}):
-                launcher.ensure_ollama(fake, 'qwen3:8b', 5)
-        finally:
-            exe_path.unlink()
-        self.assertEqual(len(fake.calls), 1)
-        label, args, env = fake.calls[0]
-        self.assertEqual((label, args[1:]), ('ollama', ['serve']))
-        self.assertEqual(env['OLLAMA_HOST'], '127.0.0.1:11434')
-
-    def test_missing_ollama_exe_refused(self):
-        with patch.object(launcher, 'OLLAMA_EXE', Path('Z:/nope/ollama.exe')), \
-                patch.object(launcher, 'port_open', return_value=False):
-            with self.assertRaisesRegex(launcher.StartError, 'ollama.exe'):
-                launcher.ensure_ollama(self.FakeLauncher(), 'qwen3:8b', 5)
-
-    def test_model_presence(self):
-        tags = {'models': [{'name': 'qwen3:8b'}, {'name': 'llama3:latest'}]}
-        self.assertTrue(launcher.model_present(tags, 'qwen3:8b'))
-        self.assertTrue(launcher.model_present(tags, 'llama3'))
-        self.assertFalse(launcher.model_present(tags, 'qwen3:4b'))
 
 
 class StopStartedOnly(unittest.TestCase):

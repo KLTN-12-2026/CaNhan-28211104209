@@ -78,16 +78,16 @@ public class GeminiChatModel implements ChatModel {
     /** False when GEMINI_API_KEY is empty; such a model refuses every call with 503. */
     public boolean configured() { return key != null; }
     public String model() { return model; }
-    public String additionalInstructionRules() { return FLAT_RULES + QwenChatModel.CONFIRM_RULES; }
+    public String additionalInstructionRules() { return FLAT_RULES + ChatContract.CONFIRM_RULES; }
 
     public void checkHistory(List<ChatPromptBuilder.Turn> history) {
         if (history != null && history.stream().anyMatch(t -> t != null && SensitiveText.contains(t.text())))
             throw DomainException.bad("Vui lòng bỏ email, số điện thoại hoặc số giấy tờ khỏi lịch sử trò chuyện.");
     }
 
-    public QwenChatModel.Reply ask(ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
-                                    QwenChatModel.SearchHints hints) {
-        var system = new StringBuilder(QwenChatModel.FORMAT_RULES).append(FLAT_RULES);
+    public ChatContract.Reply ask(ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
+                                    ChatContract.SearchHints hints) {
+        var system = new StringBuilder(ChatContract.FORMAT_RULES).append(FLAT_RULES);
         var contents = new ArrayList<Map<String, Object>>();
         for (var message : prompt.messages()) {
             if ("system".equals(message.role())) system.append(message.content());
@@ -97,7 +97,7 @@ public class GeminiChatModel implements ChatModel {
                 contents.add(content("assistant".equals(message.role()) ? "model" : "user", message.content()));
             }
         }
-        system.append(QwenChatModel.branchLine(hints));
+        system.append(ChatContract.branchLine(hints));
         return call(system.toString(), contents, schema(prompt.passageIds(), hints), deadline,
             node -> validate(node, prompt.passageIds(), hints));
     }
@@ -116,7 +116,7 @@ public class GeminiChatModel implements ChatModel {
         try {
             var properties = Map.of("y_chinh", Map.of("type", "STRING"),
                 "kq", Map.of("type", "STRING", "enum", List.of("co", "khong")));
-            return call(QwenChatModel.CONFIRM_RULES,
+            return call(ChatContract.CONFIRM_RULES,
                 List.of(content("user", "KHÁCH HỎI: " + question + "\nCÂU TRẢ LỜI: " + answer)),
                 object(properties), deadline, node -> {
                     if (!fields(node, Set.of("y_chinh", "kq")) || !node.path("y_chinh").isTextual()
@@ -217,11 +217,11 @@ public class GeminiChatModel implements ChatModel {
         }
     }
 
-    private static QwenChatModel.Reply validate(JsonNode node, List<String> offered, QwenChatModel.SearchHints hints) {
+    private static ChatContract.Reply validate(JsonNode node, List<String> offered, ChatContract.SearchHints hints) {
         if (!fields(node, Set.of("reply", "intent", "citations", "criteria"))) throw invalid();
         String intent = node.path("intent").asText(), reply = node.path("reply").asText();
         boolean search = Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(intent);
-        if (!QwenChatModel.INTENTS.contains(intent)) throw invalid();
+        if (!ChatContract.INTENTS.contains(intent)) throw invalid();
         var codes = search ? List.of("TIM_XE") : "ANSWER".equals(intent)
             ? List.of("TRA_LOI", "CHUA_CO") : List.of("NGOAI_LE", "LAM_HO", "DON_RIENG");
         if (!codes.contains(reply) || !node.path("citations").isArray()) throw invalid();
@@ -235,24 +235,24 @@ public class GeminiChatModel implements ChatModel {
             if (!node.path("criteria").isNull()) throw invalid();
             shaped.remove("criteria");
         }
-        try { return QwenChatModel.validate(shaped, offered, hints); }
+        try { return ChatContract.validate(shaped, offered, hints); }
         catch (DomainException error) { throw invalid(); }
     }
 
-    static Map<String, Object> schema(List<String> ids, QwenChatModel.SearchHints hints) {
+    static Map<String, Object> schema(List<String> ids, ChatContract.SearchHints hints) {
         var criteria = new LinkedHashMap<String, Object>();
         for (String field : List.of("pickupDate", "returnDate", "pickupBranchName", "returnBranchName", "transmission"))
             criteria.put(field, Map.of("type", "STRING", "nullable", true));
         for (String field : List.of("passengers", "budgetVndTotal"))
             criteria.put(field, Map.of("type", "INTEGER", "nullable", true));
         criteria.put("unresolvedFields", Map.of("type", "ARRAY", "maxItems", 6,
-            "items", Map.of("type", "STRING", "enum", QwenChatModel.CRITERIA_FIELDS)));
+            "items", Map.of("type", "STRING", "enum", ChatContract.CRITERIA_FIELDS)));
         var nullableCriteria = new LinkedHashMap<>(object(criteria));
         nullableCriteria.put("nullable", true);
         var properties = new LinkedHashMap<String, Object>();
         properties.put("reply", Map.of("type", "STRING", "enum",
             List.of("TRA_LOI", "CHUA_CO", "NGOAI_LE", "LAM_HO", "DON_RIENG", "TIM_XE")));
-        properties.put("intent", Map.of("type", "STRING", "enum", QwenChatModel.INTENTS));
+        properties.put("intent", Map.of("type", "STRING", "enum", ChatContract.INTENTS));
         properties.put("citations", Map.of("type", "ARRAY", "maxItems", Math.min(2, ids.size()),
             "items", ids.isEmpty() ? Map.of("type", "STRING") : Map.of("type", "STRING", "enum", ids)));
         properties.put("criteria", nullableCriteria);

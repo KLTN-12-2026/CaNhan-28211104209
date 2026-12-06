@@ -16,33 +16,33 @@ import org.springframework.stereotype.Service;
 /** Extract a draft only. A customer must review it before requesting authoritative recommendations. */
 @Service
 public class CriteriaExtractionService {
-    private final ObjectProvider<? extends CriteriaParser> parser;
+    private final ObjectProvider<CriteriaParser> parser;
     private final RentalBranchCatalog branches;
     private final AiDiagnostics diagnostics;
     private final String model;
     private final com.carrental.modules.ai.AiDailyQuota quota;
     private final CriteriaResolver resolver;
     @Autowired private VerifiedEmailGuard emailVerification;
-    /** G2: the parser chosen by app.ai-criteria-provider (gemini by default, qwen optional); never both. */
+    /** G2: the parser chosen by app.ai-criteria-provider (gemini by default, none turns it off). */
     @Autowired
     public CriteriaExtractionService(
-            @org.springframework.beans.factory.annotation.Qualifier("selectedCriteriaParser") ObjectProvider<? extends CriteriaParser> parser,
+            ObjectProvider<CriteriaParser> parser,
             RentalBranchCatalog branches,
             AiDiagnostics diagnostics,
-            @Value("${app.qwen-model:qwen3:4b}") String model,
+            @Value("${app.gemini-chat-model:gemini-3.5-flash-lite}") String model,
             com.carrental.modules.ai.AiDailyQuota quota) {
         this.parser=parser;this.branches=branches;this.diagnostics=diagnostics;this.model=model;this.quota=quota;this.resolver=new CriteriaResolver(branches);
     }
     /** No daily limit (unit tests and offline tools). */
     public CriteriaExtractionService(
-            ObjectProvider<? extends CriteriaParser> parser,
+            ObjectProvider<CriteriaParser> parser,
             RentalBranchCatalog branches,
             AiDiagnostics diagnostics,
             String model) {
         this(parser,branches,diagnostics,model,com.carrental.modules.ai.AiDailyQuota.unlimited());
     }
-    public CriteriaExtractionService(ObjectProvider<? extends CriteriaParser> parser,RentalBranchCatalog branches){
-        this(parser,branches,new AiDiagnostics(),"qwen3:8b");
+    public CriteriaExtractionService(ObjectProvider<CriteriaParser> parser,RentalBranchCatalog branches){
+        this(parser,branches,new AiDiagnostics(),"gemini-3.5-flash-lite");
     }
     public record Draft(String pickupDate,String returnDate,String pickupBranchId,String returnBranchId,Integer passengers,Long budgetVndTotal,String transmission) {}
     public record Result(String status,Draft draft,List<String> unresolvedFields) {}
@@ -56,9 +56,9 @@ public class CriteriaExtractionService {
             throw DomainException.bad("Vui lòng bỏ email, số điện thoại hoặc số giấy tờ khỏi nhu cầu thuê xe.");
         var engine=parser.getIfAvailable();
         if(engine==null) {
-            diagnostics.record(deadline.operation(), AiDiagnostics.Provider.QWEN, model,
+            diagnostics.record(deadline.operation(), AiDiagnostics.Provider.GEMINI, model,
                 AiDiagnostics.Cause.DISABLED, deadline.elapsedNanos());
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE,"Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.");
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE,"Chưa bật đọc nhu cầu bằng AI; hãy dùng biểu mẫu.");
         }
         var mentioned=resolver.mentioned(text);
         CriteriaParser.Extraction extracted;

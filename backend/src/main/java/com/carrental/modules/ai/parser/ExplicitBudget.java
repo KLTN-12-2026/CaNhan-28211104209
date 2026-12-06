@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.OptionalLong;
 import java.util.regex.Pattern;
 
-/** A fixed null asks for clarification. An unfixed value leaves the extraction to Qwen. */
+/** A fixed null asks for clarification. An unfixed value leaves the extraction to the model. */
 record ExplicitBudget(boolean fixed, Long value) {
     private static final ExplicitBudget ASK=new ExplicitBudget(true,null);
     private static final ExplicitBudget UNBOUND=new ExplicitBudget(false,null);

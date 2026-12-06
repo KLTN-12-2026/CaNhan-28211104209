@@ -47,8 +47,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
     "app.email-otp-secret=endpoint-matrix-otp-only-secret-at-least-32-bytes",
     "app.mail.mode=dev-log", "app.seed-enabled=true", "app.seed-password=MatrixFixtureOnly123!",
     "app.deposit-enabled=true", "app.deposit-method=DEMO_QR_MANUAL", "app.return-policy-enabled=true",
-    "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false",
-    "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
+    "app.ai-recommendation-enabled=false", "app.ai-criteria-provider=none", "app.ai-routing-enabled=false",
     "app.payment-reconcile-ms=86400000",
     // Product default (application.yml); src/test/resources turns it off for older suites.
     "app.contract-acceptance-enabled=true",
@@ -135,7 +134,7 @@ class EndpointAuthorizationMatrixTest {
      */
     static final List<Row> B2 = List.of(
         r("API-044", "POST", "/ai/chat", "/ai/chat", "greeting; providers disabled; fresh caller", "401 401 403 200 200 403 403 403 403"),
-        r("API-045", "POST", "/ai/criteria/parse", "/ai/criteria/parse", "Qwen parser disabled", "401 401 403 503 503 403 403 403 403"),
+        r("API-045", "POST", "/ai/criteria/parse", "/ai/criteria/parse", "criteria reader disabled", "401 401 403 503 503 403 403 403 403"),
         r("API-046", "POST", "/ai/itineraries/preview", "/ai/itineraries/preview", "start location without verified schedule metadata", "401 401 403 200 200 403 403 403 403"),
         r("API-049", "POST", "/ai/recommendations", "/ai/recommendations", "recommendation disabled", "401 401 403 503 503 403 403 403 403"),
         r("API-050", "POST", "/ai/routes/preview", "/ai/routes/preview", "routing disabled; two active locations", "401 401 403 503 503 403 403 403 403"),
@@ -548,7 +547,7 @@ class EndpointAuthorizationMatrixTest {
             case "API-080" -> { assertEquals(ownerFixture(c.who, "completed"), b.path("booking_id").asText()); assertEquals(5, b.path("rating").asInt()); }
             case "API-081" -> { assertTrue(b.isArray()); assertFalse(b.isEmpty()); }
             case "API-082" -> { assertTrue(has(b, "id", "dn")); assertTrue(has(b, "id", "hn")); }
-            case "API-083" -> { assertEquals("UP", b.path("status").asText()); assertFalse(b.at("/ai/qwen/configuredEnabled").asBoolean()); }
+            case "API-083" -> { assertEquals("UP", b.path("status").asText()); assertTrue(b.at("/ai/qwen").isMissingNode()); assertEquals("DISABLED", b.at("/ai/criteria/readiness").asText()); }
             case "API-084" -> { assertEquals(1, b.size()); assertEquals(ownerFixture(c.who, "incident"), b.get(0).path("id").asText()); }
             case "API-087" -> { assertEquals(1, b.size()); assertEquals("OPEN", b.get(0).path("action").asText()); }
             case "API-088" -> {
@@ -1066,7 +1065,7 @@ class EndpointAuthorizationMatrixTest {
             case 403 -> c.row.pattern.startsWith("/admin/") ? "Không có quyền truy cập."
                 : c.who == Who.U0 && UNVERIFIED.contains(c.row.id) ? "Bạn cần xác thực email trước khi dùng chức năng này." : "Không có quyền thực hiện thao tác.";
             default -> switch (c.row.id) {
-                case "API-045" -> "Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.";
+                case "API-045" -> "Chưa bật đọc nhu cầu bằng AI; hãy dùng biểu mẫu.";
                 case "API-049" -> "Gợi ý xe chưa được bật.";
                 case "API-050", "TS8-TRIP" -> "Tính năng xem tuyến chưa được bật.";
                 case "API-069" -> "Phương thức chuyển khoản QR không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";

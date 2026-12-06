@@ -47,7 +47,7 @@ class ChatWrittenDateTest {
         quota = new AiDailyQuota(6, "10008888", true, Clock.systemUTC());
         // No chat model: every answer below must come from the backend alone.
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
-            new StaticListableBeanFactory().getBeanProvider(QwenChatModel.class), quota, search, new ChatTimings());
+            new StaticListableBeanFactory().getBeanProvider(ChatModel.class), quota, search, new ChatTimings());
     }
 
     static ChatVehicleSearch.Session asked(String field) {

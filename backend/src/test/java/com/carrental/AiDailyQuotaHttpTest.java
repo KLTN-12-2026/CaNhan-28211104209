@@ -4,19 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiProviderCapacity;
-import com.carrental.modules.ai.parser.QwenCriteriaParser;
+import com.carrental.modules.ai.parser.ScriptedCriteriaParser;
 import com.carrental.modules.user.service.AccountService;
 import com.carrental.security.TokenService;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,12 +21,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * C1.1 over HTTP with the default allowance (10 questions a day since 04/12/2026): the production QwenCriteriaParser talks to a
- * loopback stub. Proves the 429 contract the client relies on and that refused or failed calls are free.
+ * C1.1 over HTTP with the default allowance (10 questions a day since 04/12/2026): a scripted criteria reader answers through the
+ * production criteria contract. Proves the 429 contract the client relies on and that refused or failed calls are free.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-daily-quota-test-secret-at-least-32-bytes",
-    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-criteria-provider=none",
     "app.seed-enabled=true", "app.seed-password=AiQuotaOnly123!",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
@@ -42,28 +35,17 @@ class AiDailyQuotaHttpTest {
     static final Instant NOW = Instant.parse("2026-11-11T03:00:00Z"); // 10:00 in Vietnam
     static final String FAILING = "Câu này làm provider trả 500.";
     static final List<String> PROVIDER_REQUESTS = new CopyOnWriteArrayList<>();
-    static HttpServer stub;
 
     @TestConfiguration static class Config {
         @Bean @Primary Clock quotaClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
-        @Bean QwenCriteriaParser scriptedQwen(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) throws Exception {
-            stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            stub.createContext("/api/chat", exchange -> {
-                String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                PROVIDER_REQUESTS.add(request);
-                String text = mapper.readTree(request).path("messages").get(1).path("content").asText();
-                byte[] reply = FAILING.equals(text) ? new byte[0] : mapper.writeValueAsBytes(Map.of(
-                    "model", "qwen3:8b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", "{\"decision\":\"OUT_OF_SCOPE\"}")));
-                exchange.sendResponseHeaders(reply.length == 0 ? 500 : 200, reply.length == 0 ? -1 : reply.length);
-                try (var out = exchange.getResponseBody()) { out.write(reply); }
-            });
-            stub.start();
-            return new QwenCriteriaParser(mapper, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-                Duration.ofSeconds(10), "qwen3:8b", capacity, diagnostics);
+        @Bean ScriptedCriteriaParser scriptedReader(AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+            return new ScriptedCriteriaParser(call -> {
+                PROVIDER_REQUESTS.add(call.toString());
+                return FAILING.equals(call.text()) ? new ScriptedCriteriaParser.Response(500, null)
+                    : ScriptedCriteriaParser.Response.ok("{\"decision\":\"OUT_OF_SCOPE\"}");
+            }, capacity, diagnostics);
         }
     }
-    @AfterAll static void stopStub() { if (stub != null) stub.stop(0); }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry r) { AssistantReviewQuoteFlowSupport.database(r, "ai_daily_quota"); }
 

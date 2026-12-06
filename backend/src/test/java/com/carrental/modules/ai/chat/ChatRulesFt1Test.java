@@ -4,8 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
@@ -14,12 +12,7 @@ import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import com.carrental.security.Actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -27,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -47,36 +39,24 @@ class ChatRulesFt1Test {
     final List<RentalBranchCatalog.Item> active = List.of(new RentalBranchCatalog.Item("dn", "KDrive Đà Nẵng"),
         new RentalBranchCatalog.Item("hn", "KDrive Hà Nội"));
     final CriteriaResolver resolver = new CriteriaResolver(null);
-    HttpServer stub;
     RecommendationService recommendations;
     ChatService service;
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+        var model = new ScriptedChatModel(call -> {
             calls.incrementAndGet();
-            byte[] body = JSON.writeValueAsString(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get()))).getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+            return new ScriptedChatModel.Response(200, content.get());
         });
-        stub.start();
-        var model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:8b", new AiProviderCapacity(), new AiDiagnostics());
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
-        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
+        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class),
             new AiDailyQuota(100, "10008888", true, Clock.systemUTC()), new ChatVehicleSearch(catalog, recommendations, CLOCK),
             new ChatTimings());
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     void search(String pickupDate, String returnDate) throws Exception {
         var criteria = new LinkedHashMap<String, Object>();
@@ -132,14 +112,14 @@ class ChatRulesFt1Test {
 
     @Test
     void oneWrittenDaySaidForThePickupIsThePickupDay() {
-        var swapped = new QwenChatModel.Criteria(null, "2027-02-06", null, null, 2, null, null, List.of());
+        var swapped = new ChatContract.Criteria(null, "2027-02-06", null, null, 2, null, null, List.of());
         var c = ChatVehicleSearch.withTextDates(swapped, "Tìm xe 2 người, lấy ở Hà Nội ngày 06/02/2027 nhé");
         assertEquals("2027-02-06", c.pickupDate());
         assertNull(c.returnDate());
-        var misread = new QwenChatModel.Criteria("2027-06-02", null, null, null, null, null, null, List.of());
+        var misread = new ChatContract.Criteria("2027-06-02", null, null, null, null, null, null, List.of());
         assertEquals("2027-02-06", ChatVehicleSearch.withTextDates(misread, "nhận xe ngày 06/02/2027").pickupDate());
         // A day said for the return, or both ends named, is left to the existing rules.
-        var ret = new QwenChatModel.Criteria(null, "2027-02-06", null, null, null, null, null, List.of());
+        var ret = new ChatContract.Criteria(null, "2027-02-06", null, null, null, null, null, List.of());
         assertEquals("2027-02-06", ChatVehicleSearch.withTextDates(ret, "trả xe ngày 06/02/2027").returnDate());
         assertNull(ChatVehicleSearch.withTextDates(ret, "trả xe ngày 06/02/2027").pickupDate());
         assertEquals("2027-02-06", ChatVehicleSearch.withTextDates(ret, "nhận ở Hà Nội, trả ngày 06/02/2027").returnDate());
@@ -209,7 +189,7 @@ class ChatRulesFt1Test {
         for (String m : List.of("Vợ mình lái thay một đoạn có được không?", "Đi đường dài cho đồng nghiệp thay phiên lái được chứ?",
                                 "Người khác tới nhận xe giùm có được không?")) {
             assertTrue(CriteriaResolver.asksAboutOtherDriver(m), m);
-            for (String code : List.of(QwenChatModel.CODE_ON_BEHALF, QwenChatModel.CODE_OFF_TOPIC)) {
+            for (String code : List.of(ChatContract.CODE_ON_BEHALF, ChatContract.CODE_OFF_TOPIC)) {
                 coded("OUT_OF_SCOPE", code);
                 var a = ask(m, null);
                 assertEquals("ANSWER", a.intent(), m);
@@ -220,7 +200,7 @@ class ChatRulesFt1Test {
         for (String m : List.of("Đặt xe giúp tôi", "Mình lái xe số sàn được không", "chỉnh lại thay đổi ngày nhận", "Bạn lái giỏi không"))
             assertFalse(CriteriaResolver.asksAboutOtherDriver(m), m);
         // Asked to act on a booking: the backend's own refusal still stands.
-        coded("OUT_OF_SCOPE", QwenChatModel.CODE_ON_BEHALF);
+        coded("OUT_OF_SCOPE", ChatContract.CODE_ON_BEHALF);
         assertEquals(refusal("K-G02"), ask("Hủy đơn giúp mình, vợ mình lái thay rồi", null).reply());
     }
 

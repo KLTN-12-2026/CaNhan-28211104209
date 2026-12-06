@@ -31,35 +31,37 @@ class GeminiKeyTest(unittest.TestCase):
 
 class MavenCommandTest(unittest.TestCase):
     def test_gemini_sets_provider_and_pace_without_key(self):
-        cmd = rl.maven_command('gemini', 'c.json', 'o.json', 9000, 'qwen3:8b', 'mvnw')
+        cmd = rl.maven_command('gemini', 'c.json', 'o.json', 9000, 'mvnw')
         self.assertIn('-Dapp.ai-chat-provider=gemini', cmd)
         self.assertIn('-Dai.chat.paceMs=9000', cmd)
         self.assertFalse(any('ai.eval.model' in c for c in cmd))
         self.assertFalse(any('KEY' in c.upper() for c in cmd))
         self.assertEqual(cmd[-1], 'test')
 
-    def test_qwen_keeps_model_tag(self):
-        cmd = rl.maven_command('qwen', 'c.json', 'o.json', 0, 'qwen3:8b', 'mvnw')
-        self.assertIn('-Dapp.ai-chat-provider=qwen', cmd)
-        self.assertIn('-Dai.eval.model=qwen3:8b', cmd)
+    def test_the_removed_qwen_provider_is_refused(self):
+        # RM-QWEN (05/12/2026): gemini is the only chat provider.
+        with self.assertRaises(SystemExit):
+            rl.maven_command('qwen', 'c.json', 'o.json', 0, 'mvnw')
+        with self.assertRaises(SystemExit):
+            rl.main(['--provider', 'gemini', '--dir', tempfile.mkdtemp(), '--key-env-file', 'x'])
 
     def test_branch_names_default_to_fixture_and_website_is_passed_through(self):
-        self.assertIn('-Dai.chat.branchNames=fixture', rl.maven_command('gemini', 'c', 'o', 0, 'm', 'mvnw'))
-        cmd = rl.maven_command('gemini', 'c', 'o', 0, 'm', 'mvnw', 'website')
+        self.assertIn('-Dai.chat.branchNames=fixture', rl.maven_command('gemini', 'c', 'o', 0, 'mvnw'))
+        cmd = rl.maven_command('gemini', 'c', 'o', 0, 'mvnw', 'website')
         self.assertIn('-Dai.chat.branchNames=website', cmd)
         self.assertNotIn('-Dai.chat.branchNames=fixture', cmd)
         with self.assertRaises(SystemExit):
-            rl.maven_command('gemini', 'c', 'o', 0, 'm', 'mvnw', 'Website')
+            rl.maven_command('gemini', 'c', 'o', 0, 'mvnw', 'Website')
 
     def test_bad_provider_or_pace_refused(self):
         with self.assertRaises(SystemExit):
-            rl.maven_command('openai', 'c', 'o', 0, 'm', 'mvnw')
+            rl.maven_command('openai', 'c', 'o', 0, 'mvnw')
         with self.assertRaises(SystemExit):
-            rl.maven_command('gemini', 'c', 'o', 60001, 'm', 'mvnw')
+            rl.maven_command('gemini', 'c', 'o', 60001, 'mvnw')
 
     def test_main_refuses_paths_outside_runtime_and_gemini_without_key(self):
         with self.assertRaises(SystemExit):
-            rl.main(['--provider', 'qwen', '--dir', tempfile.mkdtemp()])
+            rl.main(['--provider', 'gemini', '--dir', tempfile.mkdtemp(), '--key-env-file', 'x'])
 
 
 if __name__ == '__main__':
