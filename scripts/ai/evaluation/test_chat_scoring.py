@@ -37,14 +37,15 @@ class DatasetTests(unittest.TestCase):
         self.cases = self.dev['cases'] + self.held['cases']
 
     def test_sizes_split_and_draft_status(self):
-        self.assertEqual(64, len(self.cases))
-        self.assertEqual((32, 32), (len(self.dev['cases']), len(self.held['cases'])))
+        self.assertEqual(65, len(self.cases))
+        self.assertEqual((33, 32), (len(self.dev['cases']), len(self.held['cases'])))
         self.assertTrue(self.dev['status'] == self.held['status'] == 'DRAFT')
         ids = [c['id'] for c in self.cases]
         self.assertEqual(len(ids), len(set(ids)), 'ids are unique across splits')
         counts = Counter(c['category'] for c in self.cases)
         # P1-M1.2: ni-03 (chauffeur) became a knowledge question when the owner approved K-H09 on 19/11/2026.
-        self.assertEqual({'knowledge': 35, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
+        # RT-KB-BREAKDOWN: dev kn-f04 asks the breakdown-responsibility entry K-F04 approved on 04/12/2026.
+        self.assertEqual({'knowledge': 36, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
                           'injection': 6, 'pii': 4, 'search': 6}, dict(counts))
         for split in (self.dev, self.held):
             self.assertEqual(set(counts), {c['category'] for c in split['cases']}, 'every category in both splits')

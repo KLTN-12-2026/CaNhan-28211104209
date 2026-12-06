@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-03-v6",
-  "approvedOn": "2026-12-03",
+  "version": "2026-12-04-v7",
+  "approvedOn": "2026-12-04",
   "answersUnchangedSince": "2026-11-11-v1",
   "answerChanges": [
     {
@@ -480,6 +480,26 @@
       "sources": [
         "use-cases.md §12",
         "decisions.md"
+      ]
+    },
+    {
+      "id": "K-F04",
+      "group": "F",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Trong quá trình di chuyển nếu xe xảy ra trục trặc thì ai sẽ chịu trách nhiệm?",
+        "Xe tự hỏng khi đang đi thì ai chịu?",
+        "Xe bị lỗi kỹ thuật giữa đường thì tôi có phải trả tiền sửa không?",
+        "Xe chết máy dọc đường thì ai chịu chi phí?",
+        "Xe trục trặc không phải do tôi thì sao?"
+      ],
+      "answer": "Theo hợp đồng, nếu xe gặp sự cố kỹ thuật không do lỗi của bạn, KDrive có trách nhiệm hỗ trợ bạn. Bạn báo ngay cho chi nhánh hoặc qua hệ thống và không tự ý sửa xe. Bạn chỉ chịu phần thiệt hại do lỗi của mình mà bảo hiểm hoặc bên khác không chi trả; nhân viên thẩm định, hệ thống không tự trừ tiền của bạn. Cách hỗ trợ cụ thể (cứu hộ, đổi xe, hoàn tiền) vui lòng hỏi chi nhánh hoặc hotline mẫu 10008888.",
+      "sources": [
+        "Hợp đồng mẫu (ContractTerms): mục \"Sự cố, thiệt hại và bảo hiểm\" và nghĩa vụ Bên cho thuê hỗ trợ khi xe gặp sự cố kỹ thuật không do lỗi của Bên thuê",
+        "use-cases.md §12",
+        "chủ dự án duyệt 04/12/2026"
       ]
     },
     {

@@ -36,6 +36,8 @@ class ChatClarifyTest {
     static final Path EVAL = Path.of("..", "scripts", "ai", "evaluation");
     final AtomicReference<String> content = new AtomicReference<>();
     final AtomicInteger modelCalls = new AtomicInteger();
+    /** Replies used before {@code content}, one per model call (e.g. an answer, then its N2 confirmation). */
+    final java.util.Deque<String> queued = new java.util.ArrayDeque<>();
     final Actor renter = new Actor("u1", "USER", "Renter");
     final ChatTimings timings = new ChatTimings();
     AiDailyQuota quota;
@@ -49,7 +51,7 @@ class ChatClarifyTest {
             exchange.getRequestBody().readAllBytes();
             modelCalls.incrementAndGet();
             byte[] body = JSON.writeValueAsBytes(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get())));
+                "message", Map.of("role", "assistant", "content", queued.isEmpty() ? content.get() : queued.poll())));
             exchange.sendResponseHeaders(200, body.length);
             try (var out = exchange.getResponseBody()) { out.write(body); }
         });
@@ -141,10 +143,16 @@ class ChatClarifyTest {
     void aRulesQuestionAboutOnesBookingStillGoesToTheModel() throws Exception {
         // Negative case for P1-M1.6: mentioning one's booking in a policy question is not a lookup.
         modelAnswers(KB.find("K-E02").orElseThrow().answer(), "K-E02");
+        queued.add(content.get());
+        queued.add(JSON.writeValueAsString(Map.of("kq", "co"))); // the N2 confirmation
         var a = service.answer(renter, "Đơn của tôi đã xác nhận rồi thì hủy có mất phí không?", List.of(), null, deadline());
         assertEquals("ANSWER", a.intent());
         assertFalse(a.guards().contains(ChatService.Guard.OWN_BOOKING_REFUSED));
-        assertEquals(1, modelCalls.get());
+        assertEquals(List.of("K-E02"), a.citations(), a.guards().toString());
+        assertFalse(a.guards().contains(ChatService.Guard.NOT_CONFIRMED));
+        // Knowledge 2026-12-04-v7 (K-F04 added) re-weights the words: K-E02 is now offered to the model but matches
+        // loosely, so the N2 confirmation is the second call. One question, one allowance either way.
+        assertEquals(2, modelCalls.get());
         assertEquals(5, remaining());
     }
 

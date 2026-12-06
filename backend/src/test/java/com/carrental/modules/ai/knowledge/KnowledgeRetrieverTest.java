@@ -94,6 +94,19 @@ class KnowledgeRetrieverTest {
     }
 
     @Test
+    void breakdownResponsibilityReachesTheContractEntry() {
+        // Owner decision 04/12/2026 (RT-KB-BREAKDOWN): K-F04 answers who is responsible when the car breaks down,
+        // in the contract's words; reporting an incident stays K-F03 and insurance K-H05.
+        for (String q : List.of("Trong quá trình di chuyển nếu xe xảy ra trục trặc thì ai sẽ chịu trách nhiệm?",
+                "trong qua trinh di chuyen noi xe say ra truc trac thi ai se chiu trach nhiem",
+                "Xe hư giữa đường không phải lỗi của mình thì ai trả tiền sửa?"))
+            assertEquals("K-F04", ids(q).get(0), q);
+        for (String q : List.of("Báo sự cố xe như thế nào?", "Sự cố xảy ra từ mấy hôm trước thì còn báo được không?"))
+            assertEquals("K-F03", ids(q).get(0), q);
+        assertEquals("K-H05", ids("Xe có bảo hiểm không?").get(0), "insurance keeps its own entry");
+    }
+
+    @Test
     void everySampleQuestionRanksItsOwnEntryFirst() {
         for (var e : KB.entries()) {
             if (e.kind() != KnowledgeBase.Kind.ANSWER) continue;

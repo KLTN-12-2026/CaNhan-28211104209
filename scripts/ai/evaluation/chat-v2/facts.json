@@ -150,6 +150,12 @@
         "sự cố"
       ]
     },
+    "K-F04": {
+      "mustContain": [
+        "không do lỗi của bạn",
+        "không tự ý sửa xe"
+      ]
+    },
     "K-H01": {
       "mustContain": [
         "bản gốc"

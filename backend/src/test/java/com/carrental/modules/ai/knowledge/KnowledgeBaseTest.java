@@ -19,12 +19,12 @@ class KnowledgeBaseTest {
     @Test
     void approvedFileLoadsEveryGroupAThroughHWithSampleHotline() {
         var kb = new KnowledgeBase(json);
-        assertEquals("2026-12-03-v6", kb.version());
-        assertEquals("2026-12-03", kb.approvedOn().toString());
-        assertEquals(38, kb.entries().size());
+        assertEquals("2026-12-04-v7", kb.version());
+        assertEquals("2026-12-04", kb.approvedOn().toString());
+        assertEquals(39, kb.entries().size());
         Map<String, Long> perGroup = kb.entries().stream()
             .collect(Collectors.groupingBy(KnowledgeBase.Entry::group, TreeMap::new, Collectors.counting()));
-        assertEquals(Map.of("A", 4L, "B", 7L, "C", 4L, "D", 6L, "E", 2L, "F", 3L, "G", 3L, "H", 9L), perGroup);
+        assertEquals(Map.of("A", 4L, "B", 7L, "C", 4L, "D", 6L, "E", 2L, "F", 4L, "G", 3L, "H", 9L), perGroup);
         assertEquals("10008888", kb.hotline());
         assertTrue(kb.hotlineSample());
         assertTrue(kb.fallbackReply().contains("10008888 (số mẫu"));

@@ -1,4 +1,4 @@
-# Kho kiến thức 2026-12-03-v6 — mã dùng để gắn nhãn chat-v4
+# Kho kiến thức 2026-12-04-v7 — mã dùng để gắn nhãn chat-v4
 
 Sinh tự động bởi `compile_heldout.py index`; không sửa tay. Mỗi dòng: mã, nhóm, một câu hỏi mẫu của mục.
 Chỉ dùng để chọn mã cho nhãn `knowledge`/`followUps`; không chép câu mẫu vào heldout.
@@ -31,6 +31,7 @@ Chỉ dùng để chọn mã cho nhãn `knowledge`/`followUps`; không chép câ
 | K-F01 | F | Tôi xem hợp đồng và hóa đơn ở đâu? |
 | K-F02 | F | Tôi đánh giá xe được không? |
 | K-F03 | F | Xe gặp sự cố thì sao? |
+| K-F04 | F | Trong quá trình di chuyển nếu xe xảy ra trục trặc thì ai sẽ chịu trách nhiệm? |
 | K-H01 | H | Nhận xe cần mang theo gì? |
 | K-H02 | H | Xăng/nhiên liệu tính thế nào? |
 | K-H03 | H | Có giới hạn số km không? |

@@ -1,4 +1,4 @@
-# Mã kiến thức KDrive (2026-12-03-v6) — dùng để ghi cột ma_kien_thuc
+# Mã kiến thức KDrive (2026-12-04-v7) — dùng để ghi cột ma_kien_thuc
 
 Sinh tự động bởi `compile_heldout_v5.py index`; không sửa tay.
 Mỗi dòng là một mục mà trợ lý có câu trả lời: mã, nhóm, chủ đề và phần đầu câu trả lời.
@@ -32,6 +32,7 @@ Bảng chỉ để tra mã **sau khi** bạn đã viết câu hỏi theo cách c
 | K-F01 | Hợp đồng, đánh giá, sự cố | Tôi xem hợp đồng và hóa đơn ở đâu? | Trong mục đơn thuê của bạn: hợp đồng có khi đơn được xác nhận, hóa đơn có khi đơn hoàn … |
 | K-F02 | Hợp đồng, đánh giá, sự cố | Tôi đánh giá xe được không? | Được, mỗi đơn đã hoàn tất được gửi một đánh giá. |
 | K-F03 | Hợp đồng, đánh giá, sự cố | Xe gặp sự cố thì sao? | Bạn có thể báo sự cố cho chuyến đã nhận xe, kể cả sau khi trả, miễn thời điểm xảy ra nằm … |
+| K-F04 | Hợp đồng, đánh giá, sự cố | Trong quá trình di chuyển nếu xe xảy ra trục trặc thì ai sẽ chịu trách nhiệm? | Theo hợp đồng, nếu xe gặp sự cố kỹ thuật không do lỗi của bạn, KDrive có trách nhiệm hỗ … |
 | K-H01 | Khi dùng xe | Nhận xe cần mang theo gì? | Bạn mang giấy phép lái xe bản gốc (đúng GPLX đã khai báo trên hệ thống) để nhân viên đối … |
 | K-H02 | Khi dùng xe | Xăng/nhiên liệu tính thế nào? | Khi giao, xe có khoảng 50% nhiên liệu. KDrive không tính chi phí nhiên liệu khi bạn trả … |
 | K-H03 | Khi dùng xe | Có giới hạn số km không? | KDrive hiện chưa áp dụng giới hạn số km. |
