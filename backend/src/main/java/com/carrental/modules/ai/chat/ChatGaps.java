@@ -11,8 +11,8 @@ import org.springframework.stereotype.Component;
 /**
  * L5: how often the assistant could not answer, counted per Vietnam day so an admin can see where the knowledge falls
  * short. Only outcome counts and knowledge entry IDs are kept — never the question, the reply, the account or the
- * time of a single question. In memory for the last {@value #DAYS} days; a restart starts again from zero (as the daily
- * question allowance does).
+ * time of a single question. In memory for a window of {@value #DAYS} calendar days ending today (Vietnam); a restart
+ * starts again from zero (as the daily question allowance does).
  */
 @Component
 public class ChatGaps {
@@ -44,9 +44,9 @@ public class ChatGaps {
     public void record(ChatService.Answer answer, String fallbackReply) {
         var guards = answer.guards();
         synchronized (days) {
-            var day = LocalDate.now(clock.withZone(AiDailyQuota.VIETNAM));
+            var day = today();
+            dropBefore(day);
             var c = days.computeIfAbsent(day, d -> new Counts());
-            while (days.size() > DAYS) days.pollFirstEntry();
             c.questions++;
             if (guards.contains(ChatService.Guard.MULTI_QUESTION)) c.multiQuestion++;
             if (guards.contains(ChatService.Guard.CHOSEN_SUGGESTION)) c.chosen++;
@@ -62,9 +62,20 @@ public class ChatGaps {
         }
     }
 
-    /** Newest day first. */
+    private LocalDate today() { return LocalDate.now(clock.withZone(AiDailyQuota.VIETNAM)); }
+
+    /**
+     * Keeps only the calendar window: {@code today} and the {@value #DAYS}-1 days before it (Vietnam dates), whether or
+     * not those days had questions. Called on every write and every read, so old days go even after idle time.
+     */
+    private void dropBefore(LocalDate today) {
+        days.headMap(today.minusDays(DAYS - 1)).clear();
+    }
+
+    /** Newest day first; only days inside the window ending today. */
     public Report report() {
         synchronized (days) {
+            dropBefore(today());
             var out = new ArrayList<Day>();
             for (var e : days.descendingMap().entrySet()) {
                 var c = e.getValue();

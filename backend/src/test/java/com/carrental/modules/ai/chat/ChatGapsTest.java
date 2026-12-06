@@ -142,6 +142,82 @@ class ChatGapsTest {
         assertEquals(LocalDate.of(2026, 11, 18), kept.get(kept.size() - 1).date());
     }
 
+    /** A counted request without the chat service: an asked-back greeting. */
+    static ChatService.Answer greeting() {
+        return new ChatService.Answer("CLARIFY", "x", List.of(), "v", List.of(ChatService.Guard.NO_MAIN_IDEA));
+    }
+
+    static List<LocalDate> dates(ChatGaps.Report r) { return r.days().stream().map(ChatGaps.Day::date).toList(); }
+
+    @Test
+    void m1F2OldDaysGoOnReadEvenWithoutAnyNewQuestion() {
+        // The acceptance probe: a question on 01/11, nothing after, the report read on 17/11.
+        clock.now = Instant.parse("2026-11-01T03:00:00Z");
+        gaps.record(greeting(), KB.fallbackReply());
+        clock.now = Instant.parse("2026-11-17T03:00:00Z");
+        assertEquals(List.of(), gaps.report().days(), "01/11 is outside 11–17/11");
+        gaps.record(greeting(), KB.fallbackReply());
+        assertEquals(List.of(LocalDate.of(2026, 11, 17)), dates(gaps.report()), "and does not come back after a new question");
+    }
+
+    @Test
+    void m1F2TheWindowIsTodayAndTheSixDaysBeforeWithEmptyDaysCounted() {
+        // Questions on 10/11, 11/11 and 14/11 (12–13/11 empty), Vietnam noon each.
+        for (int d : new int[] {10, 11, 14}) {
+            clock.now = Instant.parse(String.format("2026-11-%02dT05:00:00Z", d));
+            gaps.record(greeting(), KB.fallbackReply());
+        }
+        clock.now = Instant.parse("2026-11-16T05:00:00Z"); // window 10–16/11: day 7 is 10/11
+        assertEquals(List.of(LocalDate.of(2026, 11, 14), LocalDate.of(2026, 11, 11), LocalDate.of(2026, 11, 10)),
+            dates(gaps.report()), "empty days take a place in the window but are not listed");
+        clock.now = Instant.parse("2026-11-17T05:00:00Z"); // window 11–17/11: 10/11 is day 8
+        assertEquals(List.of(LocalDate.of(2026, 11, 14), LocalDate.of(2026, 11, 11)), dates(gaps.report()));
+        // Day 8 is also dropped by a write, not only by a read.
+        var other = new ChatGaps(clock);
+        clock.now = Instant.parse("2026-11-10T05:00:00Z");
+        other.record(greeting(), KB.fallbackReply());
+        clock.now = Instant.parse("2026-11-17T05:00:00Z");
+        other.record(greeting(), KB.fallbackReply());
+        assertEquals(List.of(LocalDate.of(2026, 11, 17)), dates(other.report()));
+    }
+
+    @Test
+    void m1F2TheOldestDayLeavesExactlyAtVietnamMidnight() {
+        clock.now = Instant.parse("2026-11-11T02:00:00Z"); // 09:00 on 11/11 in Vietnam
+        gaps.record(greeting(), KB.fallbackReply());
+        clock.now = Instant.parse("2026-11-17T16:59:59Z"); // 23:59:59 on 17/11: 11/11 is still day 7
+        assertEquals(List.of(LocalDate.of(2026, 11, 11)), dates(gaps.report()));
+        clock.now = Instant.parse("2026-11-17T17:00:00Z"); // 00:00 on 18/11 in Vietnam (still 17/11 in UTC)
+        assertEquals(List.of(), gaps.report().days());
+    }
+
+    @Test
+    void m1F2ConcurrentWritesAreAllCountedAndEveryQuestionHasOneOutcome() throws Exception {
+        clock.now = Instant.parse("2026-11-18T05:00:00Z");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        var none = new ChatService.Answer("ANSWER", KB.fallbackReply(), List.of(), "v", List.of());
+        try {
+            var jobs = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int t = 0; t < 8; t++) {
+                boolean even = t % 2 == 0;
+                jobs.add(pool.submit(() -> {
+                    for (int i = 0; i < 500; i++) {
+                        gaps.record(even ? greeting() : none, KB.fallbackReply());
+                        gaps.report();
+                    }
+                }));
+            }
+            for (var j : jobs) j.get();
+        } finally {
+            pool.shutdownNow();
+        }
+        var day = gaps.report().days().get(0);
+        assertEquals(4000, day.questions());
+        assertEquals(2000, day.askedBack());
+        assertEquals(2000, day.noInformation());
+        assertEquals(day.questions(), day.answered() + day.chosen() + day.noInformation() + day.outOfScope() + day.askedBack());
+    }
+
     @Test
     void theReportHoldsNoQuestionTextAndNoAccount() throws Exception {
         modelSays("ANSWER", KB.fallbackReply());
