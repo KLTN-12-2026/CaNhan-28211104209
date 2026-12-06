@@ -1,7 +1,8 @@
 import apiClient from './client';
 import { assistantQuota } from '../utils/assistant';
+import { chatRequestBody, validChatOptions } from '../utils/assistantChat';
 
-const INTENTS = ['ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE'];
+const INTENTS = ['ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY'];
 const KNOWLEDGE_ID = /^K-[A-H]\d{2}$/;
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const FIELDS = ['pickupDate', 'returnDate', 'pickupBranchId', 'returnBranchId', 'passengers', 'budgetVndTotal', 'transmission'];
@@ -24,10 +25,8 @@ export function validCriteria(c) {
 }
 
 /** One chat turn. The history and search criteria live only in the browser and are sent back each turn. */
-export async function sendChat({ message, history = [], criteria = null }, signal) {
-  const body = { message };
-  if (history.length) body.messages = history;
-  if (criteria) body.criteria = criteria;
+export async function sendChat({ message, history = [], criteria = null, choice = null }, signal) {
+  const body = chatRequestBody({ message, history, criteria, choice });
   const { data } = await apiClient.post('/ai/chat', body, { signal, timeout: 65000 });
   if (!validChatResponse(data)) throw new Error('Phản hồi của trợ lý không hợp lệ. Hãy thử lại.');
   return data;
@@ -52,5 +51,7 @@ export function validChatResponse(data) {
     || new Set(data.cards.map(card => card.vehicleId)).size !== data.cards.length) return false;
   if (data.cards.length && data.intent !== 'SEARCH_VEHICLES') return false;
   if (!validCriteria(data.criteria)) return false;
+  if (!validChatOptions(data.intent, data.options)) return false;
+  if (data.options.length && data.citations.length) return false;
   return assistantQuota(data.quota) !== null;
 }

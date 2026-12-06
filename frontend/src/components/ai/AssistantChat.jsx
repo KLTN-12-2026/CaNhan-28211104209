@@ -96,7 +96,8 @@ export default function AssistantChat({ visible }) {
     setMessages([]); setText(''); setCut(false); setError(''); setCriteria(null); setUnsent(null); setRouteRevision(old => old + 1);
   }
 
-  async function send(raw, fromInput = true) {
+  /** {@code choice} is the ID of a suggested entry: answered from the approved text without the model. */
+  async function send(raw, fromInput = true, choice = null) {
     const message = raw.trim();
     if (busyRef.current || DEMO_MODE || exhausted || !message || message.length > CHAT_MAX_MESSAGE) return;
     const history = chatHistory(messages);
@@ -108,11 +109,11 @@ export default function AssistantChat({ visible }) {
     const run = ++generation.current, controller = new globalThis.AbortController();
     pending.current = controller; busyRef.current = true; setBusy(true);
     try {
-      const data = await sendChat({ message, history, criteria }, controller.signal);
+      const data = await sendChat({ message, history, criteria, choice }, controller.signal);
       if (generation.current !== run) return;
       // Cards keep the criteria of their own turn, so their links stay right after later turns.
       setMessages(old => [...old.map(m => m.id === id ? { ...m, pending: false } : m),
-        { id: nextId.current++, role: 'assistant', text: data.reply, intent: data.intent, citations: data.citations, cards: data.cards, criteria: data.criteria }]);
+        { id: nextId.current++, role: 'assistant', text: data.reply, intent: data.intent, citations: data.citations, cards: data.cards, criteria: data.criteria, options: data.options }]);
       if (data.criteria) setCriteria(data.criteria);
       setResponseQuota(data.quota);
       reloadQuota();
@@ -162,6 +163,10 @@ export default function AssistantChat({ visible }) {
                 <p className="assistant-bubble assistant-bubble-bot"><span className="sr-only">Trợ lý: </span>{m.text}</p>
                 {m.cards?.length > 0 && <ChatCards cards={m.cards} criteria={m.criteria} />}
                 {m.citations?.length > 0 && <p className="assistant-sources">Nguồn: {m.citations.map(c => c.title).join(' · ')}</p>}
+                {m.options?.length > 0 && <div className="assistant-options" role="group" aria-label={m.intent === 'CLARIFY' ? 'Chọn câu hỏi' : 'Có phải bạn muốn hỏi'}>
+                  {m.intent !== 'CLARIFY' && <p>Có phải bạn muốn hỏi:</p>}
+                  {m.options.map(o => <button key={o.id} type="button" disabled={busy || exhausted} onClick={() => send(o.title, false, o.id)}>{o.title}</button>)}
+                </div>}
                 {m.intent === 'ANSWER' && !m.citations?.length && <p className="assistant-sources">Bạn có thể xem xe ở trang <Link to="/vehicles">Tìm xe</Link>.</p>}
               </div>)}
             {busy && <p role="status" className="assistant-typing">Đang trả lời… có thể mất đến một phút.</p>}

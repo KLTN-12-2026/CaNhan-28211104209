@@ -126,6 +126,26 @@ class AiChatHttpTest {
         assertEquals(0, PROVIDER_REQUESTS.size());
         assertEquals(6, injection.getBody().path("quota").path("remaining").asInt());
 
+        // L2: a greeting is guided and a suggestion is answered from the approved entry; neither calls the model or costs.
+        var hello = ask("demo-user", "Xin chào");
+        assertEquals(200, hello.getStatusCode().value());
+        assertEquals("CLARIFY", hello.getBody().path("intent").asText());
+        assertEquals(List.of("K-C01", "K-B07", "K-E02"), ids(hello.getBody().path("options")));
+        assertEquals("Thuê xe cần giấy tờ gì?", hello.getBody().path("options").get(0).path("title").asText());
+        assertEquals(0, hello.getBody().path("citations").size());
+        var vague = ask("demo-user", "Hủy đơn?");
+        assertEquals("CLARIFY", vague.getBody().path("intent").asText());
+        assertEquals(List.of("K-E01", "K-E02"), ids(vague.getBody().path("options")));
+        var chosen = chat("demo-user", Map.of("message", "Có phải đặt cọc không?", "choice", "K-B07"));
+        assertEquals(200, chosen.getStatusCode().value());
+        assertEquals("ANSWER", chosen.getBody().path("intent").asText());
+        assertEquals("K-B07", chosen.getBody().path("citations").get(0).path("id").asText());
+        assertEquals(0, chosen.getBody().path("options").size());
+        assertEquals(400, chat("demo-user", Map.of("message", "x", "choice", "K-G01")).getStatusCode().value());
+        assertEquals(400, chat("demo-user", Map.of("message", "x", "choice", "B07")).getStatusCode().value());
+        assertEquals(0, PROVIDER_REQUESTS.size());
+        assertEquals(6, chosen.getBody().path("quota").path("remaining").asInt());
+
         // A grounded answer, with history passed as user/assistant turns.
         var answered = chat("demo-user", Map.of("message", question, "messages", List.of(
             Map.of("role", "user", "text", "Xin chào"), Map.of("role", "assistant", "text", LONG_ASSISTANT_TURN))));
@@ -141,7 +161,8 @@ class AiChatHttpTest {
         assertEquals("2026-11-11T17:00:00Z", body.path("quota").path("resetAt").asText());
         assertEquals("10008888", body.path("quota").path("hotline").path("number").asText());
         assertTrue(body.path("quota").path("hotline").path("sample").asBoolean());
-        assertEquals(Set.of("intent", "reply", "citations", "knowledgeVersion", "criteria", "missing", "cards", "quota"), fields(body));
+        assertEquals(Set.of("intent", "reply", "citations", "knowledgeVersion", "criteria", "missing", "cards", "options", "quota"), fields(body));
+        assertEquals(0, body.path("options").size(), "a grounded answer offers no suggestions");
         assertTrue(body.path("criteria").isNull(), "a knowledge answer carries no search criteria");
         assertEquals(0, body.path("missing").size());
         assertEquals(0, body.path("cards").size());
@@ -171,6 +192,12 @@ class AiChatHttpTest {
         assertEquals("AI_DAILY_LIMIT", exhausted.getBody().path("code").asText());
         assertEquals("10008888", exhausted.getBody().path("hotline").path("number").asText());
         assertEquals(calls, PROVIDER_REQUESTS.size(), "an exhausted allowance never reaches the model");
+    }
+
+    static List<String> ids(JsonNode options) {
+        var out = new ArrayList<String>();
+        options.forEach(o -> out.add(o.path("id").asText()));
+        return out;
     }
 
     static Set<String> fields(JsonNode node) {

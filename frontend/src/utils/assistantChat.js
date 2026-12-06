@@ -35,3 +35,28 @@ export function chatHistory(messages) {
     .slice(-CHAT_MAX_HISTORY)
     .map(m => ({ role: m.role, text: m.text }));
 }
+
+const KNOWLEDGE_ID = /^K-[A-H]\d{2}$/;
+export const CHAT_MAX_OPTIONS = 3;
+
+/**
+ * L2: suggested approved entries a reply may carry. Required for CLARIFY; allowed only with CLARIFY or an
+ * ANSWER without sources (the "no information" reply). Each is a knowledge ID and its title.
+ */
+export function validChatOptions(intent, options) {
+  if (!Array.isArray(options) || options.length > CHAT_MAX_OPTIONS) return false;
+  if (options.some(o => !o || typeof o.id !== 'string' || !KNOWLEDGE_ID.test(o.id) || typeof o.title !== 'string'
+    || !o.title.trim() || o.title.length > CHAT_MAX_MESSAGE)) return false;
+  if (new Set(options.map(o => o.id)).size !== options.length) return false;
+  if (intent === 'CLARIFY') return options.length > 0;
+  return options.length === 0 || intent === 'ANSWER';
+}
+
+/** Request body for one turn; {@code choice} is the ID of a suggestion the customer clicked. */
+export function chatRequestBody({ message, history = [], criteria = null, choice = null }) {
+  const body = { message };
+  if (history.length) body.messages = history;
+  if (criteria) body.criteria = criteria;
+  if (choice) body.choice = choice;
+  return body;
+}

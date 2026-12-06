@@ -67,6 +67,36 @@ public class KnowledgeRetriever {
         return scored.stream().limit(TOP_K).filter(m -> m.score() >= floor).toList();
     }
 
+    /**
+     * L2: the closest ANSWER entries for suggestions, even below {@link #THRESHOLD}: at most {@code n}, best first,
+     * each scoring at least {@code min} and at least {@link #RELATIVE} of the best. Never used to ground an answer.
+     */
+    public List<Match> nearest(String text, int n, double min) {
+        var query = features(text == null ? "" : text);
+        double total = 0;
+        for (String f : query) total += idf(f);
+        if (total == 0) return List.of();
+        var scored = new ArrayList<Match>();
+        for (var e : entries) {
+            double s = 0;
+            for (String f : query) {
+                if (questionFeatures.get(e.id()).contains(f)) s += idf(f);
+                else if (answerFeatures.get(e.id()).contains(f)) s += ANSWER_WEIGHT * idf(f);
+            }
+            scored.add(new Match(e, s / total));
+        }
+        scored.sort(Comparator.comparingDouble(Match::score).reversed().thenComparing(m -> m.entry().id()));
+        double floor = Math.max(min, scored.get(0).score() * RELATIVE);
+        return scored.stream().limit(n).filter(m -> m.score() > 0 && m.score() >= floor).toList();
+    }
+
+    /** Content syllables of the text (stop words and single letters left out): a measure of how much it says. */
+    public static int contentSyllables(String text) {
+        int n = 0;
+        for (String w : syllables(text == null ? "" : text)) if (!STOP.contains(w) && w.length() > 1) n++;
+        return n;
+    }
+
     private double idf(String feature) {
         return Math.log((entries.size() + 1) / (documentFrequency.getOrDefault(feature, 0) + 0.5));
     }

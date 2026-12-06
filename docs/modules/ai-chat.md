@@ -9,6 +9,8 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
   "messages": [ { "role": "user", "text": "Xin chào" }, { "role": "assistant", "text": "Chào bạn…" } ] }
 ```
 
+`choice` (tùy chọn) là ID mục kiến thức (`K-…`) trong `options` của phản hồi trước mà khách bấm chọn: backend trả nguyên văn mục đó kèm nguồn, **không gọi model và không trừ lượt**; ID không phải mục trả lời (ví dụ câu từ chối) bị từ chối 400. `message` khi đó là tiêu đề mục và vẫn được kiểm như câu hỏi thường.
+
 `criteria` (tùy chọn) là tiêu chí tìm xe mà phản hồi trước trả về, trình duyệt gửi lại nguyên dạng: `{pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, askedField}`. Backend kiểm lại từng giá trị và bỏ giá trị không hợp lệ hoặc chi nhánh không còn hoạt động.
 
 `message` 1–500 ký tự (quá 500 bị từ chối 400 trước khi gọi model, không trừ lượt). `messages` là lịch sử do trình duyệt giữ, tối đa 20 lượt, `role` là `user` hoặc `assistant`, mỗi lượt tối đa 1000 ký tự. Backend chỉ gửi cho model 6 lượt gần nhất trong 2000 ký tự, bỏ lượt `user` dài quá 500 ký tự và lượt `assistant` dài quá 1000 ký tự (câu trả lời đã duyệt có thể dài hơn một câu hỏi); không lưu hội thoại. Câu hỏi có email, số điện thoại (kể cả viết cách bằng khoảng trắng, dấu chấm, gạch hoặc +84) hoặc chuỗi số dài như số giấy tờ bị từ chối 400 trước khi gọi model; lượt lịch sử có các dữ liệu này bị bỏ. Đây là nhận diện các dạng phổ biến, không phải bộ phát hiện mọi dữ liệu cá nhân; khách vẫn được nhắc không nhập thông tin riêng tư.
@@ -17,11 +19,19 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
 
 ```json
 { "intent": "ANSWER", "reply": "…", "citations": [ { "id": "K-B04", "title": "Đơn chờ xác nhận được giữ bao lâu?" } ],
-  "knowledgeVersion": "2026-11-12-v2", "criteria": null, "missing": [], "cards": [],
+  "knowledgeVersion": "2026-11-12-v2", "criteria": null, "missing": [], "cards": [], "options": [],
   "quota": { "limit": 6, "used": 1, "remaining": 5, "resetAt": "2026-11-11T17:00:00Z", "hotline": { "number": "10008888", "sample": true } } }
 ```
 
-`intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt). `citations` là các mục kiến thức đã dùng.
+`intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt), `CLARIFY` (hỏi lại kèm gợi ý). `citations` là các mục kiến thức đã dùng. `options` là tối đa 3 mục gợi ý `{id, title}` (tiêu đề là câu hỏi đầu của mục); chỉ có ở `CLARIFY` và ở câu “chưa có thông tin”, các phản hồi khác là mảng rỗng.
+
+## Câu thiếu ý chính, mơ hồ và “chưa có thông tin”
+
+Ngoài phiên tìm xe (không gửi `criteria`) và khi không có dấu hiệu chèn lệnh, backend xét trước khi gọi model:
+- **Không có ý chính**: tin nhắn chỉ gồm lời chào, cảm ơn, “ok”, “giúp mình với”, từ xưng hô hoặc không có chữ/số → `CLARIFY` với câu hướng dẫn cố định và 3 gợi ý (giấy tờ, đặt cọc, hủy đơn).
+- **Mơ hồ**: câu rất ngắn (tối đa 2 từ nội dung) mà mục liên quan thứ hai đạt từ 80% điểm mục đầu, ví dụ “Hủy đơn?”, “Giấy tờ?” → `CLARIFY` với câu hỏi lại cố định và tối đa 3 mục liên quan. Câu có từ tìm/kiếm/gợi ý/lọc (“Tìm xe”) không bị hỏi lại.
+- Hai trường hợp trên **không gọi model và không trừ lượt**. Ngưỡng được chọn trước rồi kiểm trên bộ dev chat-v1, chat-v2 và counterexamples: không câu nào bị hỏi lại.
+- **“Chưa có thông tin”**: câu đã duyệt giữ nguyên; nếu có mục gần (điểm từ 0,1, không dùng làm căn cứ trả lời) thì kèm tối đa 3 gợi ý “Có phải bạn muốn hỏi”. Lượt này vẫn tính như trước vì model đã trả lời.
 
 ## Tìm xe trong trò chuyện
 

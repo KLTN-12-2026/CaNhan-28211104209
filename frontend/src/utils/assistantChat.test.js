@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHAT_CUT_NOTICE, CHAT_MAX_ASSISTANT_TURN, CHAT_MAX_MESSAGE, chatHistory, limitChatInput } from './assistantChat.js';
+import { CHAT_CUT_NOTICE, CHAT_MAX_ASSISTANT_TURN, CHAT_MAX_MESSAGE, chatHistory, chatRequestBody, limitChatInput, validChatOptions } from './assistantChat.js';
 
 test('L1: a question is at most 500 characters, an earlier assistant turn at most 1000', () => {
   assert.equal(CHAT_MAX_MESSAGE, 500);
@@ -55,4 +55,32 @@ test('History sends the newest 20 turns, text and role only', () => {
   assert.equal(history.length, 20);
   assert.deepEqual(history[0], { role: 'assistant', text: 'lượt 5' });
   assert.deepEqual(history.at(-1), { role: 'user', text: 'lượt 24' });
+});
+
+const option = (id, title = 'Có phải đặt cọc không?') => ({ id, title });
+
+test('L2: CLARIFY needs one to three suggested entries', () => {
+  assert.equal(validChatOptions('CLARIFY', [option('K-C01'), option('K-B07'), option('K-E02')]), true);
+  assert.equal(validChatOptions('CLARIFY', []), false);
+  assert.equal(validChatOptions('CLARIFY', [option('K-C01'), option('K-B07'), option('K-E02'), option('K-E01')]), false);
+  assert.equal(validChatOptions('CLARIFY', undefined), false);
+});
+
+test('L2: suggestions only on CLARIFY or an ANSWER, each a knowledge ID with a title, no duplicates', () => {
+  assert.equal(validChatOptions('ANSWER', [option('K-D03')]), true);
+  assert.equal(validChatOptions('ANSWER', []), true);
+  for (const intent of ['OUT_OF_SCOPE', 'SEARCH_VEHICLES', 'ASK_MISSING']) {
+    assert.equal(validChatOptions(intent, []), true, intent);
+    assert.equal(validChatOptions(intent, [option('K-D03')]), false, intent);
+  }
+  for (const bad of [[option('X-01')], [option('K-Z01')], [{ id: 'K-D03', title: ' ' }], [{ id: 'K-D03' }], [null],
+    [option('K-D03'), option('K-D03')], [option('K-D03', 'x'.repeat(501))]])
+    assert.equal(validChatOptions('ANSWER', bad), false, JSON.stringify(bad).slice(0, 60));
+});
+
+test('L2: a clicked suggestion sends its ID; a typed question does not', () => {
+  assert.deepEqual(chatRequestBody({ message: 'Hủy đơn?' }), { message: 'Hủy đơn?' });
+  assert.deepEqual(chatRequestBody({ message: 'Hủy đơn có được hoàn tiền không?', choice: 'K-E02', history: [{ role: 'user', text: 'Hủy đơn?' }] }),
+    { message: 'Hủy đơn có được hoàn tiền không?', messages: [{ role: 'user', text: 'Hủy đơn?' }], choice: 'K-E02' });
+  assert.deepEqual(chatRequestBody({ message: '4 người', criteria: { passengers: null } }), { message: '4 người', criteria: { passengers: null } });
 });
