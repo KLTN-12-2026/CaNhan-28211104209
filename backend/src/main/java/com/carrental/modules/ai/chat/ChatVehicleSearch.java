@@ -98,7 +98,8 @@ public class ChatVehicleSearch {
      */
     public boolean plainSearchRequest(String message, List<RentalBranchCatalog.Item> active) {
         // ACC-ALL A2: "Có cho thuê xe theo giờ không?" names no criterion; the model's answer to it stands.
-        return (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message))
+        return (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message)
+                || CriteriaResolver.asksWhichVehicles(message)) // N5: "Có xe nào đi 2 người cuối tuần sau không?"
             && resolver.statesCriterion(message, active);
     }
 
@@ -171,8 +172,12 @@ public class ChatVehicleSearch {
         var names = resolver.mentioned(message, active).names();
         String pickupName = null, returnName = null;
         if (names.size() == 1) {
-            if ("pickupBranchId".equals(asked)) pickupName = names.get(0);
-            if ("returnBranchId".equals(asked)) returnName = names.get(0);
+            // N5: "Trả ngày 14/05/2027 ở chi nhánh Đà Nẵng" while the return day is asked also gives the return branch;
+            // a branch said for one end only belongs to that end; with neither end named it answers the field asked, and
+            // with both ends named it is not guessed (the message goes to the model).
+            boolean p = CriteriaResolver.speaksOfPickup(message), r = CriteriaResolver.speaksOfReturn(message);
+            if (p && !r || !p && !r && "pickupBranchId".equals(asked)) pickupName = names.get(0);
+            if (r && !p || !p && !r && "returnBranchId".equals(asked)) returnName = names.get(0);
         }
         var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
             CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),

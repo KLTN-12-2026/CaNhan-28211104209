@@ -148,7 +148,12 @@ public class ChatService {
         // CHAT-ROUTING K2: "ô tô" is a car (L2); the cancellation rules belong to the rental (L3).
         "\\b(?:xe|o to|oto|thue|kdrive|chuyen di|don thue|chi nhanh|gplx|bang lai|giay phep|coc|hoan tien|huy don|"
         + "(?:quy dinh|chinh sach|phi|dieu kien|le phi|cach|thu tuc|quy trinh|huong dan)\\s+huy|nhan xe|tra xe|"
-        + "bao hiem|xang|nhien lieu|km|phat nguoi|hop dong|hoa don|su co|tai nan|chia khoa|lai xe|hotline)\\b");
+        + "bao hiem|xang|nhien lieu|km|phat nguoi|hop dong|hoa don|su co|tai nan|chia khoa|lai xe|hotline"
+        // N5: "lỡ quẹt nhẹ vào cột lúc lùi", "cán đinh xẹp bánh", "khoản đã chuyển", "cho anh tui lái thay". Folded forms
+        // that are also other words stay out: "và quét", "xếp lớp", "lại thay/hộ/giúp", "thùng bánh".
+        + "|va cham|quet (?:nhe |phai )?(?:vao )?(?:cot|tuong|rao|cay|lan|nguoi|xe)|xep banh|thung lop|xit (?:lop|banh)|chet may"
+        + "|tray xuoc|bi xuoc|bi tray|mop meo|cuu ho|khoan da chuyen|tien da chuyen|da chuyen khoan"
+        + "|cho\\s+(?:\\S+\\s+){0,3}?lai thay|nguoi khac lai)\\b");
     /** At most this many approved entries make up one policy answer. */
     static final int MAX_ANSWER_ENTRIES = 2;
     static final String EXPERIMENTAL_NOTICE = "Lưu ý: đây là chính sách KDrive đang thử nghiệm.";
@@ -738,6 +743,27 @@ public class ChatService {
      * points: one sentence stays one question.
      */
     static List<String> questions(String message) {
+        var out = new ArrayList<String>();
+        for (String p : questionMarks(message)) {
+            // N5: "Xe có bảo hiểm không và nếu thủng lốp thì gọi ai?", "… giấy tờ gì, và tiền cọc tính thế nào?":
+            // "và" after a closed question starts the next one; "Giá thuê và tiền cọc là bao nhiêu?" stays one.
+            var m = AND_NEXT.matcher(p);
+            int from = 0;
+            while (m.find()) {
+                String left = p.substring(from, m.start());
+                if (!CriteriaResolver.endsWithQuestionWord(left) || KnowledgeRetriever.contentSyllables(left) < MIN_QUESTION_SYLLABLES
+                    || KnowledgeRetriever.contentSyllables(p.substring(m.end())) < MIN_QUESTION_SYLLABLES) continue;
+                out.add(left.strip());
+                from = m.end();
+            }
+            out.add(p.substring(from).strip());
+        }
+        return out;
+    }
+
+    private static final Pattern AND_NEXT = Pattern.compile("\\s*[,;]?\\s+(?:và|va)\\s+", Pattern.CASE_INSENSITIVE);
+
+    private static List<String> questionMarks(String message) {
         var out = new ArrayList<String>();
         var part = new StringBuilder();
         for (int i = 0; i < message.length(); i++) {

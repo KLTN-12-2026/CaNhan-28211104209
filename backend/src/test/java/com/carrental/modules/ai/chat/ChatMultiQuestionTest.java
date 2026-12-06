@@ -97,10 +97,19 @@ class ChatMultiQuestionTest {
             ChatService.questions("Mình đi Đà Lạt 3 ngày. Cần giấy tờ gì? Có giao xe tận nhà không?"));
         assertEquals(List.of("Thuê xe cần giấy tờ gì?", "còn đặt cọc thì sao"),
             ChatService.questions("Thuê xe cần giấy tờ gì?? còn đặt cọc thì sao"), "text after the last ? counts");
-        // Negative: greetings, filler and one-word parts are not questions; "và", commas and line breaks do not split.
+        // Negative: greetings, filler and one-word parts are not questions; commas and line breaks do not split.
         assertEquals(List.of("Thuê xe cần giấy tờ gì?"), ChatService.questions("Chào bạn? Thuê xe cần giấy tờ gì? Ok?"));
-        assertEquals(List.of("Thuê xe cần giấy tờ gì và đặt cọc bao nhiêu?"),
+        // N5 (26/11/2026): "và" after a question closed by a question word starts the next question (contract changed).
+        assertEquals(List.of("Thuê xe cần giấy tờ gì", "đặt cọc bao nhiêu?"),
             ChatService.questions("Thuê xe cần giấy tờ gì và đặt cọc bao nhiêu?"));
+        assertEquals(List.of("Xe có bảo hiểm không", "nếu đang đi mà thủng lốp thì gọi ai?"),
+            ChatService.questions("Xe có bảo hiểm không và nếu đang đi mà thủng lốp thì gọi ai?"));
+        assertEquals(List.of("Nếu trả xe muộn thì tính thế nào", "có thể trả ở chi nhánh khác không?"),
+            ChatService.questions("Nếu trả xe muộn thì tính thế nào, và có thể trả ở chi nhánh khác không?"));
+        // "và" that joins two things of one question, or follows no question word, does not split.
+        for (String one : List.of("Giá thuê và tiền cọc là bao nhiêu?", "Xe nào rẻ và rộng?", "Tìm xe 7 chỗ và số tự động",
+                "Thủ tục nhận xe và trả xe thế nào?", "Cần giấy tờ gì và?"))
+            assertEquals(1, ChatService.questions(one).size(), one);
         assertEquals(1, ChatService.questions("Thuê xe cần giấy tờ gì,\nđặt cọc bao nhiêu").size());
         assertEquals(List.of("Thuê xe cần giấy tờ gì?"), ChatService.questions("Thuê xe cần giấy tờ gì? Xe?"));
     }
@@ -139,10 +148,15 @@ class ChatMultiQuestionTest {
     @Test
     void aSingleQuestionOrAFollowUpWithoutAnEntryChangesNothing() throws Exception {
         modelAnswers("K-C01");
-        var one = ask("Thuê xe cần giấy tờ gì và đặt cọc bao nhiêu?");
+        var one = ask("Giá thuê và tiền cọc là bao nhiêu?");
         assertEquals(List.of(), one.followUps());
         assertFalse(one.guards().contains(ChatService.Guard.MULTI_QUESTION));
-        assertEquals("Thuê xe cần giấy tờ gì và đặt cọc bao nhiêu?", lastUserMessage.get());
+        assertEquals("Giá thuê và tiền cọc là bao nhiêu?", lastUserMessage.get());
+
+        // N5: "… gì và đặt cọc bao nhiêu?" is two questions: the first is asked, the deposit entry is a follow-up.
+        var two = ask("Thuê xe cần giấy tờ gì và đặt cọc bao nhiêu?");
+        assertEquals(List.of("K-B07"), followUps(two));
+        assertEquals("Thuê xe cần giấy tờ gì", lastUserMessage.get());
 
         // The second part matches nothing in the knowledge: the whole message is asked as before.
         var unknown = ask("Thuê xe cần giấy tờ gì? Thời tiết Đà Lạt tuần sau thế nào?");

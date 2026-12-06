@@ -115,6 +115,8 @@ public final class CriteriaResolver {
         }
         if (found.size() == 1) return found.iterator().next();
         if (!found.isEmpty()) return null;
+        // N5: "2 vợ chồng" is a couple; "2 vợ chồng và 2 bé" or "2 vợ chồng với bạn" is more and is left to ask.
+        if (COUPLE.matcher(words).find()) return 2;
         if (!bareAnswer) return null;
         var bare = BARE_COUNT.matcher(words.strip());
         return bare.matches() ? count(bare.group(1)) : null;
@@ -139,6 +141,8 @@ public final class CriteriaResolver {
         }
         return found.size() == 1 ? found.iterator().next() : null;
     }
+    private static final java.util.regex.Pattern COUPLE = java.util.regex.Pattern.compile(
+        "\\b(?:2|hai)\\s+vo chong\\b(?!(?:\\s+\\S+){0,3}?\\s+(?:va|voi|them|kem|con|be|chau|cung\\s+(?:bo|me|ong|ba|ban|con|be|chau|gia|anh|chi|em|[0-9]+|hai|bon))\\b)");
     private static final java.util.regex.Pattern PEOPLE_COUNTED = java.util.regex.Pattern.compile(
         "\\b(?:[0-9]{1,2}|bao nhieu|may)\\s*(?:nguoi|khach|thanh vien)\\b");
 
@@ -205,7 +209,9 @@ public final class CriteriaResolver {
         + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)"
         // P1-M1.7: the helper word closes a longer request ("đổi ngày nhận trong đơn … sang thứ bảy giúp nhé").
         + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,14}?\\s+(?:giup|dum|gium|ho)"
-        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*$"
+        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*"
+        // N5: "đổi ngày trả trong đơn của tôi sang 17/01/2027 giúp được không?" still asks for it to be done.
+        + "(?:\\s+(?:duoc|dc)\\s+(?:khong|ko|k|chu|hong|hem)(?:\\s+(?:a|nhe|nha|ban|shop|ad))*)?$"
         // N1: a booking named right after the verb, "hủy đơn thuê xe của mình giúp với, mình bận", "chuyển đơn sang Hà Nội
         // hộ được không", "gia hạn đơn … giúp mình". "Chuyển" counts only before "đơn": folded it is also "chuyến".
         + "|\\b(?:huy|sua|doi|chuyen|gia han)\\s+(?:cai\\s+)?don\\b(?:\\s+(?!(?:thi|ai|nhan vien|roi|xong)\\b)\\S+){0,8}?\\s+"
@@ -402,6 +408,21 @@ public final class CriteriaResolver {
      * K3 (L4): the message is a question, written with a question mark, as a rules or policy question ("… tính thế
      * nào", "… được không", "phí bao nhiêu") or ending in a question word. "OK tiếp đi" or "xe số tự động" is not.
      */
+    /** N5: the text ends with a question word ("… không", "… thế nào", "… gì"). */
+    public static boolean endsWithQuestionWord(String text) {
+        return text != null && QUESTION_WORD.matcher(StatedCriteria.words(text).strip()).find();
+    }
+
+    /** N5: "Có xe nào …", "có còn xe nào …": asks which vehicles there are. */
+    private static final java.util.regex.Pattern ANY_VEHICLE = java.util.regex.Pattern.compile(
+        "\\bco\\s+(?:con\\s+)?" + VEHICLE + "\\s+nao\\b");
+
+    /** N5: the message asks which vehicles there are ("Có xe nào đi 2 người …?"); a search only with a stated criterion. */
+    public static boolean asksWhichVehicles(String text) {
+        String words = StatedCriteria.words(text);
+        return ANY_VEHICLE.matcher(words).find() && !OTHER_PURPOSE.matcher(words).find() && !STOP_SEARCH.matcher(words).find();
+    }
+
     public static boolean asksAQuestion(String text) {
         if (text == null) return false;
         if (text.contains("?")) return true;

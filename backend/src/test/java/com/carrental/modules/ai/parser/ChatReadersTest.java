@@ -265,4 +265,28 @@ class ChatReadersTest {
             assertNull(CriteriaResolver.statedPassengersOrSeats(none, false), none);
         assertNull(CriteriaResolver.statedPassengers("xe 7 chỗ", false), "a seat count alone is not a search criterion");
     }
+
+    @Test
+    void coupleAndWhichVehicles() {
+        // N5: "2 vợ chồng" is two people, unless others come along.
+        assertEquals(2, CriteriaResolver.statedPassengers("Cần xe tự lái đi Mộc Châu, 2 vợ chồng nhận xe ở Hà Nội ngày 05/01/2027", false));
+        assertEquals(2, CriteriaResolver.statedPassengers("hai vợ chồng mình đi Đà Lạt", false));
+        assertEquals(2, CriteriaResolver.statedPassengers("Cần xe cho hai vợ chồng cùng đi Đà Lạt", false));
+        for (String more : List.of("2 vợ chồng và 2 bé", "2 vợ chồng với 1 người bạn", "2 vợ chồng mình cùng bố mẹ", "vợ chồng mình đi chơi"))
+            assertNull(CriteriaResolver.statedPassengers(more, false), more);
+        assertEquals(3, CriteriaResolver.statedPassengers("2 vợ chồng, tổng cộng 3 người", false), "a stated count wins");
+        // N5: "Có xe nào …" asks which vehicles there are; a car for another purpose or a stop is not.
+        assertTrue(CriteriaResolver.asksWhichVehicles("Có xe nào đi 2 người cuối tuần sau không?"));
+        assertTrue(CriteriaResolver.asksWhichVehicles("co con xe nao 7 cho ko"));
+        for (String no : List.of("Xe có ghế trẻ em không?", "Có xe buýt nào ra sân bay không?", "Có bán xe nào cũ không?",
+                "Có xe nào không cần nữa"))
+            assertFalse(CriteriaResolver.asksWhichVehicles(no), no);
+        assertTrue(CriteriaResolver.endsWithQuestionWord("Xe có bảo hiểm không"));
+        // N5: "… giúp được không?" closing a booking change is an on-behalf request; asking whether one may is not.
+        assertTrue(CriteriaResolver.asksToActOnBehalf("Đổi ngày trả trong đơn của tôi sang 17/01/2027 giúp được không?"));
+        assertTrue(CriteriaResolver.asksToActOnBehalf("hủy đơn cho mình hộ dc ko"));
+        for (String no : List.of("Đổi ngày trả được không?", "Tôi tự đổi ngày nhận xe được không?", "Hủy đơn thì có mất phí không?"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
+        assertFalse(CriteriaResolver.endsWithQuestionWord("Giá thuê"));
+    }
 }

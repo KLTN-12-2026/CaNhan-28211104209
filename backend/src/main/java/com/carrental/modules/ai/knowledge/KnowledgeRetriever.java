@@ -165,7 +165,30 @@ public class KnowledgeRetriever {
         new String[] {"review", "danh gia"},
         new String[] {"nhan xet", "danh gia"},
         new String[] {"truc tuyen", "online"},
-        new String[] {"qua mang", "online"});
+        new String[] {"qua mang", "online"},
+        // N5: chosen on the CX4 development paraphrases; "trễ" only with "trả/giờ/hạn" ("trẻ em" folds the same).
+        new String[] {"ki lo met", "km"},
+        new String[] {"kilomet", "km"},
+        new String[] {"kilometer", "km"},
+        new String[] {"tra tre", "tra muon"},
+        new String[] {"tre gio", "muon gio"},
+        new String[] {"tre han", "muon han"},
+        new String[] {"hoan tra xe", "tra xe"},
+        new String[] {"hoan xe", "tra xe"},
+        new String[] {"muon them", "thue them"},
+        new String[] {"thue tiep", "thue them"},
+        new String[] {"cam do", "the chap"},
+        new String[] {"nguoi lai", "tai xe"},
+        new String[] {"hu hai", "hong"},
+        new String[] {"hu hong", "hong"},
+        new String[] {"hong hoc", "hong"},
+        new String[] {"va cham", "va quet"},
+        new String[] {"nhien lieu", "xang"},
+        new String[] {"binh xang", "xang"},
+        new String[] {"phu thu", "phi"},
+        new String[] {"hoan coc", "tra lai coc"},
+        new String[] {"lay lai coc", "tra lai coc"},
+        new String[] {"nhan lai coc", "tra lai coc"});
 
     static List<String> canonical(List<String> syllables) {
         String s = " " + String.join(" ", syllables) + " ";

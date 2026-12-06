@@ -164,4 +164,18 @@ class KnowledgeRetrieverTest {
         assertTrue(got.stream().map(m -> m.entry().id()).toList().containsAll(ids(q)));
         assertTrue(retriever.candidates("xyz qwerty").isEmpty());
     }
+
+    /** N5: synonyms chosen on the CX4 development paraphrases; "trẻ em" (folded like "trễ") is not "muộn". */
+    @Test
+    void newSynonymsMeetOnBothSides() {
+        assertEquals(KnowledgeRetriever.canonical(List.of("tra", "muon")), KnowledgeRetriever.canonical(List.of("tra", "tre")));
+        assertEquals(List.of("km"), KnowledgeRetriever.canonical(List.of("kilomet")));
+        assertEquals(List.of("tra", "xe"), KnowledgeRetriever.canonical(List.of("hoan", "xe")));
+        assertEquals(List.of("thue", "them"), KnowledgeRetriever.canonical(List.of("muon", "them")));
+        assertEquals(List.of("ghe", "tre", "em"), KnowledgeRetriever.canonical(List.of("ghe", "tre", "em")));
+        assertEquals(List.of("cam", "co"), KnowledgeRetriever.canonical(List.of("cam", "co")), "\"cầm cờ\" folds the same; left out");
+        assertEquals(List.of("lai", "giup"), KnowledgeRetriever.canonical(List.of("lai", "giup")), "\"lại giúp\"; left out");
+        assertTrue(retriever.candidates("Mai hết hạn mà tui muốn mượn thêm hai bữa, trên app có gia hạn dc k?").stream()
+            .anyMatch(m -> m.entry().id().equals("K-D06")));
+    }
 }

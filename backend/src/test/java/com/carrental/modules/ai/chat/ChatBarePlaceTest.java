@@ -154,4 +154,19 @@ class ChatBarePlaceTest {
         assertEquals("hn", a.criteria().pickupBranchId(), "an earlier pickup stays; a bare place never moves it");
         assertNull(a.criteria().returnBranchId());
     }
+
+    @Test
+    void aReturnDayAnswerAlsoGivesTheReturnBranchItNames() throws Exception {
+        // N5 (H-060): the return day is asked; "Trả ngày … ở chi nhánh Đà Nẵng" gives the return branch too, without the model.
+        var session = new ChatVehicleSearch.Session("2027-05-12", null, "dn", null, 1, null, null, "returnDate");
+        var a = ask("Trả ngày 14/05/2027 ở chi nhánh Đà Nẵng, xe số tự động nhé.", session);
+        assertTrue(a.guards().contains(ChatService.Guard.ANSWERED_WITHOUT_MODEL), a.guards().toString());
+        assertEquals("2027-05-14", a.criteria().returnDate());
+        assertEquals("dn", a.criteria().returnBranchId());
+        assertEquals("dn", a.criteria().pickupBranchId());
+        // A branch said for the pickup end does not become the return branch.
+        var b = ask("trả ngày 14/05/2027, nhận ở Hà Nội", new ChatVehicleSearch.Session("2027-05-12", null, null, null, 1, null, null, "returnDate"));
+        assertNull(b.criteria().returnBranchId(), "pickup and return words both present: not taken as the return branch");
+        assertEquals("hn", b.criteria().pickupBranchId(), "\"nhận ở Hà Nội\" is read as the pickup by the stated criteria");
+    }
 }
