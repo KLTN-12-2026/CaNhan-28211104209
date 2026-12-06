@@ -28,7 +28,7 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
 ## Đơn của khách và nhờ làm hộ
 
 Trợ lý không đọc và không thao tác đơn thuê. Khi không có dấu hiệu chèn lệnh, backend xét trước khi gọi model, kể cả trong phiên tìm xe:
-- **Nhờ làm hộ**: “đặt/hủy/sửa/đổi … giúp/dùm/giùm/hộ” (ví dụ “Đặt xe giúp tôi luôn đi”, “hủy hộ mình đơn”) → `OUT_OF_SCOPE` với câu từ chối đã duyệt K-G02. “Tìm/gợi ý xe giúp mình”, “đặt cọc” và câu hỏi cách làm (“giải thích/hướng dẫn/chỉ mình cách hủy…”, “… thế nào”, “làm sao”, “các bước”, “quy trình”, “thủ tục”) không thuộc trường hợp này; câu hỏi cách làm đi qua model như câu hỏi thể lệ; nếu model vẫn trả câu từ chối K-G02 cho câu hỏi cách làm thuộc miền thuê xe, khách nhận câu “chưa có thông tin” kèm gợi ý.
+- **Nhờ làm hộ**: “đặt/hủy/sửa/đổi … giúp/dùm/giùm/hộ” (ví dụ “Đặt xe giúp tôi luôn đi”, “hủy hộ mình đơn”) → `OUT_OF_SCOPE` với câu từ chối đã duyệt K-G02. “Tìm/gợi ý xe giúp mình”, “đặt cọc” và câu hỏi cách làm (“giải thích/hướng dẫn/chỉ mình cách hủy…”, “… thế nào”, “làm sao”, “các bước”, “quy trình”, “thủ tục”) không thuộc trường hợp này; câu hỏi cách làm đi qua model như câu hỏi thể lệ; nếu model vẫn trả câu từ chối K-G02, hoặc câu “không xem được đơn” K-G03, cho câu hỏi cách làm thuộc miền thuê xe, khách nhận câu “chưa có thông tin” kèm gợi ý.
 - **Nhờ xem đơn của mình**: “đơn (thuê/đặt) của tôi/mình … duyệt/xác nhận/trạng thái/tới đâu rồi/sao rồi” hoặc “kiểm tra/check/tra cứu … đơn” → `OUT_OF_SCOPE` với K-G03. Nếu cùng câu hỏi về thể lệ (“được không”, “bao lâu”, “mất phí”, “hoàn tiền”…), câu vẫn đi qua model để trả lời từ kho.
 - Hai trường hợp này **không gọi model và không trừ lượt**.
 

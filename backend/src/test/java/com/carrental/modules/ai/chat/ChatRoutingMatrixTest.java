@@ -476,6 +476,43 @@ class ChatRoutingMatrixTest {
     }
 
     /**
+     * L14 (live, browser K5d/L13 S5): after a vehicle search, the model refused "giải thích cách hủy đơn giúp mình với"
+     * with the own-booking refusal K-G03; a how-to question in the rental domain gets "no information" instead.
+     */
+    @Test
+    void l14TheModelsOwnBookingRefusalOfAHowToQuestionDoesNotStand() throws Exception {
+        String g03 = KB.find("K-G03").orElseThrow().answer();
+        for (String message : List.of("Giải thích cách hủy đơn giúp mình với.", MESSAGES.get("r1-how-to-cancel"), "Mình muốn biết hủy đơn thuê xe thế nào?")) {
+            for (String intent : List.of("OUT_OF_SCOPE", "ANSWER")) {
+                modelReplies(intent, g03);
+                var a = service.answer(renter, message, List.of(), null, AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+                assertEquals("ANSWER", a.intent(), message + " / " + intent);
+                assertEquals(KB.fallbackReply(), a.reply(), message);
+                assertTrue(a.guards().contains(ChatService.Guard.HOW_TO_NOT_OWN_BOOKING), message + " " + a.guards());
+            }
+        }
+        // Negative: a message about the customer's own booking that is not a how-to question keeps the model's K-G03.
+        modelReplies("OUT_OF_SCOPE", g03);
+        var keep = service.answer(renter, "Xe tôi đặt hôm qua sao rồi", List.of(), null,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("OUT_OF_SCOPE", keep.intent());
+        assertEquals(g03, keep.reply());
+        assertFalse(keep.guards().contains(ChatService.Guard.HOW_TO_NOT_OWN_BOOKING));
+        // Negative: a how-to question outside the rental domain keeps the model's refusal.
+        modelReplies("OUT_OF_SCOPE", g03);
+        var outside = service.answer(renter, "Giải thích cách nấu phở giúp mình", List.of(), null,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals(g03, outside.reply());
+        assertFalse(outside.guards().contains(ChatService.Guard.HOW_TO_NOT_OWN_BOOKING));
+        // Negative: asking to look at one's own booking is still refused by the backend itself, before any model call.
+        modelReplies("ANSWER", KB.fallbackReply());
+        var lookUp = service.answer(renter, "Kiểm tra giúp mình đơn của tôi đã duyệt chưa", List.of(), null,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals(g03, lookUp.reply());
+        assertTrue(lookUp.guards().contains(ChatService.Guard.OWN_BOOKING_REFUSED), lookUp.guards().toString());
+    }
+
+    /**
      * L5 (live K4 run): a search reply the backend withdraws for repeating the instructions, given to a rental
      * question that is not a search, becomes "no information" rather than the off-topic refusal.
      */

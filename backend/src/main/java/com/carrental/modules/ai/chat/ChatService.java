@@ -55,6 +55,8 @@ public class ChatService {
         SEARCH_STOPPED,
         /** K4 (L6, Q1): the model refused a how-to question as an on-behalf request; "no information" with suggestions. */
         HOW_TO_NOT_ON_BEHALF,
+        /** CHAT-ROUTING L14: the model refused a how-to question as a look at the customer's own booking; "no information". */
+        HOW_TO_NOT_OWN_BOOKING,
         /** Sample hotline mentioned without its sample label; the label was added. */
         HOTLINE_LABEL_ADDED,
         /** L2: greeting, thanks or filler with no question in it; guided without the model and without quota. */
@@ -531,6 +533,12 @@ public class ChatService {
                     // K4 (L6, Q1): "giải thích cách hủy giúp mình" asks how, not for it to be done; the backend's own
                     // on-behalf rule lets it through, so the model's on-behalf refusal does not stand either.
                     guards.add(Guard.HOW_TO_NOT_ON_BEHALF);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G03").equals(approved) && CriteriaResolver.asksHowTo(message) && inDomain(message)) {
+                    // CHAT-ROUTING L14 (live, after a search): "giải thích cách hủy đơn giúp mình với" asks how, it does not
+                    // ask to look at a booking; the backend's own look-up rule ran before the model and did not match.
+                    guards.add(Guard.HOW_TO_NOT_OWN_BOOKING);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
                 if (approved == null) {
