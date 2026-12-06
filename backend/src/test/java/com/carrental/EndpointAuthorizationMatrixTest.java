@@ -36,7 +36,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * TS1-B1: explicit contract table, never inferred from annotations or authorization services.
  * Sources: SecurityConfig/TokenFilter (public/auth/admin), use-cases UC-U04/U08/S06,
  * docs/modules/license-photos.md, ai-itinerary.md, booking-deposit.md, return-policy.md,
- * decisions.md and coverage-matrix.md sections 1/4. B2/B3 are inventory only, NOT tested here.
+ * decisions.md and coverage-matrix.md sections 1/4. B2 (customer/staff/AI writes) is below; B3 is inventory only, NOT tested here.
  * Column order: ANON, BAD, U0, U1, U2, SP, SR, SX, ADMIN. U0 owns a separate copy of
  * each booking fixture; U2 is never its owner. SP=dn, SR=hn, SX=third branch.
  */
@@ -50,6 +50,8 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
     "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false",
     "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
     "app.payment-reconcile-ms=86400000",
+    // Product default (application.yml); src/test/resources turns it off for older suites.
+    "app.contract-acceptance-enabled=true",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
 @AutoConfigureMockMvc
@@ -121,36 +123,48 @@ class EndpointAuthorizationMatrixTest {
         r("API-105", "GET", "/vehicles/{id}/reviews", "/vehicles/v1/reviews", "public completed-booking review", "200 401 200 200 200 200 200 200 200")
     );
 
+    /*
+     * TS1-B2: customer, staff and AI writes. Every case gets its own vehicle (a copy of seed v1) and its own
+     * booking, so schedule checks never see another case. Booking owner: a fresh verified USER for U1 and all
+     * non-USER callers, a fresh self-registered USER for U0; U2 is the shared non-owner.
+     * Sources: use-cases, email-verification.md (U0 blocked from booking create, all deposit/QR, chat, parse,
+     * recommendation, route/itinerary preview, itinerary read/write; allowed quote and review), booking-deposit.md,
+     * rental-balance and return-policy docs, decisions.md (Admin does not inherit Staff handover/receipt).
+     * 2xx/409/503 in a column are business outcomes for an authorized caller, never an authorization denial.
+     */
+    static final List<Row> B2 = List.of(
+        r("API-044", "POST", "/ai/chat", "/ai/chat", "greeting; providers disabled; fresh caller", "401 401 403 200 200 403 403 403 403"),
+        r("API-045", "POST", "/ai/criteria/parse", "/ai/criteria/parse", "Qwen parser disabled", "401 401 403 503 503 403 403 403 403"),
+        r("API-046", "POST", "/ai/itineraries/preview", "/ai/itineraries/preview", "start location without verified schedule metadata", "401 401 403 200 200 403 403 403 403"),
+        r("API-049", "POST", "/ai/recommendations", "/ai/recommendations", "recommendation disabled", "401 401 403 503 503 403 403 403 403"),
+        r("API-050", "POST", "/ai/routes/preview", "/ai/routes/preview", "routing disabled; two active locations", "401 401 403 503 503 403 403 403 403"),
+        r("API-058", "POST", "/bookings", "/bookings", "own vehicle dn->dn; calendar dates; license with photos", "401 401 403 201 201 403 403 403 403"),
+        r("API-059", "POST", "/bookings/quote", "/bookings/quote", "own vehicle dn->dn; calendar dates", "401 401 200 200 200 403 403 403 403"),
+        r("API-061", "POST", "/bookings/{id}/actions", "/bookings/{b2}/actions", "PENDING dn->dn without deposit; REJECTED", "401 401 403 403 403 200 403 403 403"),
+        r("API-063", "POST", "/bookings/{id}/contract/accept", "/bookings/{b2}/contract/accept", "CONFIRMED dn->hn with issued contract", "401 401 200 200 404 403 403 404 403"),
+        r("API-065", "POST", "/bookings/{id}/deposit/approve", "/bookings/{b2}/deposit/approve", "PENDING QR deposit not yet approved; photos approved", "401 401 403 403 403 200 403 403 403"),
+        r("API-068", "POST", "/bookings/{id}/deposit/report", "/bookings/{b2}/deposit/report", "approved QR deposit before payment due", "401 401 403 200 404 403 403 403 403"),
+        r("API-069", "POST", "/bookings/{id}/deposit/session", "/bookings/{b2}/deposit/session", "approved QR deposit dn->hn; QR creates no online session", "401 401 403 409 404 409 409 404 409"),
+        r("API-070", "POST", "/bookings/{id}/deposit/verify", "/bookings/{b2}/deposit/verify", "approved QR deposit; full 30% received", "401 401 403 403 403 200 403 403 403"),
+        r("API-072", "POST", "/bookings/{id}/license-photo-review", "/bookings/{b2}/license-photo-review", "PENDING dn->hn; owner photos PENDING", "401 401 403 403 404 200 403 404 403"),
+        r("API-074", "POST", "/bookings/{id}/no-show", "/bookings/{b2}/no-show", "CONFIRMED dn->dn; pickup day passed; no handover", "401 401 403 403 403 200 403 403 403"),
+        r("API-075", "POST", "/bookings/{id}/rental-balance", "/bookings/{b2}/rental-balance", "CONFIRMED dn->dn; rental-balance policy; full rent", "401 401 403 403 403 200 403 403 403"),
+        r("API-076", "POST", "/bookings/{id}/rental-balance/refund", "/bookings/{b2}/rental-balance/refund", "rent recorded by SP, then business cancellation", "401 401 403 403 403 403 403 403 200"),
+        r("API-077", "POST", "/bookings/{id}/rental-balance/reverse", "/bookings/{b2}/rental-balance/reverse", "rent recorded by SP", "401 401 403 403 403 403 403 403 200"),
+        r("API-079", "POST", "/bookings/{id}/return-settlements", "/bookings/{b2}/return-settlements", "late hn->hn RETURNED by SR; RECEIPT of the outstanding amount", "401 401 403 403 403 403 200 403 403"),
+        r("API-085", "POST", "/incidents", "/incidents", "IN_PROGRESS dn->hn with handover record", "401 401 200 200 404 200 200 404 200"),
+        r("API-086", "POST", "/incidents/{id}/actions", "/incidents/{b2incident}/actions", "OPEN incident on COMPLETED dn->hn; ASSESSED", "401 401 403 403 404 200 200 404 200"),
+        r("API-089", "POST", "/itineraries", "/itineraries", "routing disabled; unverifiable route", "401 401 403 400 400 403 403 403 403"),
+        r("API-099", "POST", "/reviews", "/reviews", "COMPLETED dn->hn without review", "401 401 200 200 404 403 403 403 403"),
+        r("API-104", "PATCH", "/vehicles/{id}/operation", "/vehicles/{b2vehicle}/operation", "own ACTIVE vehicle at dn; MAINTENANCE", "401 401 403 403 403 200 403 403 403")
+    );
+    // U0 is refused with EMAIL_NOT_VERIFIED (email-verification.md); other U0 403s are role/branch refusals.
+    static final Set<String> UNVERIFIED = Set.of("API-044", "API-045", "API-046", "API-049", "API-050", "API-058", "API-068", "API-069", "API-089");
+
     // Explicit inventory debt, not permission expectations. No runtime annotation-derived allowlist.
     static final Map<String, String> PENDING = pending();
     static Map<String, String> pending() {
         Map<String, String> result = new LinkedHashMap<>();
-        addPending(result, "B2", """
-            POST /ai/chat
-            POST /ai/criteria/parse
-            POST /ai/itineraries/preview
-            POST /ai/recommendations
-            POST /ai/routes/preview
-            POST /bookings
-            POST /bookings/quote
-            POST /bookings/{id}/actions
-            POST /bookings/{id}/contract/accept
-            POST /bookings/{id}/deposit/approve
-            POST /bookings/{id}/deposit/report
-            POST /bookings/{id}/deposit/session
-            POST /bookings/{id}/deposit/verify
-            POST /bookings/{id}/license-photo-review
-            POST /bookings/{id}/no-show
-            POST /bookings/{id}/rental-balance
-            POST /bookings/{id}/rental-balance/refund
-            POST /bookings/{id}/rental-balance/reverse
-            POST /bookings/{id}/return-settlements
-            POST /incidents
-            POST /incidents/{id}/actions
-            POST /itineraries
-            POST /reviews
-            PATCH /vehicles/{id}/operation
-            """);
         addPending(result, "B3", """
             POST /admin/accounts
             PATCH /admin/accounts/{id}
@@ -195,7 +209,7 @@ class EndpointAuthorizationMatrixTest {
     }
 
     static Stream<Case> cases() {
-        return B1.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
+        return Stream.concat(B1.stream(), B2.stream()).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
     }
 
     @Autowired MockMvc mvc;
@@ -287,6 +301,7 @@ class EndpointAuthorizationMatrixTest {
         fixture.put("location", "matrix-location");
         jdbc.update("insert into location_categories(id,name) values('matrix-category','Matrix category')");
         jdbc.update("insert into locations(id,category_id,name,latitude,longitude,status) values('matrix-location','matrix-category','Matrix location',16.05,108.2,'ACTIVE')");
+        jdbc.update("insert into locations(id,category_id,name,latitude,longitude,status) values('matrix-location-2','matrix-category','Matrix location two',16.06,108.21,'ACTIVE')");
         itinerary();
     }
     Account account(Who who) throws Exception {
@@ -351,16 +366,21 @@ class EndpointAuthorizationMatrixTest {
                 actual.add(key);
             }
         });
-        List<String> declared = new ArrayList<>(B1.stream().map(Row::key).toList()); declared.addAll(PENDING.keySet());
+        List<String> declared = new ArrayList<>(B1.stream().map(Row::key).toList());
+        declared.addAll(B2.stream().map(Row::key).toList()); declared.addAll(PENDING.keySet());
         assertEquals(105, actual.size()); assertEquals(105, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
-        assertTrue(PENDING.values().stream().allMatch(v -> Set.of("B2", "B3").contains(v)));
+        assertEquals(50, B1.size()); assertEquals(24, B2.size()); assertEquals(31, PENDING.size());
+        assertTrue(PENDING.values().stream().allMatch("B3"::equals));
         for (Row row : B1) assertEquals(9, row.statuses.split(" ").length, row.id);
+        for (Row row : B2) assertEquals(9, row.statuses.split(" ").length, row.id);
+        assertTrue(B2.stream().allMatch(row -> !row.method.equals("GET")), "B2 holds writes only");
     }
 
     @ParameterizedTest(name = "{0}") @MethodSource("cases")
     void authorizationMatrix(Case c) throws Exception {
+        if (B2.contains(c.row)) { b2(c); return; }
         if (!c.row.method.equals("GET")) { mutation(c); return; }
         String url = resolve(c.row.url, c.who);
         var request = get("/api/v1" + url);
@@ -573,5 +593,287 @@ class EndpointAuthorizationMatrixTest {
             }
         }
         return HexFormat.of().formatHex(digest.digest());
+    }
+
+    // ---------------------------------------------------------------- TS1-B2
+    static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
+    static final Set<String> BOOKING_ROWS = Set.of("API-061", "API-063", "API-065", "API-068", "API-069", "API-070", "API-072",
+        "API-074", "API-075", "API-076", "API-077", "API-079", "API-085", "API-086", "API-099");
+    static final Set<String> APPROVED_PHOTOS = Set.of("API-065", "API-068", "API-069", "API-070");
+    final java.util.concurrent.atomic.AtomicInteger b2Serial = new java.util.concurrent.atomic.AtomicInteger();
+    List<String> tables;
+
+    void b2(Case c) throws Exception {
+        int n = b2Serial.incrementAndGet();
+        String id = c.row.id; Who who = c.who;
+        Instant t = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        boolean customer = Set.of(Who.ANON, Who.BAD, Who.U0, Who.U1).contains(who);
+        Account caller = customer ? null : actors.get(who), owner = null;
+        Booking b = null; String vehicle = null, incident = null;
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (BOOKING_ROWS.contains(id)) {
+            owner = account(who == Who.U0 ? Who.U0 : Who.U1); license(owner, true);
+            if (APPROVED_PHOTOS.contains(id)) jdbc.update("update driver_licenses set photo_review_status='APPROVED' where user_id=?", owner.id);
+            if (customer) caller = owner;
+        } else if (customer) {
+            caller = account(who == Who.U0 ? Who.U0 : Who.U1);
+            // Quote and create need a declared license; U0 may quote (email-verification.md).
+            if (Set.of("API-058", "API-059").contains(id)) license(caller, true);
+        }
+        LocalDate trip = LocalDate.now(VN).plusDays(20);
+        switch (id) {
+            case "API-044" -> body.put("message", "Xin chào");
+            case "API-045" -> body.put("text", "Tôi cần thuê xe 4 chỗ ở Đà Nẵng ba ngày");
+            case "API-046" -> { body.put("tripDate", trip.toString()); body.put("startTime", "08:00"); body.put("endTime", "17:00"); body.put("startLocationId", "matrix-location"); }
+            case "API-049" -> body.put("requestId", "matrix-b2-" + n);
+            case "API-050" -> body.put("locationIds", List.of("matrix-location", "matrix-location-2"));
+            case "API-058", "API-059" -> {
+                vehicle = vehicle("dn", n);
+                body.put("vehicleId", vehicle); body.put("pickupBranchId", "dn"); body.put("returnBranchId", "dn");
+                body.put("pickupDate", trip.toString()); body.put("returnDate", trip.plusDays(2).toString());
+                body.put("expectedTotal", 1300000); body.put("returnPolicyVersion", "same-branch-return-v1"); body.put("returnPolicyAccepted", true);
+            }
+            case "API-089" -> {
+                body.put("title", "Matrix B2 itinerary"); body.put("fingerprint", "matrix-unverified"); body.put("tripDate", trip.toString());
+                body.put("startTime", "08:00"); body.put("endTime", "17:00"); body.put("startLocationId", "matrix-location");
+                body.put("orderedLocationIds", List.of("matrix-location", "matrix-location-2"));
+            }
+            case "API-104" -> { vehicle = vehicle("dn", n); body.put("status", "MAINTENANCE"); body.put("version", 0); }
+            case "API-061" -> { b = b2Booking(owner, "PENDING", "dn", "dn", n); body.put("next", "REJECTED"); body.put("version", b.version); body.put("reason", "Matrix: xe không sẵn sàng"); }
+            // dn->hn where SR must be a reader that is still refused (not the pickup branch / not the customer).
+            case "API-063" -> {
+                b = b2Booking(owner, "CONFIRMED", "dn", "hn", n); contracts.issue(b);
+                assertEquals(com.carrental.modules.contract.service.ContractTerms.VERSION, jdbc.queryForObject("select terms_version from contracts where booking_id=?", String.class, b.id));
+            }
+            case "API-065" -> { b = depositBooking(owner, n, "dn"); body.put("expectedVersion", version(b.id)); }
+            case "API-068", "API-069", "API-070" -> {
+                b = depositBooking(owner, n, id.equals("API-069") ? "hn" : "dn");
+                send(Who.SP, HttpMethod.POST, "/bookings/" + b.id + "/deposit/approve", Map.of("expectedVersion", version(b.id)), 200);
+                if (id.equals("API-068")) {
+                    body.put("transactionRef", "MXR" + n); body.put("transferTime", Instant.now().toString());
+                    body.put("transferNote", com.carrental.modules.booking.service.BookingService.requestCode(b.id));
+                    body.put("sourceAccount", "DEMO-PAYER"); body.put("idempotencyKey", UUID.randomUUID().toString());
+                } else if (id.equals("API-070")) {
+                    // The stored approval time, not Instant.now(): the database rounds approvedAt to microseconds, so a
+                    // transfer read in the same microsecond could fall before it (suite run 1, H2, flaky 400).
+                    body.put("transactionRef", "MXV" + n); body.put("amountVnd", 390000);
+                    body.put("transferTime", bookings.findById(b.id).orElseThrow().depositApprovedAt.toString());
+                    body.put("transferNote", com.carrental.modules.booking.service.BookingService.requestCode(b.id));
+                    body.put("sourceAccount", "DEMO-PAYER"); body.put("idempotencyKey", UUID.randomUUID().toString());
+                    body.put("expectedVersion", version(b.id)); body.put("verified", true);
+                }
+            }
+            case "API-072" -> {
+                b = b2Booking(owner, "PENDING", "dn", "hn", n);
+                body.put("version", jdbc.queryForObject("select version from driver_licenses where user_id=?", Long.class, owner.id));
+                body.put("approve", true); body.put("reason", "Matrix: ảnh hai mặt rõ, khớp GPLX");
+            }
+            case "API-074" -> {
+                b = booking(owner, "CONFIRMED", "dn", "dn"); b.vehicleId = vehicle("dn", n);
+                b.startAt = t.minus(Duration.ofDays(3)); b.endAt = t.minus(Duration.ofDays(1)); b = bookings.saveAndFlush(b);
+                body.put("expectedVersion", b.version); body.put("contacted", true); body.put("customerDidNotCancel", true);
+                body.put("notDelivered", true); body.put("reason", "Matrix: đã gọi khách, khách không đến");
+            }
+            case "API-075", "API-076", "API-077" -> {
+                b = booking(owner, "CONFIRMED", "dn", "dn"); b.vehicleId = vehicle("dn", n);
+                b.rentalBalancePolicy = com.carrental.modules.booking.service.RentalBalanceService.VERSION; b = bookings.saveAndFlush(b);
+                if (!id.equals("API-075")) send(Who.SP, HttpMethod.POST, "/bookings/" + b.id + "/rental-balance", balance(1300000, "PT-" + n, version(b.id)), 200);
+                if (id.equals("API-076")) send(Who.SP, HttpMethod.POST, "/bookings/" + b.id + "/actions", Map.of("next", "CANCELLED", "version", version(b.id),
+                    "reason", "Matrix: xe hỏng, không giao được", "cancellationKind", "BUSINESS", "customerContacted", true), 200);
+                if (id.equals("API-077")) { body.put("reason", "Matrix: nhập nhầm"); body.put("idempotencyKey", UUID.randomUUID().toString()); body.put("expectedVersion", version(b.id)); body.put("confirmed", true); }
+                else body.putAll(balance(1300000, id.equals("API-075") ? "PT-" + n : null, version(b.id)));
+            }
+            case "API-079" -> {
+                b = booking(owner, "IN_PROGRESS", "hn", "hn"); b.vehicleId = vehicle("hn", n);
+                b.startAt = t.minus(Duration.ofDays(4)); b.endAt = t.minus(Duration.ofDays(2));
+                b.returnPolicyVersion = ReturnPolicy.VERSION; b.returnPolicySnapshot = returnPolicy.snapshot(650000);
+                b.returnPolicyAcceptedAt = t.minus(Duration.ofDays(5)); b = bookings.saveAndFlush(b);
+                handover(b, actors.get(Who.SR), "hn", b.startAt);
+                JsonNode preview = send(Who.SR, HttpMethod.GET, "/bookings/" + b.id + "/return-preview", null, 200);
+                long late = preview.at("/assessment/amountVnd").asLong();
+                assertTrue(late > 0, "Fixture must be a late return: " + preview);
+                send(Who.SR, HttpMethod.POST, "/bookings/" + b.id + "/actions", Map.of("next", "RETURNED", "version", preview.path("version").asLong(),
+                    "condition", "Matrix return", "returnPreviewDate", preview.at("/assessment/actualReturnDate").asText(),
+                    "expectedLateAmount", late, "fuelLevel", 5, "odometerKm", 12150), 200);
+                body.put("kind", "RECEIPT"); body.put("amountVnd", late); body.put("reason", "Matrix: thu khoản vượt hạn");
+                body.put("expectedVersion", version(b.id)); body.put("idempotencyKey", UUID.randomUUID().toString()); body.put("confirmed", true);
+                body.put("method", "CASH"); body.put("reference", "MXS-" + n);
+            }
+            case "API-085" -> {
+                b = booking(owner, "IN_PROGRESS", "dn", "hn"); b.vehicleId = vehicle("dn", n);
+                b.startAt = t.minus(Duration.ofDays(1)); b.endAt = t.plus(Duration.ofDays(1)); b = bookings.saveAndFlush(b);
+                handover(b, actors.get(Who.SP), "dn", b.startAt);
+                body.put("bookingId", b.id); body.put("kind", "DAMAGE"); body.put("occurredAt", t.minus(Duration.ofHours(1)).toString());
+                body.put("description", "Matrix: trầy cửa sau"); body.put("evidenceReference", null); body.put("blockVehicle", false);
+            }
+            case "API-086", "API-099" -> {
+                b = booking(owner, "COMPLETED", "dn", "hn"); b.vehicleId = vehicle("dn", n);
+                b.startAt = t.minus(Duration.ofDays(2)); b.endAt = t.minus(Duration.ofDays(1)); b.actualReturnBranchId = "hn"; b = bookings.saveAndFlush(b);
+                if (id.equals("API-099")) { body.put("bookingId", b.id); body.put("rating", 4); body.put("content", "Matrix B2: xe sạch, giao đúng giờ"); }
+                else {
+                    incident = UUID.randomUUID().toString();
+                    jdbc.update("insert into incident_cases(id,booking_id,reported_by,kind,occurred_at,reported_at,description,status,assessed_damage,third_party_coverage,requested_amount,version) values(?,?,?,'DAMAGE',?,?,'Matrix B2 incident','OPEN',0,0,0,0)",
+                        incident, b.id, owner.id, java.sql.Timestamp.from(b.startAt), java.sql.Timestamp.from(t));
+                    jdbc.update("insert into incident_events(id,case_id,actor_id,occurred_at,action,note) values(?,?,?,?,'OPEN','Matrix B2 event')", UUID.randomUUID().toString(), incident, owner.id, java.sql.Timestamp.from(t));
+                    body.put("next", "ASSESSED"); body.put("version", 0); body.put("assessedDamage", 500000); body.put("thirdPartyCoverage", 0);
+                    body.put("requestedAmount", 500000); body.put("responsibilityBasis", "Matrix: biên bản giao nhận"); body.put("note", "Matrix: đánh giá thiệt hại");
+                }
+            }
+            default -> throw new IllegalStateException("Missing B2 fixture " + c);
+        }
+        String url = c.row.url.replace("{b2}", b == null ? "-" : b.id).replace("{b2incident}", Objects.toString(incident, "-"))
+            .replace("{b2vehicle}", Objects.toString(vehicle, "-"));
+        var request = request(HttpMethod.valueOf(c.row.method), "/api/v1" + url).contentType("application/json").content(json.writeValueAsString(body));
+        request.with(q -> { q.setRemoteAddr(UUID.randomUUID().toString()); return q; });
+        authenticate(request, who, caller);
+        String before = businessState();
+        var response = mvc.perform(request).andReturn().getResponse();
+        int expected = c.row.status(who);
+        if (expected >= 400) {
+            // Denials and business refusals alike: nothing persisted may change (all 29 business tables + photo files).
+            String after = businessState();
+            assertAll(c.toString(),
+                () -> assertEquals(expected, response.getStatus(), response.getContentAsString()),
+                () -> assertEquals(before, after, "Refused request changed persisted state"),
+                () -> refused(c, response));
+            return;
+        }
+        assertEquals(expected, response.getStatus(), c + " -> " + response.getContentAsString());
+        JsonNode r = response.getContentAsByteArray().length == 0 ? json.nullNode() : json.readTree(response.getContentAsByteArray());
+        String bid = b == null ? null : b.id;
+        switch (id) {
+            case "API-044" -> { assertFalse(r.path("reply").asText().isBlank()); assertFalse(r.path("intent").asText().isBlank()); assertTrue(r.at("/quota/limit").asInt() > 0); }
+            case "API-046" -> { assertEquals("NEEDS_DATA", r.path("status").asText()); assertEquals(0, r.path("orderedLocationIds").size()); assertEquals(before, businessState(), "Preview must not persist"); }
+            case "API-058" -> {
+                var row = jdbc.queryForMap("select user_id,vehicle_id,status,total,deposit_required,deposit_amount from bookings where id=?", r.path("id").asText());
+                assertEquals(caller.id, row.get("user_id")); assertEquals(vehicle, row.get("vehicle_id")); assertEquals("PENDING", row.get("status"));
+                assertEquals(1300000L, ((Number) row.get("total")).longValue()); assertEquals(Boolean.TRUE, row.get("deposit_required"));
+                assertEquals(390000L, ((Number) row.get("deposit_amount")).longValue());
+            }
+            case "API-059" -> { assertEquals(1300000, r.path("total").asLong()); assertEquals(2, r.path("rentalDays").asInt()); assertEquals(before, businessState(), "Quote must not persist"); }
+            case "API-061" -> {
+                assertEquals("REJECTED", col(bid, "status")); assertEquals("BUSINESS", col(bid, "cancellation_kind"));
+                assertEquals(1, count("select count(*) from booking_status_history where booking_id=?", bid));
+            }
+            case "API-063" -> assertNotNull(jdbc.queryForObject("select accepted_at from contracts where booking_id=?", Object.class, bid));
+            case "API-065" -> {
+                assertNotNull(col(bid, "deposit_approved_at")); assertEquals("PARTIAL", col(bid, "deposit_mode"));
+                assertEquals(1, count("select count(*) from payment_events where booking_id=? and kind='DEPOSIT_APPROVED_QR'", bid));
+            }
+            case "API-068" -> { assertNotNull(col(bid, "reported_at")); assertEquals(1, count("select count(*) from payment_events where booking_id=? and kind='TRANSFER_REPORTED'", bid)); }
+            case "API-070" -> {
+                assertEquals(1, count("select count(*) from payment_transactions where booking_id=? and amount=390000", bid));
+                assertEquals("CONFIRMED", col(bid, "status")); assertEquals(1, count("select count(*) from contracts where booking_id=?", bid));
+            }
+            case "API-072" -> {
+                var row = jdbc.queryForMap("select photo_review_status,photo_reviewed_by from driver_licenses where user_id=?", owner.id);
+                assertEquals("APPROVED", row.get("photo_review_status")); assertEquals(caller.id, row.get("photo_reviewed_by"));
+            }
+            case "API-074" -> { assertEquals("CANCELLED", col(bid, "status")); assertEquals("NO_SHOW", col(bid, "cancellation_kind")); }
+            case "API-075" -> { assertEquals("RECORDED", r.at("/rentalBalance/status").asText()); assertEquals(1300000L, ((Number) col(bid, "rental_balance_amount")).longValue()); }
+            case "API-076" -> { assertEquals("REFUNDED", r.at("/rentalBalance/status").asText()); assertEquals("CANCELLED", col(bid, "status")); }
+            case "API-077" -> { assertEquals("DUE", r.at("/rentalBalance/status").asText()); assertNull(col(bid, "rental_balance_amount")); }
+            case "API-079" -> {
+                var row = jdbc.queryForMap("select kind,amount,actor_id from booking_return_settlements where booking_id=?", bid);
+                assertEquals("RECEIPT", row.get("kind")); assertEquals(((Number) body.get("amountVnd")).longValue(), ((Number) row.get("amount")).longValue()); assertEquals(caller.id, row.get("actor_id"));
+            }
+            case "API-085" -> {
+                var row = jdbc.queryForMap("select reported_by,status,kind from incident_cases where booking_id=?", bid);
+                assertEquals(caller.id, row.get("reported_by")); assertEquals("OPEN", row.get("status")); assertEquals("DAMAGE", row.get("kind"));
+            }
+            case "API-086" -> {
+                var row = jdbc.queryForMap("select status,requested_amount from incident_cases where id=?", incident);
+                assertEquals("ASSESSED", row.get("status")); assertEquals(500000L, ((Number) row.get("requested_amount")).longValue());
+                assertEquals(1, count("select count(*) from incident_events where case_id=? and actor_id=?", incident, caller.id));
+            }
+            case "API-099" -> assertEquals(4, ((Number) jdbc.queryForObject("select rating from reviews where booking_id=?", Object.class, bid)).intValue());
+            case "API-104" -> { var row = jdbc.queryForMap("select status,version from vehicles where id=?", vehicle); assertEquals("MAINTENANCE", row.get("status")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
+            default -> fail("Missing B2 readback " + c);
+        }
+    }
+    void refused(Case c, MockHttpServletResponse response) throws Exception {
+        JsonNode body = json.readTree(response.getContentAsByteArray());
+        String message = switch (response.getStatus()) {
+            case 401 -> c.who == Who.BAD ? "Phiên đăng nhập không hợp lệ hoặc đã hết hạn." : "Vui lòng đăng nhập.";
+            case 404 -> "Không tìm thấy dữ liệu.";
+            case 403 -> c.who == Who.U0 && UNVERIFIED.contains(c.row.id) ? "Bạn cần xác thực email trước khi dùng chức năng này." : "Không có quyền thực hiện thao tác.";
+            default -> switch (c.row.id) {
+                case "API-045" -> "Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.";
+                case "API-049" -> "Gợi ý xe chưa được bật.";
+                case "API-050" -> "Tính năng xem tuyến chưa được bật.";
+                case "API-069" -> "Phương thức QR DEMO không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
+                default -> null;
+            };
+        };
+        if (response.getStatus() == 403 && message.startsWith("Bạn cần")) assertEquals("EMAIL_NOT_VERIFIED", body.path("code").asText(), c.toString());
+        if (message == null) assertFalse(body.path("message").asText().isBlank(), c.toString());
+        else assertEquals(message, body.path("message").asText(), c.toString());
+        assertTrue(response.getContentType().startsWith("application/json"));
+    }
+    String vehicle(String branch, int n) {
+        String id = UUID.randomUUID().toString();
+        var v1 = jdbc.queryForMap("select brand_id,category_id,seats,transmission,daily_price from vehicles where id='v1'");
+        jdbc.update("insert into vehicles(id,name,plate,brand_id,category_id,home_branch_id,current_branch_id,seats,transmission,daily_price,status,version) values(?,'Matrix B2 vehicle',?,?,?,?,?,?,?,?,'ACTIVE',0)",
+            id, "MXB2-" + n, v1.get("brand_id"), v1.get("category_id"), branch, branch, v1.get("seats"), v1.get("transmission"), v1.get("daily_price"));
+        return id;
+    }
+    Booking b2Booking(Account owner, String state, String pickup, String returned, int n) {
+        Booking b = booking(owner, state, pickup, returned); b.vehicleId = vehicle(pickup, n);
+        return bookings.saveAndFlush(b);
+    }
+    Booking depositBooking(Account owner, int n, String returned) {
+        Booking b = booking(owner, "PENDING", "dn", returned); b.vehicleId = vehicle("dn", n);
+        b.depositRequired = true; b.depositAmount = 390000; b.depositMethod = "DEMO_QR_MANUAL"; b.depositPolicy = "demo-qr-manual-30-v2";
+        b.expiresAt = Instant.now().plusSeconds(7200);
+        return bookings.saveAndFlush(b);
+    }
+    Map<String, Object> balance(long amount, String reference, long version) {
+        var m = new LinkedHashMap<String, Object>(); m.put("amountVnd", amount); m.put("method", "CASH"); m.put("reference", reference);
+        m.put("idempotencyKey", UUID.randomUUID().toString()); m.put("expectedVersion", version); m.put("confirmed", true); return m;
+    }
+    void handover(Booking b, Account staff, String branch, Instant at) {
+        jdbc.update("insert into vehicle_handover_records(id,booking_id,kind,actor_id,branch_id,occurred_at,condition_note,maintenance,fuel_level,odometer_km) values(?,?,'HANDOVER',?,?,?,'Matrix handover',false,6,12000)",
+            UUID.randomUUID().toString(), b.id, staff.id, branch, java.sql.Timestamp.from(at));
+    }
+    JsonNode send(Who who, HttpMethod method, String url, Object body, int expected) throws Exception {
+        var request = request(method, "/api/v1" + url);
+        if (body != null) request.contentType("application/json").content(json.writeValueAsString(body));
+        authenticate(request, who, actors.get(who));
+        var response = mvc.perform(request).andReturn().getResponse();
+        assertEquals(expected, response.getStatus(), "fixture " + method + " " + url + " -> " + response.getContentAsString());
+        return json.readTree(response.getContentAsByteArray());
+    }
+    long version(String booking) { return jdbc.queryForObject("select version from bookings where id=?", Long.class, booking); }
+    Object col(String booking, String column) { return jdbc.queryForObject("select " + column + " from bookings where id=?", Object.class, booking); }
+    long count(String sql, Object... args) { return jdbc.queryForObject(sql, Long.class, args); }
+    String businessState() throws Exception {
+        if (tables == null) {
+            var list = new ArrayList<String>();
+            try (var c = jdbc.getDataSource().getConnection(); var rs = c.getMetaData().getTables(c.getCatalog(), c.getSchema(), "%", new String[] {"TABLE"})) {
+                while (rs.next()) list.add(rs.getString("TABLE_NAME").toLowerCase(Locale.ROOT));
+            }
+            list.remove("flyway_schema_history"); Collections.sort(list);
+            assertEquals(29, list.size(), "29 business tables + Flyway history: " + list);
+            tables = list;
+        }
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        for (String table : tables) {
+            digest.update(table.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            List<String> rows = new ArrayList<>();
+            for (var row : jdbc.queryForList("select * from " + table)) {
+                var values = new TreeMap<String, String>();
+                for (var e : row.entrySet()) values.put(e.getKey().toLowerCase(Locale.ROOT), text(e.getValue()));
+                rows.add(values.toString());
+            }
+            Collections.sort(rows);
+            for (String row : rows) digest.update(row.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        digest.update(personalState().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(digest.digest());
+    }
+    static String text(Object value) throws Exception {
+        if (value instanceof java.sql.Clob clob) return clob.getSubString(1, (int) clob.length());
+        if (value instanceof byte[] bytes) return HexFormat.of().formatHex(bytes);
+        return String.valueOf(value);
     }
 }
