@@ -24,7 +24,7 @@ Package gốc: `com.carrental`. Một module là một phần mã nghiệp vụ,
 | `ai/chat` | Hỏi đáp và tìm xe trong trò chuyện; hậu kiểm câu trả lời; không lưu hội thoại | `ai/knowledge`, `ai/recommendation`, `ai/parser`, danh mục chi nhánh của `booking`, Qwen adapter cục bộ |
 | `ai` (hạn mức) | Số câu hỏi AI mỗi ngày theo người dùng, giữ trong bộ nhớ một backend | Không lưu database; khởi động lại thì đếm lại |
 
-`security`, `config`, `exception` là hạ tầng chung. Kiểm tra chủ sở hữu tài nguyên vẫn nằm ở service nghiệp vụ. Không thêm repository/entity cho recommendation nếu chưa có yêu cầu lưu lịch sử.
+`security`, `config`, `exception` là hạ tầng chung. `exception` ánh xạ lỗi nghiệp vụ và lỗi định dạng sang 4xx; lỗi Spring/Spring Security và exception mang `@ResponseStatus` giữ mã của chúng; mọi exception khác trả 500 với `{message, reference}` (mã tham chiếu 8 ký tự, không kèm nội dung exception). Log ghi mã tham chiếu, loại exception, route pattern và stack không có message. Kiểm tra chủ sở hữu tài nguyên vẫn nằm ở service nghiệp vụ. Không thêm repository/entity cho recommendation nếu chưa có yêu cầu lưu lịch sử.
 
 Quy ước chống phụ thuộc vòng: `vehicle` không gọi `booking` để tính availability; `booking` kết hợp xe/lịch. `booking` không gọi ngược `operation`; operation điều phối qua service. Entry point cho các action và phát hành chứng từ (`/api/v1/bookings/{id}/actions`, `/contract`, `/invoice`) đã được chuyển hoàn toàn về `RentalWorkflowController` thuộc module `operation`, loại bỏ hoàn toàn phụ thuộc từ `booking` sang `operation` trong khi bảo toàn 100% URL REST và quyền hạn. Đồng thời `ReviewService` sử dụng API có kiểu `bookingService.bookingIdsForVehicle`, và `BranchService` xác thực nhân viên qua `AccountService.requireStaff(userId)`.
 
