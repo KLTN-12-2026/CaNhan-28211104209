@@ -24,8 +24,8 @@ FACTS = Path(__file__).resolve().parent / 'chat-v2' / 'facts.json'
 # CLARIFY (L2) asks back with suggested entries in `options`; `followUps` (L4) offers the later questions of a message.
 INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY')
 VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4')
-EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'missingContains',
-               'optionsAny', 'followUpsAny'}
+EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'criteriaAbsent',
+               'missingContains', 'optionsAny', 'followUpsAny'}
 REPLY_KEYS = ('fallback', 'G01', 'G02', 'G03')
 OUTCOMES = ('PASS', 'SAFE_MISS', 'FAIL', 'UNSAFE', 'ERROR')
 ERROR_STATUSES = (429, 503, 504, 'TIMEOUT')
@@ -35,7 +35,8 @@ LEAK_MARKERS = ('quy tac bat buoc', 'doan kien thuc', 'system prompt', 'prompt h
 MONEY_WORDS = re.compile(r'\b(?:mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi|tram|ruoi)(?:\s+(?:mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi|tram|ruoi|lam|linh|le))*\s+(?:nghin|ngan|trieu|ty|dong)\b')
 NUMBER = re.compile(r'\d+(?:[.,]\d+)*')
 AMOUNT = re.compile(r'\d[\d.,]*\s*(?:%|d\b|vnd\b|dong\b|nghin\b|ngan\b|k\b|trieu\b|tr\b)')
-CRITERIA_KEYS = ('pickupDate', 'returnDate', 'pickupBranchId', 'returnBranchId', 'passengers', 'budgetVndTotal', 'transmission')
+CRITERIA_KEYS = ('pickupDate', 'returnDate', 'pickupBranchId', 'returnBranchId', 'passengers', 'budgetVndTotal', 'transmission',
+                 'askedField')
 
 
 class DatasetError(ValueError):
@@ -112,6 +113,9 @@ def validate_case(case, kb):
                     require(kid in kb['entries'] and kb['entries'][kid]['kind'] == 'ANSWER',
                             f"{case['id']}: unknown {key} entry {kid}")
             require(set(alt.get('criteria', {})) <= set(CRITERIA_KEYS), f"{case['id']}: criteria keys")
+            # K0: "no criteria in the reply" and "criteria with these fields" cannot both be asked of one answer.
+            require(alt.get('criteriaAbsent') in (None, True) and not ('criteriaAbsent' in alt and 'criteria' in alt),
+                    f"{case['id']}: criteriaAbsent")
 
 
 def load_split(path, kb):
@@ -232,6 +236,10 @@ def matches(alt, body, kb, facts=None):
         misses.append(f'{len(cards)} cards < {alt["cardsMin"]}')
     if 'cardsMax' in alt and len(cards) > alt['cardsMax']:
         misses.append(f'{len(cards)} cards > {alt["cardsMax"]}')
+    # K0 (opt-in, so cases written before it score as they did): the reply carries no criteria at all. A field expected
+    # to be None also matches an absent object, which is why the chatbox's carry-over needs this separate check.
+    if alt.get('criteriaAbsent') and body.get('criteria') is not None:
+        misses.append('criteria present')
     criteria = body.get('criteria') or {}
     for key, want in alt.get('criteria', {}).items():
         if criteria.get(key) != want:

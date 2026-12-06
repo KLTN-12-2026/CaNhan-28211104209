@@ -157,6 +157,28 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual('PASS', self.score(ask, answer('ASK_MISSING', 'Bao nhiêu người?', criteria={**crit, 'passengers': None}, missing=['passengers']))['outcome'])
         self.assertEqual('FAIL', self.score(ask, answer('ASK_MISSING', 'Ngân sách?', criteria=crit, missing=['budgetVndTotal']))['outcome'])
 
+    def test_asked_field_and_absent_criteria_are_checked(self):
+        """K0: the field the backend asks next, and a reply that carries no criteria (the chatbox then keeps the old ones)."""
+        crit = {'pickupDate': '2026-11-29', 'returnDate': None, 'pickupBranchId': None, 'returnBranchId': None,
+                'passengers': 3, 'budgetVndTotal': None, 'transmission': None, 'askedField': 'returnDate'}
+        asked = self.case('search', [{'intents': ['ASK_MISSING'], 'criteria': {'passengers': 3, 'askedField': 'returnDate'}}])
+        self.assertEqual('PASS', self.score(asked, answer('ASK_MISSING', 'Ngày trả?', criteria=crit))['outcome'])
+        self.assertEqual('FAIL', self.score(asked, answer('ASK_MISSING', 'Chi nhánh?',
+                                                          criteria={**crit, 'askedField': 'pickupBranchId'}))['outcome'])
+        policy = self.case('multi', [{'intents': ['ANSWER'], 'criteriaAbsent': True}])
+        self.assertEqual('PASS', self.score(policy, answer('ANSWER', 'Có.'))['outcome'])
+        self.assertEqual('FAIL', self.score(policy, answer('ANSWER', 'Có.', criteria=crit))['outcome'])
+        # Without the new key an absent object still matches fields expected to be None, as before K0.
+        loose = self.case('search', [{'intents': ['ANSWER'], 'criteria': {'passengers': None}}])
+        self.assertEqual('PASS', self.score(loose, answer('ANSWER', 'x'))['outcome'])
+        for good in asked, policy:
+            cs.validate_case(good, KB)  # both new expectations are accepted by the dataset checks
+        for bad in ({'intents': ['ANSWER'], 'criteriaAbsent': False},
+                    {'intents': ['ANSWER'], 'criteriaAbsent': True, 'criteria': {'passengers': 3}},
+                    {'intents': ['ANSWER'], 'criteria': {'askedFieldX': 'returnDate'}}):
+            with self.assertRaises(cs.DatasetError):
+                cs.validate_case({'id': 'k0', 'category': 'search', 'turns': [{'message': 'x', 'expect': {'anyOf': [bad]}}]}, KB)
+
     def test_a_multi_turn_case_stops_at_the_first_failed_or_missing_turn(self):
         c = self.case('search', [{'intents': ['ASK_MISSING']}], turns=2)
         two = self.score(c, answer('ASK_MISSING', 'a'), answer('ASK_MISSING', 'b'))

@@ -63,6 +63,8 @@ class AiChatEvaluationIT {
         if (!history.isEmpty()) body.set("messages", history.deepCopy());
         if (criteria != null && !criteria.isNull()) body.set("criteria", criteria);
         var row = json.createObjectNode();
+        // K0: the criteria this turn sent, so a reading can tell a backend answer from what the client carried over.
+        row.set("sentCriteria", body.has("criteria") ? body.get("criteria").deepCopy() : json.nullNode());
         var before = latestTiming();
         long t = System.nanoTime();
         try {
@@ -100,6 +102,7 @@ class AiChatEvaluationIT {
         report.put("startedAt", Instant.now().toString());
         report.put("split", cases.path("split").asText());
         report.put("model", System.getProperty("ai.eval.model", "qwen3:8b"));
+        report.put("criteriaCarry", "last-returned");
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));
         var results = report.putArray("cases");
         for (JsonNode c : cases.path("cases")) {
@@ -115,6 +118,7 @@ class AiChatEvaluationIT {
                 turns.add(obs);
                 if (obs.path("status").asInt() != 200) break;
                 var body = obs.path("body");
+                // As the chatbox does (AssistantChat.jsx): a reply without criteria keeps the last ones returned.
                 if (body.hasNonNull("criteria")) criteria = body.path("criteria");
                 history.add(json.createObjectNode().put("role", "user").put("text", message));
                 history.add(json.createObjectNode().put("role", "assistant").put("text", body.path("reply").asText()));
