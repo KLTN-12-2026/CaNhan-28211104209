@@ -21,6 +21,7 @@ import com.carrental.modules.operation.service.IncidentService;
 import com.carrental.modules.operation.service.RentalWorkflow;
 import com.carrental.modules.operation.repository.IncidentCaseRepository;
 import com.carrental.security.Actor;
+import com.carrental.exception.ActiveBookingOverlapException;
 import com.carrental.exception.DomainException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -152,6 +153,54 @@ class ConcurrencyAndRaceTest {
         assertNull(otherError.get(), () -> "Unexpected error: " + (otherError.get() != null ? otherError.get().getMessage() : ""));
         assertEquals(1, successCount.get(), "Chính xác một yêu cầu đặt xe đồng thời thành công");
         assertEquals(1, conflictCount.get(), "Yêu cầu cạnh tranh phải nhận 409 Conflict");
+    }
+
+    @Test
+    void concurrentOverlappingBookingsAcrossDifferentVehiclesSameUserOnlyOneSucceeds() throws Exception {
+        int threads = 2;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+
+        AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger overlapConflictCount = new AtomicInteger(0);
+        AtomicReference<Throwable> otherError = new AtomicReference<>();
+
+        LocalDate pickup = LocalDate.now(clock.withZone(com.carrental.modules.booking.service.RentalTerms.VIETNAM)).plusDays(15);
+        LocalDate ret = pickup.plusDays(2);
+        List<BookingService.Input> inputs = List.of(
+            new BookingService.Input("v1", "dn", "dn", null, null, 1300000L, pickup, ret),
+            new BookingService.Input("v3", "dn", "dn", null, null, 1200000L, pickup, ret)
+        );
+
+        for (BookingService.Input input : inputs) {
+            executor.submit(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                    bookingService.create(user, input);
+                    successCount.incrementAndGet();
+                } catch (ActiveBookingOverlapException e) {
+                    if (e.status.value() == 409) {
+                        overlapConflictCount.incrementAndGet();
+                    } else {
+                        otherError.compareAndSet(null, e);
+                    }
+                } catch (Throwable t) {
+                    otherError.compareAndSet(null, t);
+                }
+            });
+        }
+
+        ready.await(5, TimeUnit.SECONDS);
+        start.countDown();
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+
+        assertNull(otherError.get(), () -> "Unexpected error: " + (otherError.get() != null ? otherError.get().getMessage() : ""));
+        assertEquals(1, successCount.get(), "Chính xác một đơn của cùng user được tạo");
+        assertEquals(1, overlapConflictCount.get(), "Đơn còn lại trên xe khác phải nhận 409 ACTIVE_BOOKING_OVERLAP");
+        assertEquals(1, jdbc.queryForObject("select count(*) from bookings where user_id=?", Integer.class, user.id()));
     }
 
     @Test

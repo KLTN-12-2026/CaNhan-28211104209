@@ -28,6 +28,7 @@ public class DepositWorkflow {
     private final VnpayGateway gateway;
     private final PaymentSettings settings;
     private final TransactionTemplate tx;
+    private final TransactionTemplate confirmationTx;
     private final Clock clock;
 
     public DepositWorkflow(BookingService bookings, ContractService contracts, PaymentRepository repo,
@@ -36,6 +37,9 @@ public class DepositWorkflow {
         this.bookings = bookings; this.contracts = contracts; this.repo = repo;
         this.payments = payments; this.gateway = gateway; this.settings = settings;
         this.tx = new TransactionTemplate(manager); this.clock = clock;
+        // Owner lookup precedes the account lock; confirmation must see commits made while waiting.
+        this.confirmationTx = new TransactionTemplate(manager);
+        this.confirmationTx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public Object approve(Actor staff, String id, long version) {
@@ -69,7 +73,7 @@ public class DepositWorkflow {
             return;
         }
         try {
-            tx.executeWithoutResult(s -> {
+            confirmationTx.executeWithoutResult(s -> {
                 bookings.depositLock(payment.bookingId());
                 var p = repo.lockPayment(payment.id());
                 if (p.applied() || repo.refundForPayment(p.id()).isPresent()) return;
@@ -170,7 +174,7 @@ public class DepositWorkflow {
 
     public void settleQr(String bookingId,String paymentId) {
         try {
-            tx.executeWithoutResult(s -> {
+            confirmationTx.executeWithoutResult(s -> {
                 var b=bookings.depositLock(bookingId);
                 if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) return;
                 if (Set.of("CANCELLED","REJECTED").contains(b.status())) {

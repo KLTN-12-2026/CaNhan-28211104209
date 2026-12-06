@@ -15,6 +15,12 @@ public interface BookingRepository extends JpaRepository<Booking, String> {
     @Query("select e.vehicleId from Booking e where e.id = :id")
     java.util.Optional<String> findVehicleIdById(@Param("id") String id);
 
+    @Query("select e.userId from Booking e where e.id = :id")
+    java.util.Optional<String> findUserIdById(@Param("id") String id);
+
+    @Query("select e from Booking e where e.userId = :userId and (e.status in ('CONFIRMED','IN_PROGRESS') or (e.status = 'PENDING' and e.expiresAt > :now)) order by e.startAt asc, e.id asc")
+    java.util.List<Booking> findActiveByUserId(@Param("userId") String userId, @Param("now") java.time.Instant now);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from Booking e where e.vehicleId = :vehicleId order by e.startAt asc")
     java.util.List<Booking> lockScheduleByVehicleId(@Param("vehicleId") String vehicleId);

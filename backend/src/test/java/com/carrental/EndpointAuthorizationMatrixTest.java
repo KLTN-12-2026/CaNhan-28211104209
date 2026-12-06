@@ -700,6 +700,8 @@ class EndpointAuthorizationMatrixTest {
             case "API-049" -> body.put("requestId", "matrix-b2-" + n);
             case "API-050" -> body.put("locationIds", List.of("matrix-location", "matrix-location-2"));
             case "API-058", "API-059" -> {
+                // U2 is shared across matrix rows; its earlier successful create must not overlap this quote.
+                if ("API-059".equals(id)) trip = trip.plusDays(3);
                 vehicle = vehicle("dn", n);
                 body.put("vehicleId", vehicle); body.put("pickupBranchId", "dn"); body.put("returnBranchId", "dn");
                 body.put("pickupDate", trip.toString()); body.put("returnDate", trip.plusDays(2).toString());

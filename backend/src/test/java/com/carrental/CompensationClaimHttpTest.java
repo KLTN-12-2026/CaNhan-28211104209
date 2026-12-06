@@ -263,9 +263,12 @@ public class CompensationClaimHttpTest {
             var completed=bookingPost("/"+bid+"/actions",staffDnToken,action);assertEquals(HttpStatus.OK,completed.getStatusCode(),completed.toString());assertEquals("COMPLETED",jdbc.queryForObject("select status from bookings where id=?",String.class,bid));
         }
     }
+    private int newBookingSequence;
     private Map<String,Object> newBooking(){
         var fix=createBookingFixture("COMPLETED","hn","hn","hn",true,true);
-        return Map.of("vehicleId",fix.vehicleId,"pickupBranchId","hn","returnBranchId","hn","startAt",clock.value.plusSeconds(86400).toString(),"endAt",clock.value.plusSeconds(172800).toString(),"expectedTotal",1000000);
+        // Keep each debt probe independent of the account's other active rentals.
+        Instant start=clock.value.plusSeconds(86400L*(1+3*newBookingSequence++));
+        return Map.of("vehicleId",fix.vehicleId,"pickupBranchId","hn","returnBranchId","hn","startAt",start.toString(),"endAt",start.plusSeconds(86400).toString(),"expectedTotal",1000000);
     }
     @Test void overdueDebtBlocksOnlyNewBookingsAndClearsAfterPaidOrWaived(){
         var user=new Actor("demo-user","USER","Fixture");

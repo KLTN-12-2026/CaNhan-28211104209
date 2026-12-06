@@ -8,6 +8,7 @@ import com.carrental.modules.branch.service.BranchService;
 import com.carrental.modules.user.service.*;
 import com.carrental.security.VerifiedEmailGuard;
 import com.carrental.security.Actor;
+import com.carrental.exception.ActiveBookingOverlapException;
 import com.carrental.exception.DomainException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -247,7 +248,7 @@ public class BookingService {
         SchedulePolicy.validate(v.currentBranchId, rows, clock.instant());
     }
 
-    private Booking prepare(Actor a, Input i, Vehicle v) {
+    private Booking prepare(Actor a, Input i, Vehicle v, boolean quote) {
         a.require("USER");
         Instant now = clock.instant();
         boolean calendar = i.pickupDate() != null || i.returnDate() != null;
@@ -293,20 +294,30 @@ public class BookingService {
             if (DepositPolicy.isVnpayMethod(b.depositMethod) && b.depositAmount < DepositPolicy.DEPOSIT_MIN_AMOUNT)
                 throw DomainException.bad("Tiền cọc dưới mức tối thiểu " + DepositPolicy.DEPOSIT_MIN_AMOUNT + " đ; chưa thể đặt xe này.");
         }
-        schedule(v, b, null);
+        if (quote) {
+            var rows = new ArrayList<>(repo.findByVehicleIdOrderByStartAtAsc(v.id).stream().map(this::slot).toList());
+            rows.add(slot(b));
+            SchedulePolicy.validate(v.currentBranchId, rows, now);
+        } else {
+            schedule(v, b, null);
+        }
+        ensureNoActiveUserOverlap(a.id(), b.startAt, b.endAt, null, now, true);
         return b;
     }
 
-    @Transactional
+    @Transactional // not read-only: license eligibility takes a write lock, which MySQL refuses in a read-only transaction
     public View quote(Actor a, Input i) {
-        return view(prepare(a, i, vehicles.lock(i.vehicleId())));
+        return view(prepare(a, i, vehicles.get(i.vehicleId()), true));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public View create(Actor a, Input i) {
+        a.require("USER");
+        // Lock Account -> Vehicle -> Booking consistently across create and CONFIRMED to avoid deadlock and open snapshot after user lock.
+        accounts.lock(a.id());
         compensation.requireNoOverdueDebt(a);
         if (emailVerification != null) emailVerification.requireVerifiedUser(a);
-        Booking b = prepare(a, i, vehicles.lock(i.vehicleId()));
+        Booking b = prepare(a, i, vehicles.lock(i.vehicleId()), false);
         licenses.requirePhotos(a.id(), false);
         if (i.expectedTotal() == null || i.expectedTotal() != b.total)
             throw DomainException.conflict("Giá đã thay đổi hoặc chưa xác nhận báo giá. Vui lòng kiểm tra lại.");
@@ -369,6 +380,8 @@ public class BookingService {
 
     @Transactional
     public Booking change(Actor a, String id, Action action) {
+        // Cancellation can enter the deposit workflow too: keep the same order for every transition.
+        accounts.lock(repo.findUserIdById(id).orElseThrow(DomainException::missing));
         String vehicleId = repo.findVehicleIdById(id).orElseThrow(DomainException::missing);
         Vehicle vehicle = vehicles.lock(vehicleId);
         Booking b = repo.lock(id).orElseThrow(DomainException::missing);
@@ -422,6 +435,7 @@ public class BookingService {
                     licenses.eligible(b.userId, vehicle.transmission, vehicle.seats, b.endAt);
                     licenses.requirePhotos(b.userId, true);
                     schedule(vehicle, null, null);
+                    ensureNoActiveUserOverlap(b.userId, b.startAt, b.endAt, b.id, clock.instant(), false);
                 }
             }
             case "IN_PROGRESS" -> {
@@ -492,6 +506,27 @@ public class BookingService {
     static final Map<String, String> REPORT_CHANNELS = Map.of("PHONE", "Điện thoại/hotline", "CHAT", "Tin nhắn/chat",
         "BRANCH", "Tại chi nhánh", "OTHER", "Khác");
     private static final java.time.format.DateTimeFormatter REPORT_TIME = java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+    private static final java.time.format.DateTimeFormatter VN_DATE = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private void ensureNoActiveUserOverlap(String userId, Instant start, Instant end, String excludedId, Instant now, boolean customerFacing) {
+        for (Booking other : repo.findActiveByUserId(userId, now)) {
+            if (other.id.equals(excludedId)) continue;
+            boolean overdue = SchedulePolicy.isOverdue(slot(other), now);
+            boolean overlap = start.isBefore(other.endAt) && other.startAt.isBefore(end);
+            if (!overdue && !overlap) continue;
+            String fromDate = VN_DATE.format(other.startAt.atZone(RentalTerms.VIETNAM).toLocalDate());
+            String toDate = VN_DATE.format(other.endAt.atZone(RentalTerms.VIETNAM).toLocalDate());
+            String subject = customerFacing ? "Bạn" : "Tài khoản";
+            if (overdue) {
+                throw new ActiveBookingOverlapException(subject + " đang có đơn còn hiệu lực quá hạn chưa trả xe (mã "
+                    + other.id + ", " + fromDate + " đến " + toDate
+                    + "). Cần trả xe trước khi đặt hoặc xác nhận đơn mới; mỗi tài khoản chỉ thuê một xe trong cùng khoảng thời gian.");
+            }
+            throw new ActiveBookingOverlapException(subject + " đã có đơn còn hiệu lực trùng thời gian thuê (mã "
+                + other.id + ", " + fromDate + " đến " + toDate
+                + "). Mỗi tài khoản chỉ thuê một xe trong cùng khoảng thời gian.");
+        }
+    }
 
     /**
      * Q-NS (13/11/2026): Staff entering "khách yêu cầu hủy" after the pickup day (Vietnam) must record when and how the
@@ -610,6 +645,7 @@ public class BookingService {
     }
 
     public Booking lockDepositBooking(String id) {
+        accounts.lock(repo.findUserIdById(id).orElseThrow(DomainException::missing));
         vehicles.lock(repo.findVehicleIdById(id).orElseThrow(DomainException::missing));
         var b = repo.lock(id).orElseThrow(DomainException::missing);
         entityManager.refresh(b, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
@@ -689,6 +725,7 @@ public class BookingService {
         if (!Objects.equals(b.depositLicenseVersion, licenses.forBooking(b.userId).version()))
             throw DomainException.conflict("GPLX đã thay đổi sau duyệt. Cần nhân viên kiểm tra lại; hạn cọc không được kéo dài.");
         schedule(v, null, null);
+        ensureNoActiveUserOverlap(b.userId, b.startAt, b.endAt, b.id, clock.instant(), false);
     }
 
     public record ReportInput(String transactionRef, Instant transferTime, String transferNote, String sourceAccount, String idempotencyKey) {}

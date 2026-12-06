@@ -16,6 +16,7 @@ public class AccountService {
  public Profile view(Account a){boolean verified=!a.emailVerificationRequired||a.emailVerifiedAt!=null;return new Profile(a.id,a.fullName,a.email,a.phone,a.role,a.status,verified,verified?null:a.emailOtpSentAt,a.version);}
  public Profile profile(String id){return view(require(id));}
  public Account require(String id){return repo.findById(id).orElseThrow(DomainException::missing);}
+ public Account lock(String id){return repo.lock(id).orElseThrow(DomainException::missing);}
  public void requireStaff(String userId){
   Account a=repo.findById(userId).orElseThrow(()->DomainException.bad("Tài khoản phải là Staff."));
   if(!"STAFF".equals(a.role))throw DomainException.bad("Tài khoản phải là Staff.");

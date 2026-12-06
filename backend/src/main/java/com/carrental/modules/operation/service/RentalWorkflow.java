@@ -18,9 +18,9 @@ import java.util.UUID;
  public RentalWorkflow(BookingService b,ContractService c,InvoiceService i,LicenseService l,JdbcTemplate j,ObjectMapper m,java.time.Clock clk){bookings=b;contracts=c;invoices=i;licenses=l;jdbc=j;json=m;clock=clk;}
  public Object apply(Actor a,String id,BookingService.Action action){
   var transaction=new TransactionTemplate(transactionManager);
-  // Only completion needs a fresh settlement read after waiting for the booking lock.
-  // Preserve the existing transaction isolation for deposit/cancellation workflows.
-  if("COMPLETED".equals(action.next()))transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+  // Confirmation looks up the owner before waiting on its lock. Read the committed
+  // bookings after that wait instead of retaining MySQL's earlier repeatable-read snapshot.
+  if("COMPLETED".equals(action.next())||"CONFIRMED".equals(action.next()))transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
   return transaction.execute(status -> applyLocked(a,id,action));
  }
  private Object applyLocked(Actor a,String id,BookingService.Action action){

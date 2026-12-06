@@ -157,4 +157,17 @@ class DepositHttpTest {
         receipt(p.transactionId(),390000,"10017");assertEquals("CONFIRMED",bookings.list(user).getFirst().status());assertEquals(1,jdbc.queryForObject("select count(*) from contracts",Integer.class));
         workflow.notification(fields);assertEquals("SUCCEEDED",repo.payment(p.transactionId()).orElseThrow().status());
     }
+    @Test void overlappingLegacyBookingPreventsPaidConfirmationAndQueuesRefund() {
+        var b=create();approve(b.id(),b.version());
+        var p=payments.start(user,b.id(),"127.0.0.1");
+        jdbc.update("insert into bookings(id,user_id,vehicle_id,customer_name,vehicle_name,pickup_branch_id,return_branch_id,pickup_name,return_name,start_at,end_at,expires_at,daily_price,rental_days,rental_total,one_way_fee,total,status,policy_version,created_at,version) "
+            + "select 'paid-overlap-legacy',user_id,'v3',customer_name,vehicle_name,pickup_branch_id,return_branch_id,pickup_name,return_name,start_at,end_at,expires_at,daily_price,rental_days,rental_total,one_way_fee,total,'CONFIRMED',policy_version,created_at,0 from bookings where id=?",b.id());
+        receipt(p.transactionId(),390000,"10099");
+        assertEquals("PENDING",jdbc.queryForObject("select status from bookings where id=?",String.class,b.id()));
+        assertEquals(0,jdbc.queryForObject("select count(*) from contracts where booking_id=?",Integer.class,b.id()));
+        var paid=repo.payment(p.transactionId()).orElseThrow();
+        assertEquals("SUCCEEDED",paid.status());assertFalse(paid.applied());
+        assertEquals(390000,repo.refundForPayment(p.transactionId()).orElseThrow().amount());
+    }
+
 }

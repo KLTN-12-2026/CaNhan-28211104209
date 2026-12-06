@@ -130,7 +130,7 @@ class ScheduleWarningHttpTest {
     }
     @Test void scheduleReadIsBatchedAndDoesNotWrite()throws Exception{
         jdbc.update("update vehicles set current_branch_id='dn',status='ACTIVE' where id='v3'");
-        var request=new BookingService.Input("v3","dn","dn",null,null,null,LocalDate.of(2026,10,28),LocalDate.of(2026,10,29));
+        var request=new BookingService.Input("v3","dn","dn",null,null,null,LocalDate.of(2026,11,2),LocalDate.of(2026,11,3));
         long total=bookings.quote(user,request).total();
         String otherVehicle=bookings.create(user,new BookingService.Input("v3","dn","dn",null,null,total,request.pickupDate(),request.returnDate())).id();
         clearInvocations(repo);
