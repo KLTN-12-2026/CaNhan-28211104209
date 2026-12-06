@@ -281,7 +281,14 @@ class AiChatSearchHttpTest {
         assertEquals("2026-10-22", asked.path("criteria").path("pickupDate").asText());
         assertEquals("dn", asked.path("criteria").path("pickupBranchId").asText());
         assertEquals("AUTO", asked.path("criteria").path("transmission").asText());
-        assertEquals(0, asked.path("cards").size());
+        // RT-CHAT-DAY-FREE (owner 04/12/2026): with the pickup day known, the cars free that day come with the question.
+        assertTrue(asked.path("reply").asText().startsWith("Ngày 22/10/2026 còn "), asked.path("reply").asText());
+        assertTrue(asked.path("cards").size() > 0);
+        for (var card : asked.path("cards")) {
+            assertEquals(List.of("DAY_AVAILABLE"), texts(card.path("reasonCodes")));
+            assertEquals(1, card.path("rentalDays").asInt(), "a one-day rental at the pickup branch");
+            assertEquals(0, card.path("oneWayFee").asLong());
+        }
         assertEquals(1, PROVIDER_REQUESTS.size());
         var schema = PROVIDER_REQUESTS.get(0).path("format").path("oneOf").get(1).path("properties").path("criteria").path("properties");
         assertEquals(List.of(DN), texts(schema.path("pickupBranchName").path("enum")).stream().filter(Objects::nonNull).toList());

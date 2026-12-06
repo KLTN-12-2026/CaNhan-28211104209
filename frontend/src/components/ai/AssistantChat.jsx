@@ -23,6 +23,7 @@ function cardReasons(card, criteria) {
   const reasons = [];
   if (card.reasonCodes.includes('MODEL_MATCH')) reasons.push('Đúng mẫu bạn hỏi');
   if (card.reasonCodes.includes('SIMILAR_MODEL')) reasons.push('Mẫu đang có tại KDrive');
+  if (card.reasonCodes.includes('DAY_AVAILABLE')) reasons.push('Còn trống ngày nhận · giá thuê 1 ngày');
   if (card.reasonCodes.includes('GROUP_OPTION')) reasons.push(`Một xe trong phương án thuê nhiều xe · ${card.seats} chỗ`);
   else if (Number.isInteger(criteria?.passengers) && card.seats >= criteria.passengers) reasons.push(`Đủ chỗ cho ${criteria.passengers} người`);
   if (card.reasonCodes.includes('WITHIN_TOTAL_BUDGET')) reasons.push('Trong tổng ngân sách');

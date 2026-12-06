@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -138,7 +139,9 @@ class ChatRelativeDateTest {
         assertEquals(ChatVehicleSearch.question(List.of("returnDate", "pickupBranchId"), active), a.reply());
         assertTrue(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), a.guards().toString());
         assertTrue(lastRequest.get().contains("21/11/2026"), "the model is given the date, not \"ngày mai\"");
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     @Test

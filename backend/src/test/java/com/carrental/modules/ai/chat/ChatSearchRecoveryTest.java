@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -199,7 +200,9 @@ class ChatSearchRecoveryTest {
                 assertNotEquals("ASK_MISSING", a.intent(), message);
             }
         }
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     /** CHAT-ROUTING K2-L3: the cancellation rules are part of the rental: "no information", never the off-topic refusal. */

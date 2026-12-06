@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -207,7 +208,9 @@ class ChatRoutingMatrixTest {
                 assertTrue(cell.answer().cards().isEmpty(), row);
         }
         // No cell gives the search enough to look for vehicles (no branch is ever stated).
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     // ---- Rows the approved contract said were wrong at K1 (L1-L3), fixed in K2.

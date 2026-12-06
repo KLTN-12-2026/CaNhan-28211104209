@@ -413,6 +413,10 @@ public class ChatVehicleSearch {
                 }
             }
             var modelCards = problem == null && pastPickup == null ? modelCards(model, passengers, catalog) : List.<Card>of();
+            if (pickupDate != null && problem == null && pastPickup == null && modelCards.isEmpty()) {
+                var day = dayAvailability(actor, LocalDate.parse(pickupDate), pickupBranch, passengers, transmission, active);
+                if (day != null) return new Result("ASK_MISSING", day.text() + ask, asking, List.copyOf(missing), day.cards());
+            }
             return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), modelCards);
         }
 
@@ -457,6 +461,42 @@ public class ChatVehicleSearch {
         + "của mình, vì mỗi tài khoản chỉ đặt được một xe trong cùng thời gian; tiền thuê tính riêng cho từng xe.";
 
     private record Group(String text, List<Card> cards) {}
+
+    /**
+     * RT-CHAT-DAY-FREE (owner 04/12/2026): with only the pickup day known, the cars free that day are shown at once, at
+     * every active branch (or the pickup branch when given), for a one-day rental returned to the same branch. The whole
+     * trip is still checked once the return day and pickup branch are known. Null when the search cannot run or finds none.
+     */
+    private Group dayAvailability(Actor actor, LocalDate day, String pickupBranch, Integer passengers, String transmission,
+                                  List<RentalBranchCatalog.Item> active) {
+        var counts = new LinkedHashMap<String, Integer>();
+        var found = new ArrayList<RecommendationModels.Item>();
+        try {
+            for (var branch : active) {
+                if (pickupBranch != null && !pickupBranch.equals(branch.id())) continue;
+                var request = new RecommendationModels.Request("chat-day-" + UUID.randomUUID(), new RecommendationModels.Criteria(
+                    day, day.plusDays(1), branch.id(), branch.id(), passengers, null,
+                    new RecommendationModels.Preferences(transmission, List.of())));
+                var free = recommendations.chatAvailable(actor, request);
+                if (!free.isEmpty()) counts.put(branch.name(), free.size());
+                found.addAll(free);
+            }
+        } catch (DomainException e) {
+            return null;
+        }
+        String date = day.format(VN_DATE);
+        // Nothing free is not announced here: the full search with the return day and branch gives the reason.
+        if (found.isEmpty()) return null;
+        String text = "Ngày " + date + " còn " + found.size() + " xe trống" + (passengers == null ? "" : " đủ chỗ cho " + passengers
+            + " người") + " (tính thuê 1 ngày, nhận và trả cùng chi nhánh): " + String.join(", ", counts.entrySet().stream()
+            .map(e -> e.getKey() + " " + e.getValue() + " xe").toList()) + ". Giá và lịch cho cả chuyến được kiểm lại khi có "
+            + "ngày trả và chi nhánh nhận. ";
+        var cards = found.stream().sorted(Comparator.comparingLong(RecommendationModels.Item::rentalTotal)
+                .thenComparing(RecommendationModels.Item::vehicleId)).limit(MAX_CARDS)
+            .map(i -> new Card(i.vehicleId(), i.vehicleName(), i.seats(), i.transmission(), i.rentalDays(), i.rentalTotal(),
+                i.oneWayFee(), i.total(), List.of("DAY_AVAILABLE"))).toList();
+        return new Group(text, cards);
+    }
 
     /**
      * RT-CHAT-MODEL-SEATS (B, owner 04/12/2026): no free car seats the whole party. The largest free cars are taken until

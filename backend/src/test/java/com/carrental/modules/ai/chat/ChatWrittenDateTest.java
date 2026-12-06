@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -114,7 +115,9 @@ class ChatWrittenDateTest {
         var confirmed = service.answer(renter, "đúng, ngày 11/10/2027", List.of(), asked("pickupDate"), deadline());
         assertEquals("2027-10-11", confirmed.criteria().pickupDate());
         assertEquals("returnDate", confirmed.criteria().askedField());
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     @Test
@@ -132,7 +135,9 @@ class ChatWrittenDateTest {
         assertEquals("2026-11-20", today.criteria().pickupDate(), "today itself is a coming day");
         var december = service.answer(renter, "20/12", List.of(), asked("pickupDate"), deadline());
         assertEquals("2026-12-20", december.criteria().pickupDate());
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     @Test
