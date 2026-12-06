@@ -62,6 +62,9 @@ public class ChatVehicleSearch {
         this(branches, recommendations, Clock.systemUTC());
     }
 
+    /** TS1-CHATDATE: today on the Vietnam calendar, the day "hôm nay" and "ngày mai" are read from. */
+    public LocalDate today() { return LocalDate.now(clock.withZone(RentalTerms.VIETNAM)); }
+
     @Autowired
     public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations, Clock clock) {
         this.branches = branches;

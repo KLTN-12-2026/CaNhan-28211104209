@@ -189,6 +189,8 @@ public class ChatService {
     /** Folded filler words: a message made only of these (and courtesy words) asks nothing. */
     private static final Set<String> FILLER = Set.of(("alo lo hello hi hey chao xin ok oke okay oki uh um hmm hm test "
         + "giup help ho cam on thanks thank you tks ty").split(" "));
+    /** TS1-CHATDATE (website 29/11/2026): a greeting typed with letters dropped or repeated, "helo", "hii", "aloo". */
+    private static final Pattern GREETING_TYPO = Pattern.compile("h+e+l+o+|h+a+l+o+|h+e+l+u+|h+i+|h+e+y+|a+l+o+|c+h+a+o+");
     private static final Set<String> COURTESY = Set.of(("a ah nhe nha voi oi ad admin shop ban minh toi em anh chi "
         + "kdrive tro ly bot vay di nhieu rat").split(" "));
     private static final String ASK_WITHOUT_AMOUNT =
@@ -318,6 +320,7 @@ public class ChatService {
         var clock = new ChatTimings.Clock();
         // K4 (Q5): criteria with every field empty are the "search stopped" signal echoed back: no search under way.
         if (session != null && ChatVehicleSearch.STOPPED.equals(session)) session = null;
+        message = withRelativeDates(message, session, choice);
         try {
             // L4: several questions in one message → the first is answered, the others become follow-up buttons.
             String asked = message;
@@ -748,8 +751,21 @@ public class ChatService {
     static boolean noMainIdea(String message) {
         String words = wordsOnly(message);
         if (words.isEmpty()) return true;
-        for (String w : words.split(" ")) if (!FILLER.contains(w) && !COURTESY.contains(w)) return false;
+        for (String w : words.split(" "))
+            if (!FILLER.contains(w) && !COURTESY.contains(w) && !GREETING_TYPO.matcher(w).matches()) return false;
         return true;
+    }
+
+    /**
+     * TS1-CHATDATE: in a vehicle search, or a message asking for a vehicle, "hôm nay", "ngày mai" or "ngày kia" is the
+     * Vietnam date it means, read like a written date (so the backend can start the search itself). Other questions
+     * ("Hủy đơn hôm nay có mất phí không?") and a clicked suggestion are left as they are.
+     */
+    private String withRelativeDates(String message, ChatVehicleSearch.Session session, String choice) {
+        if (search == null || choice != null || message == null) return message;
+        if (session == null && !CriteriaResolver.asksForVehicles(message) && !CriteriaResolver.wantsVehicle(message)
+            && !CriteriaResolver.asksWhichVehicles(message)) return message;
+        return CriteriaResolver.withRelativeDates(message, search.today());
     }
 
     /** L2: a very short question whose two best entries score about the same. */

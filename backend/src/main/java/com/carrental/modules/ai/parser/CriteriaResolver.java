@@ -516,6 +516,37 @@ public final class CriteriaResolver {
         return WRITTEN_DATE.matcher(Normalizer.normalize(text, Normalizer.Form.NFC)).replaceAll("$1/$2/$3");
     }
 
+    /**
+     * TS1-CHATDATE (website 29/11/2026): days said relative to today. "Hôm qua", "hôm nay"/"bữa nay"/"bây giờ",
+     * "ngày mai" (or "sáng/trưa/chiều/tối mai") and "ngày kia"/"ngày mốt". A bare "mai" (also a name, "hoa mai") and a
+     * bare or unaccented "mốt" ("một") are never read. Group 1 is a part of the day kept in front of the date.
+     */
+    private static final java.util.regex.Pattern RELATIVE_DAY = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}\\p{N}])(?:(?:ngày|ngay)\\s+)?(?:(hôm\\s+qua|hom\\s+qua)|(hôm\\s+nay|hom\\s+nay|bữa\\s+nay|bua\\s+nay|bây\\s+giờ|bay\\s+gio)"
+        + "|(?:(sáng|trưa|chiều|tối)|ngày|ngay)\\s+(mai)|(?:ngày|ngay)\\s+(kia)|ngày\\s+(mốt))(?![\\p{L}\\p{N}])");
+    private static final java.time.format.DateTimeFormatter DAY_MONTH_YEAR = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    /**
+     * TS1-CHATDATE: the text with each relative day written as the Vietnam calendar date it means ("ngày mai" on
+     * 20/11/2026 is "ngày 21/11/2026"), so the rules for written dates read it. The same day said again later becomes
+     * "hôm đó", so one day is never read as both the pickup and the return.
+     */
+    public static String withRelativeDates(String text, java.time.LocalDate today) {
+        if (text == null || today == null) return text;
+        var m = RELATIVE_DAY.matcher(Normalizer.normalize(text, Normalizer.Form.NFC));
+        var out = new StringBuilder();
+        var seen = new HashSet<java.time.LocalDate>();
+        while (m.find()) {
+            java.time.LocalDate day = m.group(1) != null ? today.minusDays(1) : m.group(2) != null ? today
+                : m.group(4) != null ? today.plusDays(1) : today.plusDays(2);
+            String part = m.group(3) == null ? "ngày " : m.group(3) + " ngày ";
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                seen.add(day) ? part + day.format(DAY_MONTH_YEAR) : "hôm đó"));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
     /** A full date that is not on the calendar, such as 31/02/2026 or "31 tháng 2 năm 2026". */
     public static boolean hasInvalidFullDate(String text) {
         return FULL_DATE.matcher(numericDates(text)).find() && fullDates(text).isEmpty();
