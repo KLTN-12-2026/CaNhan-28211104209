@@ -194,6 +194,36 @@ public final class CriteriaResolver {
     /** K4-L5: a yes/no question about a service or a rule (see SERVICE_QUESTION). */
     public static boolean asksAboutService(String text) { return SERVICE_QUESTION.matcher(StatedCriteria.words(text)).find(); }
 
+    /** CHAT-ROUTING L10 (Q8): a negation ("không", "ko", "chẳng"); "đúng" (folded "dung") is not one. */
+    private static final java.util.regex.Pattern NEGATION = java.util.regex.Pattern.compile("\\b(?:khong|ko|chang)\\b");
+    /** L10: topics a date can come with that are not an answer to the search (the weather). */
+    private static final java.util.regex.Pattern OFF_TOPIC = java.util.regex.Pattern.compile("\\b(?:thoi tiet|nhiet do)\\b");
+    /** L10: words that tie a single date to the pickup ("khởi hành 29/11/2026") or to the return. */
+    private static final java.util.regex.Pattern PICKUP_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:khoi hanh|nhan xe|lay xe|bat dau|xuat phat)\\b");
+    private static final java.util.regex.Pattern RETURN_WORDS = java.util.regex.Pattern.compile("\\b(?:tra xe|ket thuc)\\b");
+
+    /**
+     * CHAT-ROUTING L10 (Q8): the message only answers the field the backend asked for: no question, no negation, no
+     * other topic (another purpose for a vehicle, the customer's own booking, the weather). Anything else goes to
+     * the model even when it holds a date or a branch name.
+     */
+    public static boolean plainAnswer(String text) {
+        if (text == null || text.contains("?") || asksAQuestion(text)) return false;
+        String words = StatedCriteria.words(text);
+        return !NEGATION.matcher(words).find() && !OTHER_PURPOSE.matcher(words).find() && !OFF_TOPIC.matcher(words).find()
+            && !OWN_BOOKING.matcher(words).find() && !OWN_BOOKING_LOOKUP.matcher(words).find();
+    }
+
+    /** L10: the message is about the weather, never a vehicle search whatever date or place it names. */
+    public static boolean offTopic(String text) { return OFF_TOPIC.matcher(StatedCriteria.words(text)).find(); }
+
+    /** L10: the message ties its date to the pickup ("khởi hành", "nhận xe"). */
+    public static boolean mentionsPickup(String text) { return PICKUP_WORDS.matcher(StatedCriteria.words(text)).find(); }
+
+    /** L10: the message ties its date to the return ("trả xe", "kết thúc"). */
+    public static boolean mentionsReturn(String text) { return RETURN_WORDS.matcher(StatedCriteria.words(text)).find(); }
+
     /** K4-L6: the customer asks how something is done ("giải thích cách hủy", "hủy thế nào"), see HOW_TO. */
     public static boolean asksHowTo(String text) { return HOW_TO.matcher(StatedCriteria.words(text)).find(); }
 

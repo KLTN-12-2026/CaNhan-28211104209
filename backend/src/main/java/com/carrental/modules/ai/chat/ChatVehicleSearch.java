@@ -85,7 +85,9 @@ public class ChatVehicleSearch {
     public boolean searchRequested(String message, Session session, List<RentalBranchCatalog.Item> active) {
         // CHAT-ROUTING K4: a yes/no question about a service (L5) or stopping the search (L7) is never a search turn,
         // whatever date it carries or search is under way.
-        if (CriteriaResolver.asksAboutService(message) || CriteriaResolver.stopsSearch(message)) return false;
+        // L10: nor is a question about the weather ("Thời tiết Đà Nẵng ngày 25/12/2026 thế nào?").
+        if (CriteriaResolver.asksAboutService(message) || CriteriaResolver.stopsSearch(message)
+            || CriteriaResolver.offTopic(message)) return false;
         return CriteriaResolver.asksForVehicles(message) || resolver.statesCriterion(message, active)
             || (session != null && sanitize(session, ids(active)).active());
     }
@@ -149,7 +151,13 @@ public class ChatVehicleSearch {
         var base = sanitize(session, ids(active));
         String asked = base.askedField();
         if (asked == null) return null;
+        // CHAT-ROUTING L10 (Q8): only a plain answer skips the model; a question, a negation or another topic with a
+        // date ("Thời tiết Đà Nẵng ngày 25/12/2026 thế nào?") goes to the model like any message.
+        if (!CriteriaResolver.plainAnswer(message)) return null;
         var dates = CriteriaResolver.fullDates(message);
+        // L10: one date the message ties to the other day ("khởi hành 29/11/2026" while the return day is asked).
+        if (dates.size() == 1 && ("returnDate".equals(asked) && CriteriaResolver.mentionsPickup(message)
+                || "pickupDate".equals(asked) && CriteriaResolver.mentionsReturn(message))) return null;
         String start = null, end = null;
         if (dates.size() >= 2) { start = dates.get(0); end = dates.get(1); }
         else if (dates.size() == 1) {

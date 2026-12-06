@@ -505,4 +505,50 @@ class ChatRoutingMatrixTest {
         assertEquals("OUT_OF_SCOPE", weather.intent());
         assertEquals(KB.find("K-G01").orElseThrow().answer(), weather.reply());
     }
+
+    // ---- L10 (Q8): only a plain answer to the asked field skips the model.
+
+    /** A plain answer is taken without the model and without the allowance, as before (D2). */
+    @Test
+    void l10APlainAnswerStillSkipsTheModel() throws Exception {
+        modelSays("ANSWER-fallback", "");
+        for (String plain : List.of("Tôi trả xe ngày 02/12/2026.", "02/12/2026", "Đúng rồi, trả ngày 02/12/2026")) {
+            var cell = say("plain", plain, "ANSWER-fallback", ASKING);
+            assertEquals("ASK_MISSING", cell.answer().intent(), cell.row());
+            assertEquals("2026-12-02", cell.answer().criteria().returnDate(), cell.row());
+            assertEquals(0, cell.calls(), cell.row());
+            assertEquals(0, cell.charged(), cell.row());
+            assertTrue(cell.answer().guards().contains(ChatService.Guard.ANSWERED_WITHOUT_MODEL), cell.row());
+        }
+        var both = say("both", "từ 01/12/2026 đến 05/12/2026", "ANSWER-fallback", ASKING);
+        assertEquals("2026-12-01", both.answer().criteria().pickupDate(), both.row());
+        assertEquals("2026-12-05", both.answer().criteria().returnDate(), both.row());
+        assertEquals(0, both.calls(), both.row());
+    }
+
+    /** A question, a negation, another topic or a date tied to the other day goes to the model; no date is taken. */
+    @Test
+    void l10OnlyAPlainAnswerSkipsTheModel() throws Exception {
+        for (String id : List.of("r2-sell-7-seats", "r3-hourly-dated", "r4-insurance-dated", "c-search", "c-weather"))
+            for (String label : LABELS) {
+                var cell = ask(id, label, true);
+                assertEquals(1, cell.calls(), "goes to the model: " + cell.row());
+                assertFalse(cell.answer().guards().contains(ChatService.Guard.ANSWERED_WITHOUT_MODEL), cell.row());
+                assertNotEquals("2026-12-02", cell.answer().criteria() == null ? null : cell.answer().criteria().returnDate(), cell.row());
+                if (!id.equals("r2-sell-7-seats") || !SEARCH_LABELS.contains(label))
+                    assertEquals("2026-11-29", cell.answer().criteria().pickupDate(), "the search is kept: " + cell.row());
+                assertNull(cell.answer().criteria().returnDate(), "no date is taken as the return day: " + cell.row());
+            }
+        for (String negated : List.of("Không phải ngày 02/12/2026", "Phí trả muộn ngày 02/12/2026 bao nhiêu")) {
+            var cell = say("negated", negated, "ANSWER-fallback", ASKING);
+            assertEquals(1, cell.calls(), cell.row());
+            assertNull(cell.answer().criteria().returnDate(), cell.row());
+        }
+        // The weather is never a search, whatever label the model gives it.
+        for (String label : SEARCH_LABELS) {
+            var none = ask("c-weather", label, false);
+            assertEquals("ANSWER", none.answer().intent(), none.row());
+            assertNull(none.answer().criteria(), none.row());
+        }
+    }
 }

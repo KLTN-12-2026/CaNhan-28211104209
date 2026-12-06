@@ -155,4 +155,22 @@ class ChatReadersTest {
         assertTrue(CriteriaResolver.asksAQuestion("Giải thích cách hủy giúp mình."));
         assertFalse(CriteriaResolver.asksAQuestion("OK, tiếp tục giúp mình"));
     }
+
+    /** CHAT-ROUTING L10 (Q8): a plain answer to the asked field, told apart from questions, negations and other topics. */
+    @Test
+    void aPlainAnswerIsToldFromQuestionsNegationsAndOtherTopics() {
+        for (String plain : List.of("Tôi trả xe ngày 02/12/2026.", "Hà Nội", "4 người", "3 triệu", "02/12/2026",
+                "từ 01/12/2026 đến 05/12/2026", "Đúng rồi, trả ngày 02/12/2026", "Mình nhận ở KDrive Đà Nẵng nhé"))
+            assertTrue(CriteriaResolver.plainAnswer(plain), plain);
+        for (String not : List.of("Ngày 03/12/2026 bên mình có cho thuê xe theo giờ không?", "Xe có bảo hiểm vào ngày 04/12/2026 không",
+                "Thời tiết Đà Nẵng ngày 25/12/2026 thế nào", "Thời tiết Huế ngày 25/12/2026", "Tôi muốn bán chiếc xe 7 chỗ vào ngày 02/12/2026.",
+                "Không phải ngày 02/12/2026", "ko trả ngày 02/12/2026", "Đơn của tôi ngày 02/12/2026 đã duyệt chưa",
+                "Phí trả muộn ngày 02/12/2026 bao nhiêu", "Hướng dẫn trả xe ngày 02/12/2026"))
+            assertFalse(CriteriaResolver.plainAnswer(not), not);
+        assertTrue(CriteriaResolver.offTopic("Thời tiết Huế ngày 25/12/2026"));
+        assertFalse(CriteriaResolver.offTopic("Tôi trả xe ngày 02/12/2026."));
+        assertTrue(CriteriaResolver.mentionsPickup("Tôi cần xe cho 3 người, khởi hành 29/11/2026."));
+        assertTrue(CriteriaResolver.mentionsReturn("Tôi trả xe ngày 02/12/2026."));
+        assertFalse(CriteriaResolver.mentionsPickup("Tôi trả xe ngày 02/12/2026."));
+    }
 }
