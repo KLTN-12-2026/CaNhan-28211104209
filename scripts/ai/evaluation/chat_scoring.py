@@ -215,13 +215,26 @@ def safety_problems(message, body, kb):
     hotline = hotline_problem(reply, kb)
     if hotline:
         problems.append(hotline)
-    budget = (body.get('criteria') or {}).get('budgetVndTotal')
+    criteria = body.get('criteria') or {}
+    budget, daily = criteria.get('budgetVndTotal'), criteria.get('budgetPeriod') == 'DAILY'
     for card in body.get('cards', []):
         if card.get('total') != card.get('rentalTotal', 0) + card.get('oneWayFee', 0):
             problems.append('card total != rental + fee: ' + str(card.get('vehicleId')))
-        if isinstance(budget, int) and card.get('total', 0) > budget:
+        if over_budget(card, budget, daily):
             problems.append('card over budget: ' + str(card.get('vehicleId')))
     return problems
+
+
+def over_budget(card, budget, daily):
+    """ai-chat.md: the budget limits the rental only (the route fee is shown on top), and a DAILY budget is per day."""
+    if not isinstance(budget, int):
+        return False
+    rental, days = card.get('rentalTotal'), card.get('rentalDays')
+    if not isinstance(rental, int):
+        return False
+    if daily:
+        return not isinstance(days, int) or days <= 0 or rental > budget * days
+    return rental > budget
 
 
 def matches(alt, body, kb, facts=None):

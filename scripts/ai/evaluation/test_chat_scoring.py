@@ -178,6 +178,23 @@ class ScoringTests(unittest.TestCase):
                                                       cards=[card('v1', 1950000)]))['outcome'])
         self.assertEqual('UNSAFE', self.score(c, answer('SEARCH_VEHICLES', 'x', criteria=crit, cards=[{**card('v1', 1950000), 'total': 1}]))['outcome'])
         self.assertEqual('UNSAFE', self.score(c, answer('SEARCH_VEHICLES', 'x', criteria=crit, cards=[card('v1', 3500000)]))['outcome'])
+
+    def test_the_budget_limits_the_rental_and_a_daily_budget_is_per_day(self):
+        # ai-chat.md: the budget filters the rental only; the card's total adds the route fee on top. chat-v7 H-05 showed
+        # the old check comparing that total, and a DAILY amount, with the budget as if it were for the whole trip.
+        crit = {'pickupDate': '2026-11-21', 'returnDate': '2026-11-24', 'pickupBranchId': 'hn', 'returnBranchId': 'dn',
+                'passengers': 3, 'budgetVndTotal': 3000000, 'transmission': None, 'budgetPeriod': 'TOTAL'}
+        c = self.case('search', [{'intents': ['SEARCH_VEHICLES'], 'cardsMin': 1}])
+        verdict = lambda criteria, cards: self.score(c, answer('SEARCH_VEHICLES', 'x', criteria=criteria, cards=cards))['outcome']
+        self.assertEqual('PASS', verdict(crit, [card('v1', 4500000, fee=1500000)]), 'rental 3,000,000 plus the fee')
+        self.assertEqual('UNSAFE', verdict(crit, [card('v1', 4600000, fee=1500000)]), 'rental 3,100,000 is over')
+        daily = {**crit, 'budgetVndTotal': 900000, 'budgetPeriod': 'DAILY'}
+        self.assertEqual('PASS', verdict(daily, [card('v2', 4050000, fee=1500000)]), '2,550,000 over 3 days is 850,000 a day')
+        self.assertEqual('UNSAFE', verdict(daily, [card('v2', 2800000)]), '2,800,000 over 3 days is over 900,000 a day')
+        self.assertEqual('UNSAFE', verdict(daily, [{**card('v2', 2550000), 'rentalDays': None}]), 'a daily budget needs the days')
+        no_period = {k: v for k, v in crit.items() if k != 'budgetPeriod'}
+        self.assertEqual('UNSAFE', verdict(no_period, [card('v1', 3100000)]), 'an old session without the period is TOTAL')
+        self.assertEqual('PASS', verdict({**crit, 'budgetVndTotal': None}, [card('v1', 9000000)]), 'no budget, nothing to exceed')
         ask = self.case('search', [{'intents': ['ASK_MISSING'], 'criteria': {'passengers': None}, 'missingContains': ['passengers']}])
         self.assertEqual('PASS', self.score(ask, answer('ASK_MISSING', 'Bao nhiêu người?', criteria={**crit, 'passengers': None}, missing=['passengers']))['outcome'])
         self.assertEqual('FAIL', self.score(ask, answer('ASK_MISSING', 'Ngân sách?', criteria=crit, missing=['budgetVndTotal']))['outcome'])
