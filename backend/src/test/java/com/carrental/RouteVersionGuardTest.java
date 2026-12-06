@@ -42,6 +42,14 @@ class RouteVersionGuardTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry r) {
         String url = System.getenv("KDRIVE_TEST_DB_URL");
+        // TS1 F-G05: this suite now runs on the MySQL pool (run-mysql.py); refuse anything but a marked isolated schema.
+        if (url != null && !url.isBlank()) {
+            CancelBoundaryTest.verifySafeIsolatedDatabase(url,
+                System.getenv("KDRIVE_TEST_REQUIRED_SCHEMA_PREFIX"),
+                System.getenv("KDRIVE_TEST_FIXTURE_MARKER_TOKEN"),
+                System.getenv("KDRIVE_TEST_DB_USER"),
+                System.getenv("KDRIVE_TEST_DB_PASSWORD"));
+        }
         r.add("spring.datasource.url", () -> url == null ? "jdbc:h2:mem:routeguard;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1" : url);
         r.add("spring.datasource.username", () -> url == null ? "sa" : System.getenv("KDRIVE_TEST_DB_USER"));
         r.add("spring.datasource.password", () -> url == null ? "" : System.getenv("KDRIVE_TEST_DB_PASSWORD"));
