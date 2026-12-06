@@ -1,3 +1,4 @@
+import { FineFields, FineDetails, FineActions, MyViolationNotices } from "../../components/booking/ViolationNotice";
 import ReturnSettlement, { SettlementSummary } from '../../components/booking/ReturnSettlement';
 import ReturnPolicySummary from '../../components/booking/ReturnPolicySummary';
 import ReturnReceipt, { ReturnAssessmentSummary } from '../../components/booking/ReturnReceipt';
@@ -174,6 +175,7 @@ function localDateTime(value) {
 }
 
 function IncidentSection({ booking, records = [], area }) {
+  const [reportKind, setReportKind] = useState("DAMAGE");
   const request = useApiData(
     `/incidents?bookingId=${encodeURIComponent(booking.id)}`,
   );
@@ -218,12 +220,17 @@ function IncidentSection({ booking, records = [], area }) {
         description: String(form.get("description") || ""),
         evidenceReference: String(form.get("evidenceReference") || "") || null,
         blockVehicle: area !== "user" && form.get("blockVehicle") === "on",
+        ...(area !== "user" && form.get("kind") === "VIOLATION" ? { fine: {
+          noticeNumber: form.get("noticeNumber"), issuingAuthority: form.get("issuingAuthority"),
+          violationAct: form.get("violationAct"), fineAmount: form.get("fineAmount"), fineDueDate: form.get("fineDueDate"),
+        }} : {}),
       });
       setNotice(
         "Đã lập hồ sơ sự cố. Chưa có kết luận trách nhiệm hoặc khấu trừ.",
       );
       request.reload();
       target.reset();
+      setReportKind("DAMAGE");
     } catch (error) {
       setFormError(getErrorMessage(error, "Không thể lập hồ sơ sự cố."));
     } finally {
@@ -347,6 +354,10 @@ function IncidentSection({ booking, records = [], area }) {
                     Lịch sử
                   </button>
                 </div>
+                {incident.fine ? <>
+                  <FineDetails incident={incident} />
+                  {area !== "user" ? <FineActions incident={incident} area={area} onChange={request.reload} /> : null}
+                </> : null}
                 {selectedId === incident.id ? (
                   <ol className="mt-3 space-y-2 border-t pt-3 text-sm">
                     {eventsLoading ? (
@@ -394,6 +405,7 @@ function IncidentSection({ booking, records = [], area }) {
                   </ol>
                 ) : null}
                 {(area !== "user" &&
+                  (!incident.fine || incident.fine.paymentStatus === "COMPANY_PAID") &&
                   ["OPEN", "DISPUTED"].includes(incident.status)) ||
                 (area === "admin" && incident.status === "ASSESSED") ? (
                   <form
@@ -494,12 +506,13 @@ function IncidentSection({ booking, records = [], area }) {
           onSubmit={report}
         >
           <Field label="Loại sự cố">
-            <select name="kind">
+            <select name="kind" value={reportKind} onChange={event => setReportKind(event.target.value)}>
               <option value="DAMAGE">Hư hỏng</option>
               <option value="ACCIDENT">Tai nạn</option>
               <option value="VIOLATION">Vi phạm</option>
             </select>
           </Field>
+          {area !== "user" && reportKind === "VIOLATION" ? <FineFields /> : null}
           <Field label="Thời điểm xảy ra">
             <input
               name="occurredAt"
@@ -2536,6 +2549,7 @@ export function ApiProfilePage() {
       title="Thông tin cá nhân"
       description="Quản lý hồ sơ và bằng lái phục vụ xác minh trước khi giao xe."
     >
+      <MyViolationNotices />
       <RequestState
         loading={loading}
         error={loadError}

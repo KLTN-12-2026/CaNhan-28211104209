@@ -1,0 +1,13 @@
+# Thông báo vi phạm giao thông
+
+Thông báo phạt nguội là hồ sơ `VIOLATION` có thông tin riêng trên `incident_cases`, không thêm bảng. Staff thuộc chi nhánh nhận hoặc trả của đơn và Admin được lập thông báo, kể cả sau khi đơn hoàn tất. Thời điểm vi phạm vẫn phải thuộc custody thực tế theo biên bản giao/nhận. USER được báo sự cố thông thường nhưng không được gửi đối tượng `fine`.
+
+`POST /api/v1/incidents` giữ các trường báo sự cố và nhận thêm `fine`: `noticeNumber`, `issuingAuthority`, `violationAct` (bắt buộc, tối đa 1500 ký tự), `fineAmount` (VND nguyên đồng dương, trong miền BIGINT), `fineDueDate` (ngày ISO). Mô tả chứa địa điểm hoặc diễn biến; tham chiếu tài liệu giữ trong `evidenceReference`. Không tra cứu cổng CSGT.
+
+`GET /api/v1/incidents/my-violations` chỉ dành cho USER hiện tại, trả danh sách `{incident, vehicleId, vehicleName}` của chính người gọi; không nhận userId để chọn chủ hồ sơ. DTO sự cố có `fine` hoặc null với hồ sơ thông thường. `fine` gồm các trường thông báo, `paymentStatus`, `paymentEvidence`, `emailSentAt`.
+
+Khách tự nộp. Staff/Admin ghi `POST /api/v1/incidents/{id}/fine-payment` với `{next, version, evidence}`; căn cứ bắt buộc. Từ `UNPAID`, chọn `CUSTOMER_PAID` ghi khách đã nộp, không tạo yêu cầu bồi thường. Chỉ Admin chọn `COMPANY_PAID`, và chỉ khi ngày hiện tại tại Asia/Ho_Chi_Minh lớn hơn hạn nộp (ngày hạn vẫn chưa được nộp thay). Thao tác nộp thay đặt assessedDamage và requestedAmount bằng mức phạt, thirdPartyCoverage bằng 0, responsibilityBasis bằng căn cứ, trạng thái hồ sơ `ASSESSED`. Admin tiếp tục gửi `CLAIMED` qua API actions hiện hành. Nhật ký ghi người thực hiện, thời điểm, căn cứ và số tiền. Kiểm tra version và khóa hồ sơ ngăn ghi trùng; thông báo đã xử lý/đóng không được ghi nộp lại.
+
+Email thông báo dùng cấu hình MAIL_MODE/SMTP chung với OTP; gửi sau commit hồ sơ trong giao dịch riêng. Lỗi gửi không hủy thông báo, không log nội dung thư, địa chỉ hay lỗi thô của nhà cung cấp. `emailSentAt` chỉ có khi sender hoàn thành; dev-log mô phỏng giao thư và chỉ log sự kiện chung. Staff/Admin có quyền với hồ sơ được yêu cầu gửi lại bằng `POST /api/v1/incidents/{id}/resend-notice` với `{version}` khi `emailSentAt` còn null. Đọc lại danh sách sau POST để nhận trạng thái gửi và version mới. Không có hàng đợi tự retry: nếu tiến trình dừng trước khi gửi, dùng nút gửi lại. Không cam kết exactly-once nếu nhà cung cấp nhận thư nhưng kết nối timeout hoặc lưu timestamp thất bại.
+
+Giao diện API: form sự cố Staff/Admin hiển thị trường thông báo khi chọn Vi phạm; khách xem mục Thông báo vi phạm trong hồ sơ cá nhân và liên kết đơn. Lỗi API được hiển thị, không thay bằng demo. Không tự trừ cọc, không đổi hợp đồng `contract-2026-11-12`, không làm công nợ/chặn đặt đơn trong chức năng này.

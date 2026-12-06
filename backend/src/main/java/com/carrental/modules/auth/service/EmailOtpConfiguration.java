@@ -9,6 +9,13 @@ import org.springframework.mail.javamail.JavaMailSenderImpl;
 @Configuration(proxyBeanMethods = false)
 class EmailOtpConfiguration {
     @Bean
+    com.carrental.common.mail.TextEmailSender textEmailSender(EmailOtpSender sender) {
+        if (sender instanceof SmtpEmailOtpSender smtp) return smtp::sendText;
+        return (recipient, subject, body) -> org.slf4j.LoggerFactory.getLogger("ViolationMail")
+            .info("Notification delivery simulated in dev-log mode");
+    }
+
+    @Bean
     EmailOtpSender emailOtpSender(Environment env) {
         return switch (env.getProperty("app.mail.mode", "").strip()) {
             case "dev-log" -> {

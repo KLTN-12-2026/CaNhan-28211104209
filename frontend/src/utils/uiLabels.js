@@ -15,3 +15,7 @@ export const licenseStatusLabels = { PENDING: 'Chờ đối chiếu', VERIFIED: 
 export const licenseSchemeLabels = { VN_PRE_2025: 'Bằng cấp trước năm 2025', VN_2025: 'Bằng cấp từ năm 2025' };
 export const incidentKindLabels = { DAMAGE: 'Hư hỏng', ACCIDENT: 'Tai nạn', VIOLATION: 'Vi phạm' };
 export const incidentStatusLabels = { OPEN: 'Đã tiếp nhận', ASSESSED: 'Đã đánh giá', CLAIMED: 'Đã gửi yêu cầu', DISPUTED: 'Đang có phản hồi', CLOSED: 'Đã đóng' };
+
+export const finePaymentLabels = {
+  UNPAID: "Chưa nộp", CUSTOMER_PAID: "Khách đã nộp", COMPANY_PAID: "Công ty nộp thay",
+};

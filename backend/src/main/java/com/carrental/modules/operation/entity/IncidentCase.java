@@ -21,4 +21,12 @@ public class IncidentCase {
     public long thirdPartyCoverage;
     public long requestedAmount;
     public String responsibilityBasis;
+    public String noticeNumber;
+    public String issuingAuthority;
+    public String violationAct;
+    public Long fineAmount;
+    public LocalDate fineDueDate;
+    public String finePaymentStatus;
+    public String finePaymentEvidence;
+    public Instant emailSentAt;
 }
