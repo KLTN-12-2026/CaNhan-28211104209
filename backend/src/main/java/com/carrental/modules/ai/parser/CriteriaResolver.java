@@ -118,7 +118,7 @@ public final class CriteriaResolver {
     /** Full dates written in the text (YYYY-MM-DD or day/month/year), in order, as ISO strings. */
     public static List<String> fullDates(String text) {
         var found = new ArrayList<String>();
-        var m = FULL_DATE.matcher(text);
+        var m = FULL_DATE.matcher(numericDates(text));
         while (m.find()) {
             try {
                 found.add(m.group(1) != null
@@ -200,6 +200,33 @@ public final class CriteriaResolver {
 
     private static final java.util.regex.Pattern FULL_DATE = java.util.regex.Pattern.compile(
         "(?<![0-9])(?:([0-9]{4})-([0-9]{2})-([0-9]{2})|([0-9]{1,2})\\s*[/.-]\\s*([0-9]{1,2})\\s*[/.-]\\s*([0-9]{4}))(?![0-9])");
+    /**
+     * P4-M4.4-F2: a full date written in words, "ngày 11 tháng 10 năm 2026", "11 tháng 10, 2026" or without accents
+     * "ngay 11 thang 10 nam 2026". The year stays required; it is never guessed.
+     */
+    private static final java.util.regex.Pattern WRITTEN_DATE = java.util.regex.Pattern.compile(
+        "(?iu)(?<![0-9])(?:ng[aà]y\\s+)?([0-9]{1,2})\\s+th[aá]ng\\s+([0-9]{1,2})\\s*,?\\s*(?:n[aă]m\\s+)?([0-9]{4})(?![0-9])");
+    /** A day and month with no year: "11 tháng 10", "ngày 11 tháng 10", "11/10" (not part of a full date). */
+    private static final java.util.regex.Pattern DATE_WITHOUT_YEAR = java.util.regex.Pattern.compile(
+        "(?iu)(?<![0-9/.-])(?:[0-9]{1,2}\\s+th[aá]ng\\s+[0-9]{1,2}|[0-9]{1,2}\\s*/\\s*[0-9]{1,2})(?![0-9/])");
+
+    /** The text with every date written in words rewritten as day/month/year, so one numeric rule reads both. */
+    static String numericDates(String text) {
+        if (text == null) return "";
+        return WRITTEN_DATE.matcher(Normalizer.normalize(text, Normalizer.Form.NFC)).replaceAll("$1/$2/$3");
+    }
+
+    /** A full date that is not on the calendar, such as 31/02/2026 or "31 tháng 2 năm 2026". */
+    public static boolean hasInvalidFullDate(String text) {
+        return FULL_DATE.matcher(numericDates(text)).find() && fullDates(text).isEmpty();
+    }
+
+    /** A day and month the customer wrote without the year (after full dates are set aside). */
+    public static boolean hasDateWithoutYear(String text) {
+        String rest = FULL_DATE.matcher(numericDates(text)).replaceAll(" ");
+        return DATE_WITHOUT_YEAR.matcher(rest).find();
+    }
+
     private static final java.util.regex.Pattern DATE_HEDGE = java.util.regex.Pattern.compile(
         "\\b(?:chua|hoac|hay|khoang|co the|du kien)\\b");
 
@@ -211,7 +238,7 @@ public final class CriteriaResolver {
         if (start == null || end == null || start.compareTo(end) >= 0) return false;
         if (DATE_HEDGE.matcher(StatedCriteria.words(text)).find()) return false;
         var found = new ArrayList<String>();
-        var m = FULL_DATE.matcher(text);
+        var m = FULL_DATE.matcher(numericDates(text));
         while (m.find()) {
             try {
                 found.add(m.group(1) != null
@@ -227,7 +254,7 @@ public final class CriteriaResolver {
         var day = java.time.LocalDate.parse(date);
         String d = (day.getDayOfMonth() < 10 ? "0?" : "") + day.getDayOfMonth(), m = (day.getMonthValue() < 10 ? "0?" : "") + day.getMonthValue();
         String form = "(?<![0-9])(?:" + java.util.regex.Pattern.quote(date) + "|" + d + "\\s*[/.-]\\s*" + m + "\\s*[/.-]\\s*" + day.getYear() + ")(?![0-9])";
-        return java.util.regex.Pattern.compile(form).matcher(text).find() ? date : null;
+        return java.util.regex.Pattern.compile(form).matcher(numericDates(text)).find() ? date : null;
     }
 
     private static String resolve(String name, List<RentalBranchCatalog.Item> active) {

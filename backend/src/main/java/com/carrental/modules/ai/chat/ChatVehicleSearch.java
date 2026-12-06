@@ -189,7 +189,9 @@ public class ChatVehicleSearch {
         if (!missing.isEmpty()) {
             var asking = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission, missing.get(0));
             String ask = question(missing.get(0), active);
-            if (pastPickup != null)
+            String problem = missing.get(0).endsWith("Date") ? dateProblem(message) : null;
+            if (problem != null) ask = problem + ask;
+            else if (pastPickup != null)
                 ask = "Ngày nhận " + LocalDate.parse(pastPickup).format(VN_DATE) + " đã qua; ngày nhận xe phải từ hôm nay ("
                     + today.format(VN_DATE) + ") trở đi. " + ask;
             return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), List.of());
@@ -219,6 +221,26 @@ public class ChatVehicleSearch {
             + " đến " + LocalDate.parse(returnDate).format(VN_DATE) + " (" + cards.get(0).rentalDays() + " ngày). "
             + "Tổng tiền đã gồm phí tuyến; kết quả chưa giữ chỗ, giá và lịch được kiểm tra lại khi bạn đặt.";
         return new Result("SEARCH_VEHICLES", reply, merged, List.of(), cards);
+    }
+
+    /**
+     * P4-M4.4-F2: why a date the customer wrote could not be read, or null. The year is never guessed and a day that
+     * is not on the calendar is never moved to a nearby one.
+     */
+    static String dateProblem(String message) {
+        if (CriteriaResolver.hasInvalidFullDate(message)) return "Ngày bạn ghi không có trên lịch. ";
+        if (CriteriaResolver.hasDateWithoutYear(message)) return "Ngày bạn ghi chưa có năm. ";
+        return null;
+    }
+
+    /**
+     * P4-M4.4-F2: the backend asked for a date and the message tries to give one it cannot read (no year, or not on
+     * the calendar). The chat then stays in the search and explains, without a model call.
+     */
+    public boolean unreadDateAnswer(String message, Session session, List<RentalBranchCatalog.Item> active) {
+        if (session == null) return false;
+        String asked = sanitize(session, ids(active)).askedField();
+        return ("pickupDate".equals(asked) || "returnDate".equals(asked)) && dateProblem(message) != null;
     }
 
     private static <T> T pick(T current, T earlier, boolean undecidedNow) {

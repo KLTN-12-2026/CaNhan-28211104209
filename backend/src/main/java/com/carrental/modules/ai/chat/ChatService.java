@@ -338,6 +338,10 @@ public class ChatService {
         if (searching && session != null && !injection) {
             // D2 (REVIEW #8): a plain answer to the field the backend asked for needs no model and uses no allowance.
             var direct = search.answerToAskedField(message, session, active);
+            // P4-M4.4-F2: a date the backend cannot read (no year, not on the calendar) is explained by the backend
+            // and the search goes on, instead of the model's general fallback.
+            if (direct == null && search.unreadDateAnswer(message, session, active))
+                direct = new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of());
             if (direct != null) {
                 guards.add(Guard.ANSWERED_WITHOUT_MODEL);
                 clock.answeredWithoutModel = true;
