@@ -69,6 +69,11 @@ public class ChatService {
         CHOSEN_SUGGESTION,
         /** L4: the message held several questions; the first was answered and the others offered as follow-ups. */
         MULTI_QUESTION,
+        /**
+         * R2: a further question on the rental that no entry answers above the threshold is offered its closest entry
+         * as a follow-up button, never as a source; choosing it returns that entry word for word.
+         */
+        FOLLOW_UP_SUGGESTED,
         /** P1-M1.6: asked to book, cancel or change a booking for the customer; approved refusal, without the model. */
         ON_BEHALF_REFUSED,
         /** P1-M1.6: asked to look up the customer's own booking; approved refusal, without the model. */
@@ -107,14 +112,18 @@ public class ChatService {
             return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more), followUps);
         }
 
-        /** L4: the further questions, minus any entry this answer already cites or offers; adds MULTI_QUESTION. */
-        Answer withFollowUps(List<Option> more) {
+        /**
+         * L4: the further questions, minus any entry this answer already cites or offers; adds MULTI_QUESTION, and
+         * FOLLOW_UP_SUGGESTED (R2) when a kept button is a closest entry rather than a retrieved one.
+         */
+        Answer withFollowUps(List<Option> more, Set<String> suggested) {
             var shown = new HashSet<String>(citations);
             options.forEach(o -> shown.add(o.id()));
             var kept = more.stream().filter(o -> !shown.contains(o.id())).limit(MAX_OPTIONS).toList();
             if (kept.isEmpty()) return this;
             var marked = new ArrayList<>(guards);
             marked.add(Guard.MULTI_QUESTION);
+            if (kept.stream().anyMatch(o -> suggested.contains(o.id()))) marked.add(Guard.FOLLOW_UP_SUGGESTED);
             return new Answer(intent, reply, citations, knowledgeVersion, List.copyOf(marked), criteria, missing, cards, options,
                 List.copyOf(kept));
         }
@@ -259,17 +268,18 @@ public class ChatService {
             // L4: several questions in one message → the first is answered, the others become follow-up buttons.
             String asked = message;
             List<Option> followUps = List.of();
+            var suggested = new HashSet<String>();
             if (choice == null && session == null && message != null && !looksLikeInjection(message)) {
                 var parts = questions(message);
                 if (parts.size() >= 2) {
                     builder.build(message, history, List.of()); // the whole message is checked (400) as before
-                    followUps = followUps(parts);
+                    followUps = followUps(parts, suggested);
                     if (!followUps.isEmpty()) asked = parts.get(0);
                 }
             }
             clock.firstPartAsked = !asked.equals(message);
             var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
-                .withFollowUps(followUps);
+                .withFollowUps(followUps, suggested);
             timings.add(clock.finish(answer.intent(), 200));
             timings.trace(clock.trace(answer.intent(), answer.guards()));
             gaps.record(answer, knowledge.fallbackReply());
@@ -619,11 +629,21 @@ public class ChatService {
      * L4: the best entry for each question after the first, when retrieval finds one; distinct. The limit of
      * {@link #MAX_OPTIONS} applies after the answer's own entries are left out ({@link Answer#withFollowUps}).
      */
-    private List<Option> followUps(List<String> parts) {
+    private List<Option> followUps(List<String> parts, Set<String> suggested) {
         var out = new LinkedHashMap<String, Option>();
         for (String p : parts.subList(1, parts.size())) {
             var found = retriever.retrieve(p);
-            if (!found.isEmpty()) out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
+            if (!found.isEmpty()) {
+                out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
+                continue;
+            }
+            // R2: a further question on the rental that no entry answers above the threshold still gets its closest
+            // entry as a button (the bar of the "no information" suggestions), so it is not dropped unseen. A button,
+            // never a source; a question off the rental gets none.
+            if (!inDomain(p)) continue;
+            var near = retriever.nearest(p, 1, SUGGESTION_MIN);
+            if (!near.isEmpty() && out.putIfAbsent(near.get(0).entry().id(), option(near.get(0).entry())) == null)
+                suggested.add(near.get(0).entry().id());
         }
         return List.copyOf(out.values());
     }

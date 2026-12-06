@@ -44,7 +44,9 @@ Ngoài phiên tìm xe (không gửi `criteria`) và khi không có dấu hiệu 
 
 Ngoài phiên tìm xe, khi không có `choice` và không có dấu hiệu chèn lệnh, tin nhắn được tách sau mỗi dấu `?` (câu bối cảnh trước dấu `?` đi cùng câu hỏi đó; “và”, dấu phẩy, xuống dòng không tách). Một phần chỉ tính là câu hỏi khi không chỉ là lời chào/từ đệm và có ít nhất 2 từ nội dung. Có từ 2 câu hỏi trở lên:
 - Cả tin nhắn vẫn được kiểm như trước (rỗng, quá 500 ký tự, có email/số điện thoại/số giấy tờ ở bất kỳ câu nào → 400).
-- Mỗi câu sau câu đầu lấy mục kiến thức phù hợp nhất (nếu có) làm `followUps`. Không câu nào có mục → xử lý cả tin nhắn như trước.
+- Mỗi câu sau câu đầu lấy mục kiến thức phù hợp nhất (nếu có) làm `followUps`.
+- Câu sau không có mục nào đạt ngưỡng truy xuất nhưng thuộc chủ đề thuê xe (có từ như xe, thuê, đơn thuê, nhận/trả xe…) → lấy **mục gần nhất** (điểm từ 0,1, cùng mức với gợi ý của câu "chưa có thông tin") làm nút. Mục này chỉ là gợi ý, không dùng làm căn cứ trả lời. Câu ngoài chủ đề không có nút.
+- Không câu nào có nút → xử lý cả tin nhắn như trước.
 - Có `followUps`: chỉ câu đầu được xử lý (hỏi lại, truy xuất, model — vẫn một lời gọi model và tính một lượt như câu thường). Bấm một nút gửi `choice` như gợi ý: nguyên văn mục, không gọi model, không trừ lượt.
 
 ## Tìm xe trong trò chuyện
