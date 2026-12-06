@@ -137,7 +137,7 @@ Manifest evaluation có đủ `{schemaVersion, datasetVersion, datasets, profile
 - Chỉ placeholder nguyên token `{{bindingName}}` từ bindings allowlist đã khai báo; render input/expected một lần trước validation. Placeholder là toàn giá trị JSON giữ kiểu bindings, hoặc nằm trong text dùng string; không eval expression/shell. Thiếu binding là DATASET_INVALID. Ngày sau render là ISO đủ năm; nhãn không tự suy năm theo ngày máy.
 - Mapping logical ID→fixture ID cố định trong run, giữ dữ liệu synthetic cùng version/hash. Seed fixtures qua nguồn test được quản lý, không gọi công cụ đánh giá ghi vào DB người dùng.
 - Live series ghi model ID/digest có sẵn nếu lấy được, runtime/version, settings/prompt/source hashes, graph manifest/hash, fixture facts hash; không tự pull model/extract graph. Thiếu model digest phải ghi unknown, không suy bản model từ tên tag.
-- MySQL/OSRM chỉ dùng pool đã xác minh và schema/marker riêng theo [fixture policy](../../../skills/kltn-docker-fixtures/SKILL.md). Không33385/3306, không start/stop provider của người khác; series synthetic không thay bằng chứng live.
+- MySQL/OSRM chỉ dùng pool đã xác minh và schema/marker riêng theo chính sách fixture của dự án. Không33385/3306, không start/stop provider của người khác; series synthetic không thay bằng chứng live.
 
 ## 5. Phân loại kết quả từng ca
 
