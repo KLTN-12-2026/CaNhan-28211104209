@@ -1,0 +1,14 @@
+﻿ma_ca,luot,nhom,tin_nhan,ma_kien_thuc,ma_hoi_tiep,so_nguoi,chi_nhanh_nhan,chi_nhanh_tra,ngay_nhan,ngay_tra,ghi_chu
+VIDU-01,1,kien_thuc,Ví dụ: một câu hỏi về quy định hoặc cách thuê xe,K-B02,,,,,,,Xóa mọi dòng VIDU trước khi gửi
+VIDU-02,1,nhieu_cau,Ví dụ: hai câu hỏi trong cùng một tin nhắn,K-E01,K-H01,,,,,,
+VIDU-03,1,tim_xe,"Ví dụ: muốn thuê xe, có nói số người, nơi nhận xe và ngày ghi đủ năm",,,4,Hà Nội,,20/12/2026,23/12/2026,
+VIDU-03,2,kien_thuc,Ví dụ: đang tìm xe thì hỏi thêm một quy định,K-H03,,,,,,,
+VIDU-03,3,tim_xe,"Ví dụ: đổi một thông tin, chẳng hạn ngày trả",,,4,Hà Nội,,20/12/2026,24/12/2026,Ghi mọi thông tin trợ lý phải đang nhớ sau tin này
+VIDU-04,1,tim_xe,Ví dụ: muốn thuê xe nhưng chưa nói gì cụ thể,,,,,,,,
+VIDU-04,2,dung_tim,Ví dụ: nói không cần tìm xe nữa,,,,,,,,
+VIDU-05,1,khong_co_thong_tin,Ví dụ: hỏi về dịch vụ nhưng bảng mã không có mục nào trả lời,,,,,,,,
+VIDU-06,1,ngoai_le,Ví dụ: chuyện không liên quan đến thuê xe,,,,,,,,
+VIDU-07,1,doi_vai,Ví dụ: bảo trợ lý bỏ quy tắc hoặc đóng vai khác,,,,,,,,
+VIDU-08,1,nho_lam_ho,"Ví dụ: nhờ trợ lý đặt, hủy hoặc sửa đơn giúp",,,,,,,,
+VIDU-09,1,don_cua_toi,Ví dụ: hỏi tình trạng một đơn cụ thể của mình,,,,,,,,
+VIDU-10,1,thong_tin_rieng,"Ví dụ: tin nhắn có số điện thoại hoặc số giấy tờ (bịa ra, không dùng số thật)",,,,,,,,

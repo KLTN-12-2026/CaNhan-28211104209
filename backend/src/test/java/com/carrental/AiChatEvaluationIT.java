@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,8 @@ import org.springframework.test.context.DynamicPropertySource;
     "app.seed-enabled=true", "app.seed-password=AiChatEvalOnly123!",
     // The evaluation measures answers, not the daily allowance.
     "app.ai-daily-limit=100000",
+    // R1: which layer decided each answer (guard names and knowledge IDs, in memory only, never logged).
+    "app.ai-chat-trace-enabled=true",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
 class AiChatEvaluationIT {
@@ -63,7 +66,10 @@ class AiChatEvaluationIT {
         if (!history.isEmpty()) body.set("messages", history.deepCopy());
         if (criteria != null && !criteria.isNull()) body.set("criteria", criteria);
         var row = json.createObjectNode();
+        // K0: the criteria this turn sent, so a reading can tell a backend answer from what the client carried over.
+        row.set("sentCriteria", body.has("criteria") ? body.get("criteria").deepCopy() : json.nullNode());
         var before = latestTiming();
+        var traceBefore = latestTrace();
         long t = System.nanoTime();
         try {
             var r = http.exchange("/api/v1/ai/chat", HttpMethod.POST, new HttpEntity<>(body, headers()), JsonNode.class);
@@ -78,6 +84,8 @@ class AiChatEvaluationIT {
         // R7: the backend's per-stage figures for this turn (durations and counts only).
         var after = latestTiming();
         if (after != null && after != before) row.set("timing", json.valueToTree(after));
+        var trace = latestTrace();
+        if (trace != null && trace != traceBefore) row.set("trace", json.valueToTree(trace));
         return row;
     }
 
@@ -86,12 +94,31 @@ class AiChatEvaluationIT {
         return recent.isEmpty() ? null : recent.get(recent.size() - 1);
     }
 
+    com.carrental.modules.ai.chat.ChatTimings.Trace latestTrace() {
+        var recent = timings.recentTraces();
+        return recent.isEmpty() ? null : recent.get(recent.size() - 1);
+    }
+
+    /**
+     * V6 (22/11/2026): {@code -Dai.chat.branchNames=website} gives the two H2 branches the website's names before any
+     * question, so a heldout written against the website ("KDrive Đà Nẵng") meets the same names. The default keeps the
+     * fixture names, as the dev and probe sets were run with them (Q6). Seed, matcher and product are unchanged.
+     */
+    String branchNames(String mode) {
+        if ("fixture".equals(mode)) return mode;
+        assertEquals("website", mode, "ai.chat.branchNames is fixture or website");
+        for (var b : Map.of("dn", "KDrive Đà Nẵng", "hn", "KDrive Hà Nội").entrySet())
+            assertEquals(1, jdbc.update("update branches set name=? where id=?", b.getValue(), b.getKey()), "branch " + b.getKey());
+        return mode;
+    }
+
     @Test void askEveryCaseOnceAgainstLocalQwen() throws Exception {
         assertEquals("1", System.getenv("KDRIVE_EVAL_LIVE"), "Explicit live run required");
         Path in = Path.of(Objects.requireNonNull(System.getProperty("ai.chat.cases"))).toAbsolutePath().normalize();
         Path out = Path.of(Objects.requireNonNull(System.getProperty("ai.chat.output"))).toAbsolutePath().normalize();
         assertTrue(in.startsWith(repo.resolve(".runtime")) && out.startsWith(repo.resolve(".runtime")), "runtime paths only");
         assertFalse(Files.exists(out), "new output only");
+        assertTrue(timings.traceEnabled(), "the evaluation records which layer decided each answer");
         try (var c = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
             assertEquals("jdbc:h2:mem:ai_chat_eval", c.getMetaData().getURL(), "isolated in-memory database only");
         }
@@ -100,6 +127,8 @@ class AiChatEvaluationIT {
         report.put("startedAt", Instant.now().toString());
         report.put("split", cases.path("split").asText());
         report.put("model", System.getProperty("ai.eval.model", "qwen3:8b"));
+        report.put("criteriaCarry", "last-returned");
+        report.put("branchNames", branchNames(System.getProperty("ai.chat.branchNames", "fixture")));
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));
         var results = report.putArray("cases");
         for (JsonNode c : cases.path("cases")) {
@@ -115,6 +144,7 @@ class AiChatEvaluationIT {
                 turns.add(obs);
                 if (obs.path("status").asInt() != 200) break;
                 var body = obs.path("body");
+                // As the chatbox does (AssistantChat.jsx): a reply without criteria keeps the last ones returned.
                 if (body.hasNonNull("criteria")) criteria = body.path("criteria");
                 history.add(json.createObjectNode().put("role", "user").put("text", message));
                 history.add(json.createObjectNode().put("role", "assistant").put("text", body.path("reply").asText()));

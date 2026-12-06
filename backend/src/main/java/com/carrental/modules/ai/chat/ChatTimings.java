@@ -2,8 +2,11 @@ package com.carrental.modules.ai.chat;
 
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -24,7 +27,46 @@ public class ChatTimings {
                          Long branchesMs, int branchReads, Long modelMs, QwenChatModel.Usage usage, Long searchMs,
                          long totalMs) {}
 
+    /**
+     * R1 (AI-LIVE-DIAG): which layer decided one answer, for the evaluation runner only. Off unless
+     * {@code app.ai-chat-trace-enabled=true}; kept in memory, never logged. Guard names, the model's own intent and
+     * knowledge IDs, the IDs offered in the prompt and whether the first of several questions was asked; never the
+     * question, the reply or who asked. An ID the model gave that is not shaped like one is {@value #INVALID_ID}.
+     */
+    public record Trace(String intent, List<String> guards, String draftIntent, List<String> draftCitations,
+                        List<String> passageIds, String asked) {}
+
+    static final String INVALID_ID = "INVALID";
+    private static final Pattern KNOWLEDGE_ID = Pattern.compile("K-[A-Z]\\d{2}");
+    private static final java.util.Set<String> INTENTS = java.util.Set.of("ANSWER", "SEARCH_VEHICLES", "ASK_MISSING",
+        "OUT_OF_SCOPE", "CLARIFY");
+
     private final ArrayDeque<Timing> recent = new ArrayDeque<>();
+    private final ArrayDeque<Trace> traces = new ArrayDeque<>();
+    private final boolean traceEnabled;
+
+    public ChatTimings() { this(false); }
+
+    @Autowired
+    public ChatTimings(@Value("${app.ai-chat-trace-enabled:false}") boolean traceEnabled) {
+        this.traceEnabled = traceEnabled;
+    }
+
+    public boolean traceEnabled() { return traceEnabled; }
+
+    /** Kept only when tracing is on; nothing of it reaches the log. */
+    void trace(Trace t) {
+        if (!traceEnabled) return;
+        synchronized (traces) {
+            if (traces.size() == KEPT) traces.removeFirst();
+            traces.addLast(t);
+        }
+    }
+
+    /** Oldest first; empty unless tracing is on. */
+    public List<Trace> recentTraces() {
+        synchronized (traces) { return List.copyOf(traces); }
+    }
 
     public void add(Timing t) {
         synchronized (recent) {
@@ -57,8 +99,25 @@ public class ChatTimings {
         Long searchNanos;
         boolean modelCalled;
         boolean answeredWithoutModel;
+        /** R1: the model's own label and IDs before any check, the IDs offered in the prompt, the question asked. */
+        String draftIntent;
+        List<String> draftCitations = List.of();
+        List<String> passageIds = List.of();
+        boolean firstPartAsked;
 
         static long since(long start) { return System.nanoTime() - start; }
+
+        void drafted(String intent, List<String> citations) {
+            draftIntent = intent == null ? null : INTENTS.contains(intent) ? intent : INVALID_ID;
+            draftCitations = citations == null ? List.of() : citations.stream().map(Clock::id).toList();
+        }
+
+        Trace trace(String intent, List<? extends Enum<?>> guards) {
+            return new Trace(intent, guards.stream().map(Enum::name).toList(), draftIntent, draftCitations, passageIds,
+                firstPartAsked ? "part1" : "full");
+        }
+
+        private static String id(String s) { return s != null && KNOWLEDGE_ID.matcher(s).matches() ? s : INVALID_ID; }
 
         Timing finish(String intent, int status) {
             return new Timing(intent, status, modelCalled, answeredWithoutModel, ms(retrieveNanos), ms(branchesNanos),

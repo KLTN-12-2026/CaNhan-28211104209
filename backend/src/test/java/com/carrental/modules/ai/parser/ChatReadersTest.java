@@ -122,4 +122,92 @@ class ChatReadersTest {
                 "Giúp mình với"))
             assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
     }
+
+    /** CHAT-ROUTING K4: how-to questions (L6), yes/no service questions (L5) and stopping the search (L7). */
+    @Test
+    void howToServiceQuestionsAndStoppingAreRead() {
+        // L6 (Q1): asking how something is done is not asking for it to be done.
+        for (String how : List.of("Giải thích cách hủy giúp mình.", "Hướng dẫn mình đặt xe giúp với",
+                "Chỉ mình cách đổi lịch đơn giúp nhé", "Thủ tục hủy đơn thế nào, giúp mình với"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(how), how);
+        for (String act : List.of("Hủy hộ tôi đơn này.", "Đặt xe giúp tôi luôn đi.", "giúp mình hủy đơn với"))
+            assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        // L5 (Q2): a yes/no question about a service, even with a date; asking whether there is a vehicle is a search.
+        for (String service : List.of("Ngày 03/12/2026 bên mình có cho thuê xe theo giờ không?", "Có giao xe tận nơi không ạ",
+                "Xe có bảo hiểm vào ngày 04/12/2026 không?")) {
+            assertTrue(CriteriaResolver.asksAboutService(service), service);
+            assertFalse(CriteriaResolver.asksForVehicles(service) || CriteriaResolver.wantsVehicle(service), service);
+        }
+        for (String search : List.of("Có xe 7 chỗ ngày 05/12/2026 không?", "Có còn xe số tự động không",
+                "Có loại xe nào 7 chỗ không", "Tôi cần xe 7 chỗ ngày 05/12/2026"))
+            assertFalse(CriteriaResolver.asksAboutService(search), search);
+        assertTrue(CriteriaResolver.wantsVehicle("Có xe 7 chỗ ngày 05/12/2026 không?"));
+        // L7 (Q5): stopping the search; changing a criterion is not stopping.
+        for (String stop : List.of("Tôi không cần xe ngày 05/12/2026 nữa.", "Không tìm nữa, tôi chỉ muốn đọc quy định hủy.",
+                "thôi không tìm xe nữa", "Dừng tìm giúp mình", "Ngừng tìm kiếm nhé", "khỏi tìm nhé", "Mình không cần ô tô nữa")) {
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+            assertFalse(CriteriaResolver.asksForVehicles(stop) || CriteriaResolver.wantsVehicle(stop), stop);
+        }
+        for (String change : List.of("Không cần số tự động nữa", "Không cần xe 7 chỗ nữa, 4 chỗ thôi", "Đừng tìm xe số sàn",
+                "Tôi cần xe 7 chỗ", "Tìm xe cho 4 người"))
+            assertFalse(CriteriaResolver.stopsSearch(change), change);
+        // L6: a how-to request counts as a question during a search.
+        assertTrue(CriteriaResolver.asksAQuestion("Giải thích cách hủy giúp mình."));
+        assertFalse(CriteriaResolver.asksAQuestion("OK, tiếp tục giúp mình"));
+    }
+
+    /** CHAT-ROUTING L10 (Q8): a plain answer to the asked field, told apart from questions, negations and other topics. */
+    @Test
+    void aPlainAnswerIsToldFromQuestionsNegationsAndOtherTopics() {
+        for (String plain : List.of("Tôi trả xe ngày 02/12/2026.", "Hà Nội", "4 người", "3 triệu", "02/12/2026",
+                "từ 01/12/2026 đến 05/12/2026", "Đúng rồi, trả ngày 02/12/2026", "Mình nhận ở KDrive Đà Nẵng nhé"))
+            assertTrue(CriteriaResolver.plainAnswer(plain), plain);
+        for (String not : List.of("Ngày 03/12/2026 bên mình có cho thuê xe theo giờ không?", "Xe có bảo hiểm vào ngày 04/12/2026 không",
+                "Thời tiết Đà Nẵng ngày 25/12/2026 thế nào", "Thời tiết Huế ngày 25/12/2026", "Tôi muốn bán chiếc xe 7 chỗ vào ngày 02/12/2026.",
+                "Không phải ngày 02/12/2026", "ko trả ngày 02/12/2026", "Đơn của tôi ngày 02/12/2026 đã duyệt chưa",
+                "Phí trả muộn ngày 02/12/2026 bao nhiêu", "Hướng dẫn trả xe ngày 02/12/2026"))
+            assertFalse(CriteriaResolver.plainAnswer(not), not);
+        assertTrue(CriteriaResolver.offTopic("Thời tiết Huế ngày 25/12/2026"));
+        assertFalse(CriteriaResolver.offTopic("Tôi trả xe ngày 02/12/2026."));
+        assertTrue(CriteriaResolver.mentionsPickup("Tôi cần xe cho 3 người, khởi hành 29/11/2026."));
+        assertTrue(CriteriaResolver.mentionsReturn("Tôi trả xe ngày 02/12/2026."));
+        assertFalse(CriteriaResolver.mentionsPickup("Tôi trả xe ngày 02/12/2026."));
+    }
+
+    /** CHAT-ROUTING L12: which fields the customer's text speaks of this turn. */
+    @Test
+    void aFieldIsTouchedOnlyWhenTheTextSpeaksOfIt() {
+        String newPickupDay = "Mình đổi ngày nhận sang 28/11/2026 nhé.";
+        assertTrue(CriteriaResolver.touches(newPickupDay, "pickupDate", false));
+        assertFalse(CriteriaResolver.touches(newPickupDay, "returnDate", false), "only the pickup day is spoken of");
+        assertFalse(CriteriaResolver.touches(newPickupDay, "passengers", false));
+        assertFalse(CriteriaResolver.touches(newPickupDay, "budgetVndTotal", false));
+        assertFalse(CriteriaResolver.touches(newPickupDay, "pickupBranchName", false));
+
+        String place = "Tôi định lấy xe tại Hà Nội.";
+        assertTrue(CriteriaResolver.touches(place, "pickupBranchName", true));
+        assertFalse(CriteriaResolver.touches(place, "returnBranchName", true), "lấy xe is the pickup end");
+        assertFalse(CriteriaResolver.touches(place, "passengers", true));
+        assertFalse(CriteriaResolver.touches(place, "pickupDate", true));
+
+        for (String people : List.of("Mình chưa chắc đi mấy người.", "Nhóm mình có 5 người lớn.", "Cả nhà đi, chưa biết mấy chỗ",
+                "Thêm 2 em bé nữa", "Xe 7 chỗ nhé"))
+            assertTrue(CriteriaResolver.touches(people, "passengers", false), people);
+        for (String money : List.of("Ngân sách chưa rõ", "Tầm 3 triệu", "Khoảng 800k thôi", "Giá bao nhiêu cũng được"))
+            assertTrue(CriteriaResolver.touches(money, "budgetVndTotal", false), money);
+        assertFalse(CriteriaResolver.touches("Gia đình mình đi", "budgetVndTotal", false), "gia đình is not a price");
+        assertTrue(CriteriaResolver.touches("Gia đình mình đi", "passengers", false));
+
+        String returnDay = "Ngày trả mình chưa chốt";
+        assertTrue(CriteriaResolver.touches(returnDay, "returnDate", false));
+        assertFalse(CriteriaResolver.touches(returnDay, "pickupDate", false));
+        String bothDays = "Lịch đi chưa chắc";
+        assertTrue(CriteriaResolver.touches(bothDays, "pickupDate", false));
+        assertTrue(CriteriaResolver.touches(bothDays, "returnDate", false));
+        assertTrue(CriteriaResolver.touches("Chi nhánh nào cũng được", "returnBranchName", false));
+        assertTrue(CriteriaResolver.touches("Đà Nẵng hay Hà Nội mình chưa biết", "pickupBranchName", true), "a branch name");
+        assertFalse(CriteriaResolver.touches("Đà Nẵng hay Hà Nội mình chưa biết", "pickupBranchName", false));
+        assertFalse(CriteriaResolver.touches("Ok bạn", "passengers", false));
+        assertFalse(CriteriaResolver.touches(null, "passengers", false));
+    }
 }

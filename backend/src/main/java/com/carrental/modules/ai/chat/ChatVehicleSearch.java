@@ -83,6 +83,11 @@ public class ChatVehicleSearch {
      * at least one criterion the backend can read itself, or a search is already under way.
      */
     public boolean searchRequested(String message, Session session, List<RentalBranchCatalog.Item> active) {
+        // CHAT-ROUTING K4: a yes/no question about a service (L5) or stopping the search (L7) is never a search turn,
+        // whatever date it carries or search is under way.
+        // L10: nor is a question about the weather ("Thời tiết Đà Nẵng ngày 25/12/2026 thế nào?").
+        if (CriteriaResolver.asksAboutService(message) || CriteriaResolver.stopsSearch(message)
+            || CriteriaResolver.offTopic(message)) return false;
         return CriteriaResolver.asksForVehicles(message) || resolver.statesCriterion(message, active)
             || (session != null && sanitize(session, ids(active)).active());
     }
@@ -107,6 +112,32 @@ public class ChatVehicleSearch {
             c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
     }
 
+    /**
+     * K3 (Q4): the criteria the client sent, re-checked, to return with a reply that is not part of the search (an
+     * answer, a refusal, a question back), so the search goes on afterwards. Null when nothing usable is left.
+     */
+    public Session kept(Session session, List<RentalBranchCatalog.Item> active) {
+        if (session == null) return null;
+        var s = sanitize(session, ids(active));
+        return s.active() ? s : null;
+    }
+
+    /**
+     * K3 (L4): the search is under way only because of the earlier criteria, and this message is a question that
+     * neither asks for a vehicle nor states a criterion ("cọc giữ chỗ tính thế nào?"); it is not a search turn.
+     */
+    public boolean questionDuringSearch(String message, List<RentalBranchCatalog.Item> active) {
+        return CriteriaResolver.asksAQuestion(message) && !CriteriaResolver.asksForVehicles(message)
+            && !CriteriaResolver.wantsVehicle(message) && !resolver.statesCriterion(message, active);
+    }
+
+    /** CHAT-ROUTING K4-L7: the reply that ends a search; the empty criteria tell the client to drop its own. */
+    static final Session STOPPED = new Session(null, null, null, null, null, null, null, null);
+    static final String STOPPED_REPLY = "Mình đã dừng tìm xe và bỏ các tiêu chí đã ghi. Khi cần, bạn cứ nhắn ngày, "
+        + "chi nhánh và số người để tìm lại; nếu muốn hỏi thể lệ, bạn gửi câu hỏi nhé.";
+    static final String STOPPED_REPLY_WITH_OPTIONS = "Mình đã dừng tìm xe và bỏ các tiêu chí đã ghi. Khi cần, bạn cứ nhắn "
+        + "ngày, chi nhánh và số người để tìm lại; nếu muốn hỏi thể lệ, bạn chọn một mục dưới đây hoặc gửi câu hỏi nhé.";
+
     /** "Xe tôi đặt hôm qua…": a question about the customer's own booking, which the assistant cannot read. */
     public boolean asksAboutOwnBooking(String message) { return CriteriaResolver.asksAboutOwnBooking(message); }
 
@@ -120,7 +151,13 @@ public class ChatVehicleSearch {
         var base = sanitize(session, ids(active));
         String asked = base.askedField();
         if (asked == null) return null;
+        // CHAT-ROUTING L10 (Q8): only a plain answer skips the model; a question, a negation or another topic with a
+        // date ("Thời tiết Đà Nẵng ngày 25/12/2026 thế nào?") goes to the model like any message.
+        if (!CriteriaResolver.plainAnswer(message)) return null;
         var dates = CriteriaResolver.fullDates(message);
+        // L10: one date the message ties to the other day ("khởi hành 29/11/2026" while the return day is asked).
+        if (dates.size() == 1 && ("returnDate".equals(asked) && CriteriaResolver.mentionsPickup(message)
+                || "pickupDate".equals(asked) && CriteriaResolver.mentionsReturn(message))) return null;
         String start = null, end = null;
         if (dates.size() >= 2) { start = dates.get(0); end = dates.get(1); }
         else if (dates.size() == 1) {
@@ -148,6 +185,38 @@ public class ChatVehicleSearch {
         return answered ? drafted : null;
     }
 
+    /**
+     * CHAT-ROUTING L13: inside a search, a message that only revises the trip ("Đổi ngày nhận sang 02/12/2026 nhé")
+     * gives these criteria, read from the text alone, so the search goes on when the model refused it. Null when there
+     * is no search under way, the message is not a plain revision (a question, a negation, another topic, a stop) or
+     * it states nothing the backend can place: a single day or branch with no pickup or return word is not guessed.
+     */
+    public QwenChatModel.Criteria revisionInSearch(String message, Session session, List<RentalBranchCatalog.Item> active) {
+        if (session == null) return null;
+        var base = sanitize(session, ids(active));
+        if (!base.active() || !CriteriaResolver.plainAnswer(message) || CriteriaResolver.stopsSearch(message)) return null;
+        boolean pickup = CriteriaResolver.speaksOfPickup(message), back = CriteriaResolver.speaksOfReturn(message);
+        var dates = CriteriaResolver.fullDates(message);
+        String start = null, end = null;
+        if (dates.size() == 2) { start = dates.get(0); end = dates.get(1); }
+        else if (dates.size() == 1 && pickup != back) {
+            if (pickup) start = dates.get(0);
+            else end = dates.get(0);
+        }
+        var names = resolver.mentioned(message, active).names();
+        String pickupName = null, returnName = null;
+        if (names.size() == 1) {
+            if (pickup) pickupName = names.get(0);
+            if (back) returnName = names.get(0);
+        }
+        var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
+            CriteriaResolver.statedPassengers(message, false), CriteriaResolver.statedBudget(message, true), null, List.of());
+        var d = resolve(message, drafted, base, active);
+        boolean placed = d.pickupDate() != null || d.returnDate() != null || d.pickupBranchId() != null
+            || d.returnBranchId() != null || d.passengers() != null || d.budgetVndTotal() != null;
+        return placed ? drafted : null;
+    }
+
     private static List<String> ids(List<RentalBranchCatalog.Item> active) {
         return active.stream().map(RentalBranchCatalog.Item::id).toList();
     }
@@ -172,12 +241,20 @@ public class ChatVehicleSearch {
         var base = sanitize(session, ids(active));
         var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
         var resolved = resolve(message, c, base, active);
-        var undecided = c.unresolvedFields();
+        // CHAT-ROUTING L12: the model leaving a field undecided clears an earlier value only when the customer's text
+        // speaks of that field this turn; "Mình đổi ngày nhận sang 28/11/2026 nhé" keeps the party size already given.
+        boolean named = !resolver.mentioned(message, active).names().isEmpty();
+        var undecided = c.unresolvedFields().stream()
+            .filter(f -> CriteriaResolver.touches(message, f, named)).toList();
 
         String pickupDate = pick(resolved.pickupDate(), base.pickupDate(), undecided.contains("pickupDate"));
         String returnDate = pick(resolved.returnDate(), base.returnDate(), undecided.contains("returnDate"));
         String pickupBranch = pick(resolved.pickupBranchId(), base.pickupBranchId(), undecided.contains("pickupBranchName"));
         String returnBranch = pick(resolved.returnBranchId(), base.returnBranchId(), undecided.contains("returnBranchName"));
+        // L15: "thuê xe ở đà nẵng ngày 22/12/2026" names one branch with no end; the model may leave both ends empty.
+        // With no branch yet in the search, the backend takes it as the pickup branch and still asks for the return.
+        if (pickupBranch == null && returnBranch == null && base.pickupBranchId() == null && base.returnBranchId() == null)
+            pickupBranch = resolver.barePlace(message, active);
         Integer passengers = pick(resolved.passengers(), base.passengers(), undecided.contains("passengers"));
         Long budget = pick(resolved.budgetVndTotal(), base.budgetVndTotal(), undecided.contains("budgetVndTotal"));
         // REVIEW #7: "loại số nào cũng được" drops an earlier preference; not mentioning the gearbox keeps it.

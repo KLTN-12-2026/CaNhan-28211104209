@@ -155,8 +155,9 @@ class ChatClarifyTest {
             assertFalse(ChatService.ambiguous(q, RETRIEVER.retrieve(q)), q);
         // Inside a vehicle search the same short words answer the search, so the model (and D2) handle them.
         modelAnswers("x", "K-E01");
+        // K4 (Q5): criteria with every field empty mean "search stopped", so the search here has a day in it.
         var inSearch = service.answer(renter, "Hủy đơn?", List.of(),
-            new ChatVehicleSearch.Session(null, null, null, null, null, null, null, null), deadline());
+            new ChatVehicleSearch.Session("2026-12-01", null, null, null, null, null, null, null), deadline());
         assertEquals("ANSWER", inSearch.intent());
         assertEquals(1, modelCalls.get());
         assertEquals(5, remaining());

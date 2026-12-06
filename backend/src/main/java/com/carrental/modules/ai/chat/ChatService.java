@@ -49,6 +49,14 @@ public class ChatService {
         ANSWERED_WITHOUT_MODEL,
         /** The model chose a vehicle search the customer did not ask for; answered without searching (REVIEW #5). */
         SEARCH_NOT_REQUESTED,
+        /** K3 (L4): a question during a search that asks for no vehicle and states no criterion; not a search turn. */
+        QUESTION_DURING_SEARCH,
+        /** K4 (L7, Q5): the customer stopped the search; criteria cleared, answered without the model and without quota. */
+        SEARCH_STOPPED,
+        /** K4 (L6, Q1): the model refused a how-to question as an on-behalf request; "no information" with suggestions. */
+        HOW_TO_NOT_ON_BEHALF,
+        /** CHAT-ROUTING L14: the model refused a how-to question as a look at the customer's own booking; "no information". */
+        HOW_TO_NOT_OWN_BOOKING,
         /** Sample hotline mentioned without its sample label; the label was added. */
         HOTLINE_LABEL_ADDED,
         /** L2: greeting, thanks or filler with no question in it; guided without the model and without quota. */
@@ -61,6 +69,11 @@ public class ChatService {
         CHOSEN_SUGGESTION,
         /** L4: the message held several questions; the first was answered and the others offered as follow-ups. */
         MULTI_QUESTION,
+        /**
+         * R2: a further question on the rental that no entry answers above the threshold is offered its closest entry
+         * as a follow-up button, never as a source; choosing it returns that entry word for word.
+         */
+        FOLLOW_UP_SUGGESTED,
         /** P1-M1.6: asked to book, cancel or change a booking for the customer; approved refusal, without the model. */
         ON_BEHALF_REFUSED,
         /** P1-M1.6: asked to look up the customer's own booking; approved refusal, without the model. */
@@ -99,14 +112,18 @@ public class ChatService {
             return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more), followUps);
         }
 
-        /** L4: the further questions, minus any entry this answer already cites or offers; adds MULTI_QUESTION. */
-        Answer withFollowUps(List<Option> more) {
+        /**
+         * L4: the further questions, minus any entry this answer already cites or offers; adds MULTI_QUESTION, and
+         * FOLLOW_UP_SUGGESTED (R2) when a kept button is a closest entry rather than a retrieved one.
+         */
+        Answer withFollowUps(List<Option> more, Set<String> suggested) {
             var shown = new HashSet<String>(citations);
             options.forEach(o -> shown.add(o.id()));
             var kept = more.stream().filter(o -> !shown.contains(o.id())).limit(MAX_OPTIONS).toList();
             if (kept.isEmpty()) return this;
             var marked = new ArrayList<>(guards);
             marked.add(Guard.MULTI_QUESTION);
+            if (kept.stream().anyMatch(o -> suggested.contains(o.id()))) marked.add(Guard.FOLLOW_UP_SUGGESTED);
             return new Answer(intent, reply, citations, knowledgeVersion, List.copyOf(marked), criteria, missing, cards, options,
                 List.copyOf(kept));
         }
@@ -116,7 +133,9 @@ public class ChatService {
         "\\d[\\d.,]*\\s*(?:%|d\\b|vnd\\b|dong\\b|nghin\\b|ngan\\b|k\\b|trieu\\b|tr\\b)");
     /** Folded words that place a question in the KDrive rental domain. */
     private static final Pattern DOMAIN = Pattern.compile(
-        "\\b(?:xe|thue|kdrive|chuyen di|don thue|chi nhanh|gplx|bang lai|giay phep|coc|hoan tien|huy don|nhan xe|tra xe|"
+        // CHAT-ROUTING K2: "ô tô" is a car (L2); the cancellation rules belong to the rental (L3).
+        "\\b(?:xe|o to|oto|thue|kdrive|chuyen di|don thue|chi nhanh|gplx|bang lai|giay phep|coc|hoan tien|huy don|"
+        + "(?:quy dinh|chinh sach|phi|dieu kien|le phi|cach|thu tuc|quy trinh|huong dan)\\s+huy|nhan xe|tra xe|"
         + "bao hiem|xang|nhien lieu|km|phat nguoi|hop dong|hoa don|su co|tai nan|chia khoa|lai xe|hotline)\\b");
     /** At most this many approved entries make up one policy answer. */
     static final int MAX_ANSWER_ENTRIES = 2;
@@ -125,6 +144,8 @@ public class ChatService {
     static final int MAX_OPTIONS = 3;
     /** L2: a suggestion for "no information" must cover at least this share of the question (retrieval needs 0.2). */
     static final double SUGGESTION_MIN = 0.1;
+    /** K4 (L7): suggestions after the customer stopped a search, from what else the message says. */
+    static final double STOP_SUGGESTION_MIN = 0.05;
     /** L2: a question this short (content syllables) whose two best entries are this close is asked to choose. */
     static final int AMBIGUOUS_MAX_SYLLABLES = 2;
     static final double AMBIGUOUS_RATIO = 0.8;
@@ -241,21 +262,26 @@ public class ChatService {
                           ChatVehicleSearch.Session session, String choice) {
         // R7: every question records where its time went, errors included; no content is recorded.
         var clock = new ChatTimings.Clock();
+        // K4 (Q5): criteria with every field empty are the "search stopped" signal echoed back: no search under way.
+        if (session != null && ChatVehicleSearch.STOPPED.equals(session)) session = null;
         try {
             // L4: several questions in one message → the first is answered, the others become follow-up buttons.
             String asked = message;
             List<Option> followUps = List.of();
+            var suggested = new HashSet<String>();
             if (choice == null && session == null && message != null && !looksLikeInjection(message)) {
                 var parts = questions(message);
                 if (parts.size() >= 2) {
                     builder.build(message, history, List.of()); // the whole message is checked (400) as before
-                    followUps = followUps(parts);
+                    followUps = followUps(parts, suggested);
                     if (!followUps.isEmpty()) asked = parts.get(0);
                 }
             }
+            clock.firstPartAsked = !asked.equals(message);
             var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
-                .withFollowUps(followUps);
+                .withFollowUps(followUps, suggested);
             timings.add(clock.finish(answer.intent(), 200));
+            timings.trace(clock.trace(answer.intent(), answer.guards()));
             gaps.record(answer, knowledge.fallbackReply());
             return answer;
         } catch (DomainException e) {
@@ -279,11 +305,36 @@ public class ChatService {
             answer.criteria(), answer.missing(), answer.cards(), options);
     }
 
+    /**
+     * K3 (Q4): during a search an answer, refusal or question back carries the re-checked criteria the client sent, so
+     * a client that keeps only the criteria of the latest reply does not lose the search. The ACTIVE branches are read
+     * once for this (R7) and reused by the search steps.
+     */
     private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
                            ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock) {
+        List<RentalBranchCatalog.Item> read = null;
+        if (actor != null && search != null && session != null) {
+            long t = System.nanoTime();
+            read = search.activeBranches();
+            clock.branchesNanos = ChatTimings.Clock.since(t);
+            clock.branchReads++;
+        }
+        var answer = respond(message, history, deadline, actor, session, choice, clock, read);
+        if (read == null || answer.criteria() != null || !Set.of("ANSWER", "OUT_OF_SCOPE", "CLARIFY").contains(answer.intent()))
+            return answer;
+        var kept = search.kept(session, read);
+        if (kept == null) return answer;
+        return new Answer(answer.intent(), answer.reply(), answer.citations(), answer.knowledgeVersion(), answer.guards(),
+            kept, List.of(), List.of(), answer.options(), answer.followUps());
+    }
+
+    private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
+                           ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock,
+                           List<RentalBranchCatalog.Item> read) {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
         clock.retrieveNanos = ChatTimings.Clock.since(t);
+        clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
         var prompt = builder.build(message, history, passages); // 400 for blank, oversized or sensitive input
         var guards = new ArrayList<Guard>();
         if (choice != null) {
@@ -331,11 +382,24 @@ public class ChatService {
         boolean searching = actor != null && search != null;
         // R7: one read of the ACTIVE branches serves every step of this request.
         List<RentalBranchCatalog.Item> active = List.of();
-        if (searching) {
+        if (searching && read != null) active = read;
+        else if (searching) {
             t = System.nanoTime();
             active = search.activeBranches();
             clock.branchesNanos = ChatTimings.Clock.since(t);
             clock.branchReads++;
+        }
+        if (searching && session != null && !injection && CriteriaResolver.stopsSearch(message)) {
+            // K4 (L7, Q5): "không cần xe nữa" ends the search: criteria cleared, the closest entries offered, no model.
+            guards.add(Guard.SEARCH_STOPPED);
+            clock.answeredWithoutModel = true;
+            // What the message says besides stopping ("… tôi chỉ muốn đọc quy định hủy") picks the suggestions; a lone
+            // filler word ("thôi") picks none. The bar is lower than for "no information": the customer has asked nothing.
+            String rest = CriteriaResolver.afterStopping(message);
+            var stopOptions = KnowledgeRetriever.contentSyllables(rest) >= 2
+                ? options(retriever.nearest(rest, MAX_OPTIONS, STOP_SUGGESTION_MIN)) : List.<Option>of();
+            return new Answer("ANSWER", stopOptions.isEmpty() ? ChatVehicleSearch.STOPPED_REPLY : ChatVehicleSearch.STOPPED_REPLY_WITH_OPTIONS,
+                List.of(), knowledge.version(), List.copyOf(guards), ChatVehicleSearch.STOPPED, List.of(), List.of(), stopOptions);
         }
         if (searching && session != null && !injection) {
             // D2 (REVIEW #8): a plain answer to the field the backend asked for needs no model and uses no allowance.
@@ -374,6 +438,7 @@ public class ChatService {
         try {
             var reply = engine.ask(prompt, deadline, hints);
             clock.usage = reply.usage();
+            clock.drafted(reply.intent(), reply.citations());
             return reply;
         } finally {
             clock.modelNanos = ChatTimings.Clock.since(t);
@@ -395,14 +460,31 @@ public class ChatService {
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
                           List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
         var checked = check(drafted, prompt, message, injection, guards);
-        if (actor != null && search != null && !injection && checked.citations().isEmpty()
-                && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()))
-                && search.plainSearchRequest(message, active)) {
+        boolean unanswered = checked.citations().isEmpty()
+            && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()));
+        // L13 (live): the model also gives the on-behalf refusal to "Đổi ngày nhận sang 02/12/2026 nhé"; the backend's own
+        // on-behalf rule ran before the model and did not match, so for a plain revision that refusal does not stand.
+        boolean onBehalf = checked.citations().isEmpty() && checked.reply().equals(refusal("K-G02"));
+        if (actor != null && search != null && !injection && (unanswered || onBehalf)) {
             // P4-M4.4-F3: "tôi muốn nhận xe ngày 11 tháng 10 năm 2026" labelled off-topic by the model is a search.
-            guards.add(Guard.SEARCH_BY_BACKEND);
-            var found = run(actor, message, ChatVehicleSearch.withTextDates(drafted.criteria(), message), session, active, clock);
-            return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
-                found.criteria(), found.missing(), found.cards());
+            // CHAT-ROUTING L13: so is "Đổi ngày nhận sang 02/12/2026 nhé" inside a search, with the values read from the text.
+            var rescued = unanswered && search.plainSearchRequest(message, active)
+                ? ChatVehicleSearch.withTextDates(drafted.criteria(), message)
+                : search.revisionInSearch(message, session, active);
+            if (rescued != null) {
+                guards.add(Guard.SEARCH_BY_BACKEND);
+                var found = run(actor, message, rescued, session, active, clock);
+                return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
+                    found.criteria(), found.missing(), found.cards());
+            }
+        }
+        if (actor != null && search != null && !injection && Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(drafted.intent())
+                && !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent()) && inDomain(message)
+                && !search.searchRequested(message, session, active)) {
+            // K4 (L5): the model's search reply was withdrawn (it repeated the instructions) for a rental question that
+            // is not a search ("bên mình có cho thuê xe theo giờ không"): "no information", not the off-topic refusal.
+            guards.add(Guard.SEARCH_NOT_REQUESTED);
+            return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
         }
         if (actor == null || search == null || !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent())) return checked;
         if (!search.searchRequested(message, session, active)) {
@@ -411,8 +493,18 @@ public class ChatService {
             if (search.asksAboutOwnBooking(message)) return done("OUT_OF_SCOPE", refusal("K-G03"), List.of(), guards);
             return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
         }
+        if (session != null && search.questionDuringSearch(message, active)) {
+            // K3 (L4, Q3): "cọc giữ chỗ tính thế nào?" in the middle of a search is not pulled back into it; the model
+            // labelled it a search, so its wording has no source and the approved "no information" reply (with the
+            // closest entries as suggestions) is given. The criteria stay with the reply.
+            guards.add(Guard.QUESTION_DURING_SEARCH);
+            return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+        }
         // One model call per message: the same reply carries the criteria draft; the backend does the search.
-        var found = run(actor, message, drafted.criteria(), session, active, clock);
+        // K4 (L11): before any day is known, full dates the customer wrote and the model left out are read from the text.
+        var criteria = session == null || session.pickupDate() == null && session.returnDate() == null
+            ? ChatVehicleSearch.withTextDates(drafted.criteria(), message) : drafted.criteria();
+        var found = run(actor, message, criteria, session, active, clock);
         return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), checked.guards(),
             found.criteria(), found.missing(), found.cards());
     }
@@ -449,6 +541,18 @@ public class ChatService {
                 if (general && inDomain(message)) {
                     // A rental question the knowledge does not cover is not off-topic: say we have no information.
                     guards.add(Guard.OUT_OF_SCOPE_IN_DOMAIN);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G02").equals(approved) && CriteriaResolver.asksHowTo(message) && inDomain(message)) {
+                    // K4 (L6, Q1): "giải thích cách hủy giúp mình" asks how, not for it to be done; the backend's own
+                    // on-behalf rule lets it through, so the model's on-behalf refusal does not stand either.
+                    guards.add(Guard.HOW_TO_NOT_ON_BEHALF);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G03").equals(approved) && CriteriaResolver.asksHowTo(message) && inDomain(message)) {
+                    // CHAT-ROUTING L14 (live, after a search): "giải thích cách hủy đơn giúp mình với" asks how, it does not
+                    // ask to look at a booking; the backend's own look-up rule ran before the model and did not match.
+                    guards.add(Guard.HOW_TO_NOT_OWN_BOOKING);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
                 if (approved == null) {
@@ -525,11 +629,21 @@ public class ChatService {
      * L4: the best entry for each question after the first, when retrieval finds one; distinct. The limit of
      * {@link #MAX_OPTIONS} applies after the answer's own entries are left out ({@link Answer#withFollowUps}).
      */
-    private List<Option> followUps(List<String> parts) {
+    private List<Option> followUps(List<String> parts, Set<String> suggested) {
         var out = new LinkedHashMap<String, Option>();
         for (String p : parts.subList(1, parts.size())) {
             var found = retriever.retrieve(p);
-            if (!found.isEmpty()) out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
+            if (!found.isEmpty()) {
+                out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
+                continue;
+            }
+            // R2: a further question on the rental that no entry answers above the threshold still gets its closest
+            // entry as a button (the bar of the "no information" suggestions), so it is not dropped unseen. A button,
+            // never a source; a question off the rental gets none.
+            if (!inDomain(p)) continue;
+            var near = retriever.nearest(p, 1, SUGGESTION_MIN);
+            if (!near.isEmpty() && out.putIfAbsent(near.get(0).entry().id(), option(near.get(0).entry())) == null)
+                suggested.add(near.get(0).entry().id());
         }
         return List.copyOf(out.values());
     }

@@ -143,6 +143,64 @@ class ChatMultiQuestionTest {
         assertEquals("Thuê xe cần giấy tờ gì? Thời tiết Đà Lạt tuần sau thế nào?", lastUserMessage.get());
     }
 
+    static final String REFUND = "Hủy đơn có được hoàn tiền không?";
+    /** On the rental, but no entry answers it above the retrieval threshold. */
+    static final String LATE_PICKUP = "Mình đến lấy xe trễ một chút thì sao?";
+    /** Off the rental words, yet with a weak closest entry. */
+    static final String CHILDREN = "Trẻ em có được đi cùng không?";
+
+    @Test
+    void r2AFurtherRentalQuestionWithoutAnEntryGetsItsClosestEntryAsAButton() throws Exception {
+        assertEquals(List.of(), RETRIEVER.retrieve(LATE_PICKUP), "precondition: below the retrieval threshold");
+        assertTrue(ChatService.inDomain(LATE_PICKUP), "precondition: on the rental");
+        String closest = RETRIEVER.nearest(LATE_PICKUP, 1, ChatService.SUGGESTION_MIN).get(0).entry().id();
+
+        modelAnswers("K-E02");
+        var a = ask(REFUND + " " + LATE_PICKUP);
+        assertEquals(REFUND, lastUserMessage.get(), "the first question is asked on its own, not the whole message");
+        assertEquals("ANSWER", a.intent());
+        assertEquals(List.of("K-E02"), a.citations());
+        assertEquals(List.of(closest), followUps(a), "the second question is not dropped unseen");
+        assertTrue(a.guards().contains(ChatService.Guard.MULTI_QUESTION));
+        assertTrue(a.guards().contains(ChatService.Guard.FOLLOW_UP_SUGGESTED));
+        assertEquals(1, modelCalls.get());
+        assertEquals(5, remaining(), "one message, one model call, one question of the day");
+
+        // The button is a suggestion, not a source: choosing it gives that entry word for word, no model, no allowance.
+        var chosen = service.answer(renter, a.followUps().get(0).title(), List.of(), null, closest,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals(List.of(closest), chosen.citations());
+        assertEquals(KB.find(closest).orElseThrow().answer(), chosen.reply().replace(ChatService.EXPERIMENTAL_NOTICE + " ", ""));
+        assertEquals(1, modelCalls.get());
+        assertEquals(5, remaining());
+    }
+
+    @Test
+    void r2RetrievedFollowUpsComeFirstAndAreNotMarkedAsSuggested() throws Exception {
+        modelAnswers("K-E02");
+        var retrievedOnly = ask(REFUND + " Đặt cọc bao nhiêu?");
+        assertEquals(List.of("K-B07"), followUps(retrievedOnly));
+        assertFalse(retrievedOnly.guards().contains(ChatService.Guard.FOLLOW_UP_SUGGESTED));
+
+        var both = ask(REFUND + " Đặt cọc bao nhiêu? " + LATE_PICKUP);
+        String closest = RETRIEVER.nearest(LATE_PICKUP, 1, ChatService.SUGGESTION_MIN).get(0).entry().id();
+        assertEquals(List.of("K-B07", closest), followUps(both), "in the order the questions were asked");
+        assertTrue(both.guards().contains(ChatService.Guard.FOLLOW_UP_SUGGESTED));
+    }
+
+    @Test
+    void r2AFurtherQuestionOffTheRentalGetsNoClosestEntry() throws Exception {
+        assertEquals(List.of(), RETRIEVER.retrieve(CHILDREN), "precondition: below the retrieval threshold");
+        assertFalse(ChatService.inDomain(CHILDREN), "precondition: off the rental words");
+        assertFalse(RETRIEVER.nearest(CHILDREN, 1, ChatService.SUGGESTION_MIN).isEmpty(), "precondition: a weak closest entry exists");
+
+        modelAnswers("K-E02");
+        var a = ask(REFUND + " " + CHILDREN);
+        assertEquals(List.of(), followUps(a), "a weak match off the rental is not offered");
+        assertFalse(a.guards().contains(ChatService.Guard.FOLLOW_UP_SUGGESTED));
+        assertEquals(REFUND + " " + CHILDREN, lastUserMessage.get(), "with nothing to offer, the whole message is asked as before");
+    }
+
     @Test
     void theWholeMessageIsStillCheckedAndInjectionIsNotSplit() throws Exception {
         // A phone number in a later question refuses the whole message (400), before any model call.

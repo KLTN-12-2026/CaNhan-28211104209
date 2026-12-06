@@ -99,6 +99,17 @@ final class StatedCriteria {
     static boolean mentioned(String words,String name){
         return Pattern.compile("(?<![a-z0-9])(?:nhantra|nhan|tra)?"+namePattern(name,false)+"(?![a-z0-9])").matcher(words).find();
     }
+    private static final Pattern RETURN_SIDE=Pattern.compile("\\b(?:tra|ket thuc)\\b");
+    private static final Pattern CHANGE=Pattern.compile("\\b(?:hoac|hay|doi y|thay doi|thay vi|dinh chinh)\\b");
+    /**
+     * L15: the text names the branch as a bare place ("thuê xe ở đà nẵng", "tại KDrive Hà Nội"), with no word for the
+     * return end, no negation and no alternative. The chat search may then take it as the pickup branch.
+     */
+    static boolean barePlace(String text,String branchName){
+        String w=words(text);
+        if(RETURN_SIDE.matcher(w).find()||NEGATED.matcher(w).find()||CHANGE.matcher(w).find())return false;
+        return Pattern.compile("(?<![a-z0-9])(?:o|tai) (?:chi nhanh )?"+namePattern(branchName,false)+"(?![a-z0-9])").matcher(w).find();
+    }
     /** A place listed after both dated roles can corroborate a matching pair; it never supplies a missing role. */
     static boolean confirmsPair(String text,String branchName){
         if(words(text).matches(".*\\b(?:hoac|hay|khong|doi y|thay doi|thay vi|dinh chinh)\\b.*"))return false;

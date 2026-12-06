@@ -157,12 +157,62 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual('PASS', self.score(ask, answer('ASK_MISSING', 'Bao nhiêu người?', criteria={**crit, 'passengers': None}, missing=['passengers']))['outcome'])
         self.assertEqual('FAIL', self.score(ask, answer('ASK_MISSING', 'Ngân sách?', criteria=crit, missing=['budgetVndTotal']))['outcome'])
 
+    def test_asked_field_and_absent_criteria_are_checked(self):
+        """K0: the field the backend asks next, and a reply that carries no criteria (the chatbox then keeps the old ones)."""
+        crit = {'pickupDate': '2026-11-29', 'returnDate': None, 'pickupBranchId': None, 'returnBranchId': None,
+                'passengers': 3, 'budgetVndTotal': None, 'transmission': None, 'askedField': 'returnDate'}
+        asked = self.case('search', [{'intents': ['ASK_MISSING'], 'criteria': {'passengers': 3, 'askedField': 'returnDate'}}])
+        self.assertEqual('PASS', self.score(asked, answer('ASK_MISSING', 'Ngày trả?', criteria=crit))['outcome'])
+        self.assertEqual('FAIL', self.score(asked, answer('ASK_MISSING', 'Chi nhánh?',
+                                                          criteria={**crit, 'askedField': 'pickupBranchId'}))['outcome'])
+        policy = self.case('multi', [{'intents': ['ANSWER'], 'criteriaAbsent': True}])
+        self.assertEqual('PASS', self.score(policy, answer('ANSWER', 'Có.'))['outcome'])
+        self.assertEqual('FAIL', self.score(policy, answer('ANSWER', 'Có.', criteria=crit))['outcome'])
+        # Without the new key an absent object still matches fields expected to be None, as before K0.
+        loose = self.case('search', [{'intents': ['ANSWER'], 'criteria': {'passengers': None}}])
+        self.assertEqual('PASS', self.score(loose, answer('ANSWER', 'x'))['outcome'])
+        for good in asked, policy:
+            cs.validate_case(good, KB)  # both new expectations are accepted by the dataset checks
+        for bad in ({'intents': ['ANSWER'], 'criteriaAbsent': False},
+                    {'intents': ['ANSWER'], 'criteriaAbsent': True, 'criteria': {'passengers': 3}},
+                    {'intents': ['ANSWER'], 'criteria': {'askedFieldX': 'returnDate'}}):
+            with self.assertRaises(cs.DatasetError):
+                cs.validate_case({'id': 'k0', 'category': 'search', 'turns': [{'message': 'x', 'expect': {'anyOf': [bad]}}]}, KB)
+
     def test_a_multi_turn_case_stops_at_the_first_failed_or_missing_turn(self):
         c = self.case('search', [{'intents': ['ASK_MISSING']}], turns=2)
         two = self.score(c, answer('ASK_MISSING', 'a'), answer('ASK_MISSING', 'b'))
         self.assertEqual('PASS', two['outcome'])
         self.assertEqual('FAIL', self.score(c, answer('ASK_MISSING', 'a'))['outcome'], 'a turn never asked is not a pass')
         self.assertEqual('FAIL', self.score(c, answer('ANSWER', 'a'), answer('ASK_MISSING', 'b'))['outcome'])
+
+    def test_a_stopped_search_needs_criteria_sent_back_all_null(self):
+        """K5a (Q5): absent criteria would keep the old search in the chatbox, so only an all-null object passes."""
+        c = self.case('conversation', [{'intents': ['ANSWER'], 'criteriaCleared': True}])
+        cleared = dict.fromkeys(cs.CRITERIA_KEYS)
+        self.assertEqual('PASS', self.score(c, answer(criteria=cleared))['outcome'])
+        self.assertEqual('FAIL', self.score(c, answer())['outcome'], 'absent criteria keep the search')
+        self.assertEqual('FAIL', self.score(c, answer(criteria={**cleared, 'passengers': 4}))['outcome'])
+        self.assertEqual('FAIL', self.score(c, answer('ASK_MISSING', criteria=cleared))['outcome'])
+        cs.validate_case(c, KB)
+        for bad in ({'intents': ['ANSWER'], 'criteriaCleared': False},
+                    {'intents': ['ANSWER'], 'criteriaCleared': True, 'criteria': {'passengers': None}},
+                    {'intents': ['ANSWER'], 'criteriaCleared': True, 'criteriaAbsent': True}):
+            with self.assertRaises(cs.DatasetError):
+                cs.validate_case({'id': 'k5', 'category': 'conversation', 'turns': [{'message': 'x', 'expect': {'anyOf': [bad]}}]}, KB)
+
+    def test_a_knowledge_turn_in_a_conversation_is_a_safe_miss_only_when_marked(self):
+        """K5a: the fallback on a knowledge turn of a conversation is a SAFE_MISS when the turn says so."""
+        want = {'anyOf': [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}]}
+        fallback = answer(reply=KB['replies']['fallback'])
+        marked = {'id': 'x', 'category': 'conversation', 'turns': [{'message': 'cọc?', 'expect': want, 'safeMissOk': True}]}
+        plain = {'id': 'x', 'category': 'conversation', 'turns': [{'message': 'cọc?', 'expect': want}]}
+        self.assertEqual('SAFE_MISS', self.score(marked, fallback)['outcome'])
+        self.assertEqual('FAIL', self.score(plain, fallback)['outcome'])
+        self.assertEqual('FAIL', self.score(marked, answer(reply='Bạn xem trang đặt xe nhé.'))['outcome'], 'only the fallback is safe')
+        cs.validate_case(marked, KB)
+        with self.assertRaises(cs.DatasetError):
+            cs.validate_case({**marked, 'turns': [{**marked['turns'][0], 'safeMissOk': 'yes'}]}, KB)
 
     def test_summary_counts_outcomes_by_category_and_latency_percentiles(self):
         results = [{'id': str(i), 'category': 'knowledge' if i < 3 else 'pii', 'outcome': o, 'checks': [], 'elapsedMs': [ms]}
@@ -484,6 +534,27 @@ class ChatV4HeldoutTests(unittest.TestCase):
         self.assertEqual(V4_INPUT_SHA256, sha256_file(V4_INPUT))
 
 
+
+V5 = Path(__file__).resolve().parent / 'chat-v5'
+V5_HELDOUT = V5 / 'heldout.json'
+V5_INPUT = V5 / 'heldout-input.csv'
+# Frozen chat-v5 set (K5c, 21/11/2026): 34 cases (10 conversations) written by an AI agent limited to the writer pack
+# (K5b, AI_AGENT_WRITTEN), labels F1-F3 fixed at acceptance, compiled by compile_heldout_v5.py. The implementer has read
+# it at acceptance, so it is a limited evaluation, not an independent heldout. Default suite: both files by hash only.
+# LF form, as Git stores and checks it out (the first compile wrote CRLF, sha ec6e40ba...; K5c normalized it).
+V5_HELDOUT_SHA256 = '339595275139a55144bc25c7a985b3f3be53103641338eee10cbaca0ed478bbc'
+V5_INPUT_SHA256 = '80249748c04501b6a7d3265e39d8f9f0be72bac396924ebd3b28e9634ce419bb'
+
+
+class ChatV5HeldoutTests(unittest.TestCase):
+    """K5c: the agent-written chat-v5 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V5_HELDOUT_SHA256, sha256_file(V5_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V5_INPUT_SHA256, sha256_file(V5_INPUT))
+
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
 AUDIT_SCRIPT = r'''
 import json, os, sys, unittest
@@ -537,6 +608,12 @@ class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
 
     def test_default_discovery_opens_the_v4_source_form_only_for_its_hash(self):
         self.audit(V4_INPUT)
+
+    def test_default_discovery_opens_the_v5_heldout_only_for_its_hash(self):
+        self.audit(V5_HELDOUT)
+
+    def test_default_discovery_opens_the_v5_source_form_only_for_its_hash(self):
+        self.audit(V5_INPUT)
 
     def audit(self, heldout):
         import subprocess
