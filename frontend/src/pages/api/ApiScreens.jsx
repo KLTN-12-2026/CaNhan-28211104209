@@ -13,6 +13,7 @@ import PaymentSchedule from "../../components/booking/PaymentSchedule";
 import { invoiceSummary } from "../../utils/invoiceSummary";
 import ContractDocument, { isNumberedContract } from "../../components/booking/ContractDocument";
 import ContractAcceptance from "../../components/booking/ContractAcceptance";
+import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { contractAcceptance, handoverBlockedByContract } from "../../utils/contractAcceptance";
 import HandoverReadingsFields from "../../components/booking/HandoverReadingsFields";
 import { fuelLabel, handoverBaseline, km as kmLabel, readingsComparison, readingsInput } from "../../utils/handoverReadings";
@@ -1907,6 +1908,9 @@ export function ApiBookingDetailPage({ area = "user" }) {
             <OtherPenalties key={`penalties-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
             <ReturnSettlement key={`settlement-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
             <PaymentSchedule booking={booking} />
+            {currentUser?.role === "USER" && ["PENDING", "CONFIRMED", "IN_PROGRESS"].includes(booking.status) ? (
+              <TripRoutePanel key={`trip-${booking.id}`} bookingId={booking.id} />
+            ) : null}
             <RentalBalance key={`rental-balance-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
             {booking.deposit?.required ? <BookingDeposit key={`deposit-${booking.id}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} reload={request.reload} now={now} /> : (
               <NoShowForm key={`no-show-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} now={now} onDone={request.reload} standalone />

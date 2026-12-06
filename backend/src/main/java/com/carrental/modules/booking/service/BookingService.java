@@ -143,6 +143,14 @@ public class BookingService {
             rs -> { if (!rs.next()) return null; var t = rs.getTimestamp(1); return t == null ? null : t.toInstant(); }, id);
     }
 
+    /** Pickup/return branches and the Vietnam pickup date of a booking the actor may read (trip route suggestions). */
+    public record TripEnds(String bookingId, String pickupBranchId, String returnBranchId, LocalDate pickupDate) {}
+    @Transactional(readOnly = true)
+    public TripEnds tripEnds(Actor a, String id) {
+        Booking b = require(a, id);
+        return new TripEnds(b.id, b.pickupBranchId, b.returnBranchId, b.startAt.atZone(RentalTerms.VIETNAM).toLocalDate());
+    }
+
     public Booking require(Actor a, String id) {
         Booking b = repo.findById(id).orElseThrow(DomainException::missing);
         if (!canRead(a, b)) throw DomainException.missing();

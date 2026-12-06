@@ -22,6 +22,7 @@ Package gốc: `com.carrental`. Một module là một phần mã nghiệp vụ,
 | `ai/itinerary` | Kế hoạch cá nhân và các mục lịch trình | `location`, Qwen adapter cục bộ, Map adapter |
 | `ai/knowledge` | Kho kiến thức đã duyệt (file trong resources) và chọn mục liên quan | Không phụ thuộc module nghiệp vụ |
 | `ai/chat` | Hỏi đáp và tìm xe trong trò chuyện; hậu kiểm câu trả lời; không lưu hội thoại | `ai/knowledge`, `ai/recommendation`, `ai/parser`, danh mục chi nhánh của `booking`, Qwen adapter cục bộ |
+| `ai/routing` (gợi ý lộ trình) | Tuyến giữa hai chi nhánh và điểm ghé dọc tuyến, không lưu | tọa độ chi nhánh qua `BranchService` của `branch`, chi nhánh/ngày của đơn qua `BookingService`, `location`, OSRM cục bộ |
 | `ai` (hạn mức) | Số câu hỏi AI mỗi ngày theo người dùng, giữ trong bộ nhớ một backend | Không lưu database; khởi động lại thì đếm lại |
 
 `security`, `config`, `exception` là hạ tầng chung. `exception` ánh xạ lỗi nghiệp vụ và lỗi định dạng sang 4xx; lỗi Spring/Spring Security và exception mang `@ResponseStatus` giữ mã của chúng; mọi exception khác trả 500 với `{message, reference}` (mã tham chiếu 8 ký tự, không kèm nội dung exception). Log ghi mã tham chiếu, loại exception, route pattern và stack không có message. Kiểm tra chủ sở hữu tài nguyên vẫn nằm ở service nghiệp vụ. Không thêm repository/entity cho recommendation nếu chưa có yêu cầu lưu lịch sử.

@@ -72,6 +72,7 @@ class EndpointAuthorizationMatrixTest {
     // Handwritten expectations. Shared status vectors are deliberately NOT computed from roles.
     static final List<Row> B1 = List.of(
         r("API-001", "GET", "/admin/accounts", "/admin/accounts", "accounts", "401 401 403 403 403 403 403 403 200"),
+        r("TS8-COORDS", "GET", "/admin/branch-coordinates", "/admin/branch-coordinates", "branch coordinates", "401 401 403 403 403 403 403 403 200"),
         r("API-004", "GET", "/admin/ai/chat-gaps", "/admin/ai/chat-gaps", "gaps", "401 401 403 403 403 403 403 403 200"),
         r("API-010", "GET", "/admin/location-categories", "/admin/location-categories", "categories", "401 401 403 403 403 403 403 403 200"),
         r("API-013", "GET", "/admin/locations", "/admin/locations", "locations", "401 401 403 403 403 403 403 403 200"),
@@ -138,6 +139,7 @@ class EndpointAuthorizationMatrixTest {
         r("API-046", "POST", "/ai/itineraries/preview", "/ai/itineraries/preview", "start location without verified schedule metadata", "401 401 403 200 200 403 403 403 403"),
         r("API-049", "POST", "/ai/recommendations", "/ai/recommendations", "recommendation disabled", "401 401 403 503 503 403 403 403 403"),
         r("API-050", "POST", "/ai/routes/preview", "/ai/routes/preview", "routing disabled; two active locations", "401 401 403 503 503 403 403 403 403"),
+        r("TS8-TRIP", "POST", "/ai/trip-routes/suggest", "/ai/trip-routes/suggest", "routing disabled; dn->hn trip date", "401 401 403 503 503 403 403 403 403"),
         r("API-058", "POST", "/bookings", "/bookings", "own vehicle dn->dn; calendar dates; license with photos", "401 401 403 201 201 403 403 403 403"),
         r("API-059", "POST", "/bookings/quote", "/bookings/quote", "own vehicle dn->dn; calendar dates", "401 401 200 200 200 403 403 403 403"),
         r("API-061", "POST", "/bookings/{id}/actions", "/bookings/{b2}/actions", "PENDING dn->dn without deposit; REJECTED", "401 401 403 403 403 200 403 403 403"),
@@ -175,6 +177,7 @@ class EndpointAuthorizationMatrixTest {
         r("API-007", "DELETE", "/admin/branches/{id}", "/admin/branches/{t}?expectedVersion=0", "unused fresh branch", ADMIN_ONLY + "204"),
         r("API-008", "PUT", "/admin/branches/{id}", "/admin/branches/{t}", "fresh branch; rename", ADMIN_ONLY + "200"),
         r("API-009", "PUT", "/admin/branches/{id}/status", "/admin/branches/{t}/status", "fresh branch; INACTIVE", ADMIN_ONLY + "200"),
+        r("TS8-LOCATE", "PUT", "/admin/branches/{id}/coordinates", "/admin/branches/{t}/coordinates", "fresh branch; coordinates", ADMIN_ONLY + "200"),
         r("API-011", "POST", "/admin/location-categories", "/admin/location-categories", "unique category name", ADMIN_ONLY + "201"),
         r("API-012", "PUT", "/admin/location-categories/{id}", "/admin/location-categories/{t}", "fresh category; current revision", ADMIN_ONLY + "200"),
         r("API-014", "POST", "/admin/locations", "/admin/locations", "new ACTIVE location", ADMIN_ONLY + "201"),
@@ -201,7 +204,7 @@ class EndpointAuthorizationMatrixTest {
         r("API-043", "PUT", "/admin/{kind:vehicle-brands|vehicle-categories|amenities}/{id}", "/admin/vehicle-brands/{t}", "fresh brand; current revision", ADMIN_ONLY + "200")
     );
     // U0 is refused with EMAIL_NOT_VERIFIED (email-verification.md); other U0 403s are role/branch refusals.
-    static final Set<String> UNVERIFIED = Set.of("API-044", "API-045", "API-046", "API-049", "API-050", "API-058", "API-068", "API-069", "API-089");
+    static final Set<String> UNVERIFIED = Set.of("API-044", "API-045", "API-046", "API-049", "API-050", "TS8-TRIP", "API-058", "API-068", "API-069", "API-089");
 
     // TS3: explicit expectations for notice ownership, branch writes and role denial.
     static final List<Row> B4 = List.of(
@@ -377,12 +380,12 @@ class EndpointAuthorizationMatrixTest {
             }
         });
         List<String> declared = ALL.stream().map(Row::key).toList();
-        assertEquals(113, actual.size()); assertEquals(113, declared.size());
+        assertEquals(116, actual.size()); assertEquals(116, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
-        assertEquals(50, B1.size()); assertEquals(26, B2.size()); assertEquals(31, B3.size());
+        assertEquals(51, B1.size()); assertEquals(27, B2.size()); assertEquals(32, B3.size());
         assertEquals(3, B4.size());
-        assertEquals(113, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
+        assertEquals(116, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
         for (Row row : ALL) assertEquals(9, row.statuses.split(" ").length, row.id);
         assertTrue(WRITES.stream().allMatch(row -> !row.method.equals("GET")), "B2/B3 hold writes only");
         assertTrue(B3.stream().allMatch(row -> row.pattern.startsWith("/admin/") && row.statuses.startsWith(ADMIN_ONLY)), "B3 is admin-only");
@@ -509,6 +512,7 @@ class EndpointAuthorizationMatrixTest {
         switch (id) {
             case "API-001" -> { assertTrue(has(b, "id", actors.get(Who.U0).id)); assertFalse(b.toString().contains("passwordHash")); }
             case "API-004" -> { assertTrue(b.path("days").isArray()); assertTrue(b.path("since").isTextual()); }
+            case "TS8-COORDS" -> { assertTrue(has(b, "branchId", "dn")); assertTrue(has(b, "branchId", "hn")); }
             case "API-010" -> assertTrue(has(b, "id", "matrix-category"));
             case "API-013", "API-047" -> assertTrue(has(b, "id", "matrix-location"));
             case "API-015" -> { assertEquals("matrix-location", b.path("id").asText()); assertEquals("Matrix location", b.path("name").asText()); }
@@ -701,6 +705,7 @@ class EndpointAuthorizationMatrixTest {
             case "API-046" -> { body.put("tripDate", trip.toString()); body.put("startTime", "08:00"); body.put("endTime", "17:00"); body.put("startLocationId", "matrix-location"); }
             case "API-049" -> body.put("requestId", "matrix-b2-" + n);
             case "API-050" -> body.put("locationIds", List.of("matrix-location", "matrix-location-2"));
+            case "TS8-TRIP" -> { body.put("pickupBranchId", "dn"); body.put("returnBranchId", "hn"); body.put("date", trip.toString()); }
             case "API-058", "API-059" -> {
                 // U2 is shared across matrix rows; its earlier successful create must not overlap this quote.
                 if ("API-059".equals(id)) trip = trip.plusDays(3);
@@ -810,6 +815,7 @@ class EndpointAuthorizationMatrixTest {
             case "API-007" -> target = branch(String.valueOf(n));
             case "API-008" -> { target = branch(String.valueOf(n)); body.put("name", "Matrix renamed " + n); body.put("address", "Synthetic new address"); body.put("version", 0); }
             case "API-009" -> { target = branch(String.valueOf(n)); body.put("status", "INACTIVE"); body.put("expectedVersion", 0); }
+            case "TS8-LOCATE" -> { target = branch(String.valueOf(n)); body.put("latitude", new java.math.BigDecimal("16.0544000")); body.put("longitude", new java.math.BigDecimal("108.2022000")); body.put("expectedVersion", 0); }
             case "API-011" -> body.put("name", "Matrix category " + n);
             case "API-012" -> {
                 target = UUID.randomUUID().toString();
@@ -969,6 +975,12 @@ class EndpointAuthorizationMatrixTest {
             case "API-007" -> assertEquals(0, count("select count(*) from branches where id=?", target));
             case "API-008" -> { var row = jdbc.queryForMap("select name,version from branches where id=?", target); assertEquals(body.get("name"), row.get("name")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
             case "API-009" -> assertEquals("INACTIVE", jdbc.queryForObject("select status from branches where id=?", String.class, target));
+            case "TS8-LOCATE" -> {
+                var row = jdbc.queryForMap("select latitude,longitude,version from branches where id=?", target);
+                assertEquals(0, new java.math.BigDecimal("16.0544000").compareTo((java.math.BigDecimal) row.get("latitude")));
+                assertEquals(0, new java.math.BigDecimal("108.2022000").compareTo((java.math.BigDecimal) row.get("longitude")));
+                assertEquals(1L, ((Number) row.get("version")).longValue()); assertEquals(target, r.path("branchId").asText());
+            }
             case "API-011" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from location_categories where id=?", String.class, r.path("id").asText()));
             case "API-012" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from location_categories where id=?", String.class, target));
             case "API-014", "API-016" -> {
@@ -1056,7 +1068,7 @@ class EndpointAuthorizationMatrixTest {
             default -> switch (c.row.id) {
                 case "API-045" -> "Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.";
                 case "API-049" -> "Gợi ý xe chưa được bật.";
-                case "API-050" -> "Tính năng xem tuyến chưa được bật.";
+                case "API-050", "TS8-TRIP" -> "Tính năng xem tuyến chưa được bật.";
                 case "API-069" -> "Phương thức QR DEMO không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
                 case "API-023", "API-025" -> "VNPAY Sandbox chưa được cấu hình. Chưa phát sinh thanh toán.";
                 default -> null;

@@ -221,6 +221,7 @@ class EmailVerificationHttpTest {
             new Guard("POST", "/ai/criteria/parse", "{\"text\":\"Thuê xe đi Đà Nẵng\"}", 503),
             new Guard("POST", "/ai/recommendations", "{\"requestId\":\"email-guard\"}", 503),
             new Guard("POST", "/ai/routes/preview", "{\"locationIds\":[\"first\",\"second\"]}", 503),
+            new Guard("POST", "/ai/trip-routes/suggest", "{\"pickupBranchId\":\"dn\",\"returnBranchId\":\"hn\",\"date\":\"2027-01-01\"}", 503),
             new Guard("POST", "/ai/itineraries/preview", preview, 400),
             new Guard("POST", "/itineraries", create, 400),
             new Guard("GET", "/itineraries", null, 200),

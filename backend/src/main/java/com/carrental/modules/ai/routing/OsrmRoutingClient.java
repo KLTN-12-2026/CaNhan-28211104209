@@ -28,6 +28,8 @@ public final class OsrmRoutingClient {
             this(status, distanceMeters, durationSeconds, attribution, List.of());
         }
     }
+    static final int PATH_RESPONSE_LIMIT=524288;
+    static final int MAX_PATH_POINTS=5000;
     private final URI base;
     private final ObjectMapper json;
     private final AiProviderCapacity capacity;
@@ -57,6 +59,14 @@ public final class OsrmRoutingClient {
         return route(points, AiRequestDeadline.start(AiRequestDeadline.Operation.ROUTE_PREVIEW));
     }
     public Estimate route(List<Point> points, AiRequestDeadline deadline){
+        return trace(points, deadline, false).estimate();
+    }
+    /** The verified route plus its simplified driving line (latitude/longitude), for drawing and corridor checks. */
+    public record Traced(Estimate estimate, List<Point> path) {}
+    public Traced routeWithPath(List<Point> points, AiRequestDeadline deadline){
+        return trace(points, deadline, true);
+    }
+    private Traced trace(List<Point> points, AiRequestDeadline deadline, boolean geometry){
         if(points==null||points.size()<2||points.size()>8||points.stream().anyMatch(p->p==null))
             throw new IllegalArgumentException("Tuyến cần từ 2 đến 8 tọa độ.");
         AiProviderCapacity.Permit permit;
@@ -64,7 +74,7 @@ public final class OsrmRoutingClient {
             deadline.requireRemaining();
         } catch (AiRequestDeadline.DeadlineExceededException error) {
             record(deadline, AiDiagnostics.Cause.DEADLINE);
-            return failed(Status.UNAVAILABLE);
+            return new Traced(failed(Status.UNAVAILABLE),List.of());
         }
         try {
             permit = capacity.acquire(Provider.OSRM);
@@ -74,81 +84,103 @@ public final class OsrmRoutingClient {
         }
         AiDiagnostics.Cause cause = AiDiagnostics.Cause.UNKNOWN;
         try (permit) {
+            int limit=geometry?PATH_RESPONSE_LIMIT:32768;
             String coordinates=String.join(";",points.stream().map(Point::coordinates).toList());
             Duration callTimeout=deadline.timeoutFor(Duration.ofSeconds(5));
-            var request=HttpRequest.newBuilder(base.resolve("/route/v1/driving/"+coordinates+"?overview=false&steps=false&alternatives=false&radiuses="
+            var request=HttpRequest.newBuilder(base.resolve("/route/v1/driving/"+coordinates+(geometry?"?overview=simplified&geometries=geojson":"?overview=false")+"&steps=false&alternatives=false&radiuses="
                 +String.join(";",points.stream().map(p->"1000").toList())))
                 .timeout(callTimeout).GET().build();
             deadline.requireRemaining();
-            var response=com.carrental.modules.ai.LocalHttp.send(client,request,Duration.ofSeconds(5),32768,deadline);
+            var response=com.carrental.modules.ai.LocalHttp.send(client,request,Duration.ofSeconds(5),limit,deadline);
             deadline.requireRemaining();
-            if(response.body().length()>32768) {
+            if(response.body().length()>limit) {
                 cause=AiDiagnostics.Cause.RESPONSE_TOO_LARGE;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             if(response.status()!=200 && response.status()!=400) {
                 cause=AiDiagnostics.Cause.PROVIDER_HTTP;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             com.fasterxml.jackson.databind.JsonNode body;
             try {
                 body=json.readTree(response.body());
             } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
                 cause=response.status()==200?AiDiagnostics.Cause.ENVELOPE_INVALID:AiDiagnostics.Cause.PROVIDER_HTTP;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             if((response.status()==200||response.status()==400)
                     && ("NoRoute".equals(body.path("code").asText())||"NoSegment".equals(body.path("code").asText()))) {
                 cause=AiDiagnostics.Cause.NO_ROUTE;
-                return failed(Status.NO_ROUTE);
+                return new Traced(failed(Status.NO_ROUTE),List.of());
             }
             if(response.status()!=200) {
                 cause=AiDiagnostics.Cause.PROVIDER_HTTP;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             var routes=body.path("routes");
             if(!"Ok".equals(body.path("code").asText())||!routes.isArray()||routes.size()!=1) {
                 cause=AiDiagnostics.Cause.SCHEMA_INVALID;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             var route=routes.get(0);
             if(!route.path("distance").isNumber()||!route.path("duration").isNumber()) {
                 cause=AiDiagnostics.Cause.SCHEMA_INVALID;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             double meters=route.path("distance").doubleValue(),seconds=route.path("duration").doubleValue();
             if(!Double.isFinite(meters)||!Double.isFinite(seconds)||meters<0||seconds<0) {
                 cause=AiDiagnostics.Cause.SCHEMA_INVALID;
-                return failed(Status.UNAVAILABLE);
+                return new Traced(failed(Status.UNAVAILABLE),List.of());
             }
             List<Leg> legs = new java.util.ArrayList<>();
             var legsNode = route.path("legs");
             if (legsNode.isArray()) {
                 if (legsNode.size() != points.size() - 1) {
                     cause=AiDiagnostics.Cause.SCHEMA_INVALID;
-                    return failed(Status.UNAVAILABLE);
+                    return new Traced(failed(Status.UNAVAILABLE),List.of());
                 }
                 for (var legNode : legsNode) {
                     var distNode = legNode.path("distance");
                     var durNode = legNode.path("duration");
                     if (!distNode.isNumber() || !durNode.isNumber()) {
                         cause=AiDiagnostics.Cause.SCHEMA_INVALID;
-                        return failed(Status.UNAVAILABLE);
+                        return new Traced(failed(Status.UNAVAILABLE),List.of());
                     }
                     double d = distNode.doubleValue();
                     double s = durNode.doubleValue();
                     if (!Double.isFinite(d) || d < 0 || !Double.isFinite(s) || s < 0) {
                         cause=AiDiagnostics.Cause.SCHEMA_INVALID;
-                        return failed(Status.UNAVAILABLE);
+                        return new Traced(failed(Status.UNAVAILABLE),List.of());
                     }
                     legs.add(new Leg(d, s));
                 }
             }
+            List<Point> path=List.of();
+            if (geometry) {
+                var line=route.path("geometry").path("coordinates");
+                if (!"LineString".equals(route.path("geometry").path("type").asText())||!line.isArray()||line.size()<2||line.size()>MAX_PATH_POINTS) {
+                    cause=AiDiagnostics.Cause.SCHEMA_INVALID;
+                    return new Traced(failed(Status.UNAVAILABLE),List.of());
+                }
+                var collected=new java.util.ArrayList<Point>(line.size());
+                for (var pair : line) {
+                    if (!pair.isArray()||pair.size()<2||!pair.get(0).isNumber()||!pair.get(1).isNumber()) {
+                        cause=AiDiagnostics.Cause.SCHEMA_INVALID;
+                        return new Traced(failed(Status.UNAVAILABLE),List.of());
+                    }
+                    try { collected.add(new Point(pair.get(1).doubleValue(), pair.get(0).doubleValue())); }
+                    catch (IllegalArgumentException invalid) {
+                        cause=AiDiagnostics.Cause.SCHEMA_INVALID;
+                        return new Traced(failed(Status.UNAVAILABLE),List.of());
+                    }
+                }
+                path=List.copyOf(collected);
+            }
             cause=AiDiagnostics.Cause.SUCCESS;
-            return new Estimate(Status.VERIFIED,meters,seconds,"© OpenStreetMap contributors; OSRM driving estimate",List.copyOf(legs));
-        } catch(AiRequestDeadline.DeadlineExceededException error){cause=AiDiagnostics.Cause.DEADLINE;return failed(Status.UNAVAILABLE);}
-        catch(InterruptedException error){cause=AiDiagnostics.Cause.INTERRUPTED;Thread.currentThread().interrupt();return failed(Status.UNAVAILABLE);}
-        catch(Exception error){cause=AiDiagnostics.transportCause(error);return failed(Status.UNAVAILABLE);}
+            return new Traced(new Estimate(Status.VERIFIED,meters,seconds,"© OpenStreetMap contributors; OSRM driving estimate",List.copyOf(legs)),path);
+        } catch(AiRequestDeadline.DeadlineExceededException error){cause=AiDiagnostics.Cause.DEADLINE;return new Traced(failed(Status.UNAVAILABLE),List.of());}
+        catch(InterruptedException error){cause=AiDiagnostics.Cause.INTERRUPTED;Thread.currentThread().interrupt();return new Traced(failed(Status.UNAVAILABLE),List.of());}
+        catch(Exception error){cause=AiDiagnostics.transportCause(error);return new Traced(failed(Status.UNAVAILABLE),List.of());}
         finally {record(deadline,cause);}
     }
     private void record(AiRequestDeadline deadline, AiDiagnostics.Cause cause) {

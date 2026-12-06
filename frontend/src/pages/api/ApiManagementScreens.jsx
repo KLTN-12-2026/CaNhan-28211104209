@@ -4,6 +4,7 @@ import VehicleImageEditor from "../../components/vehicle/VehicleImageEditor";
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import apiClient from "../../api/client";
 import { changeBranchStatus } from "../../api/branches";
+import BranchCoordinatesEditor from "../../components/branch/BranchCoordinatesEditor";
 import { useAuth } from "../../context/AuthContext";
 import { useApiData } from "../../hooks/useApiData";
 import { getErrorMessage } from "../../utils/roles";
@@ -1192,6 +1193,11 @@ export function ApiBranchesPage() {
   const isAdmin = user?.role === "ADMIN";
   const branchesRequest = useApiData("/branches", isAdmin);
   const routesRequest = useApiData("/branch-routes", isAdmin);
+  const coordinatesRequest = useApiData("/admin/branch-coordinates", isAdmin);
+  const coordinatesById = useMemo(
+    () => new Map((Array.isArray(coordinatesRequest.data) ? coordinatesRequest.data : []).map((c) => [c.branchId, c])),
+    [coordinatesRequest.data],
+  );
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -1538,6 +1544,11 @@ export function ApiBranchesPage() {
                   </button>
                   <button type="button" className={branch.status === "ACTIVE" ? "btn-danger" : "btn-secondary"} disabled={busy || conflict} onClick={() => toggleBranch(branch)} aria-label={`${branch.status === "ACTIVE" ? "Ngừng" : "Mở"} nhận đơn mới: ${branch.name}`}>{busy ? "Đang xử lý..." : branch.status === "ACTIVE" ? "Ngừng nhận đơn mới" : "Mở nhận đơn mới"}</button>
                   <button type="button" className="btn-secondary text-red-700" disabled={busy || conflict} onClick={() => deleteBranch(branch)} aria-label={`Xóa chi nhánh ${branch.name}`}>Xóa chi nhánh</button></div>
+                  <BranchCoordinatesEditor
+                    key={`${branch.id}-${coordinatesById.get(branch.id)?.version ?? "none"}`}
+                    coordinates={coordinatesById.get(branch.id)}
+                    onSaved={coordinatesRequest.reload}
+                  />
                 </article>
               ))}
             </div>

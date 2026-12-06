@@ -11,3 +11,7 @@ Phạm vi pilot là Đà Nẵng–Hội An, một ngày, 2–4 điểm. Khách c
 `GET /api/v1/itineraries` chỉ liệt kê của USER hiện tại, mới trước. `GET /api/v1/itineraries/{id}` đọc snapshot đã lưu, không gọi provider và không đổi theo catalog mới. USER khác nhận404; guest401, STAFF/ADMIN403. Snapshot không bảo đảm giờ mở cửa tương lai, cần đối chiếu nguồn trước chuyến đi. Không thay đổi quyền hoặc trạng thái thuê xe.
 
 Bộ8 địa điểm chuẩn bị tại `scripts/ai/locations-pilot.json`:4 ứng viên có facts,4 UNKNOWN. Thời lượng là ước lượng của quản trị, nguồn mô tả căn cứ chứ không quy định thời gian tham quan. Importer mặc định dry-run; apply chỉ sau khi danh sách được duyệt, không overwrite facts khác và có thể tạo một phần nếu API lỗi. Chạy lại sẽ giữ bản ghi đã khớp. Không dùng catalog này để tự sửa/xóa dữ liệu hiện có.
+
+## Gợi ý lộ trình theo chuyến thuê
+
+Ngoài hành trình một ngày, khách có thể xem tuyến giữa chi nhánh nhận và trả cùng các điểm ghé dọc tuyến; chức năng này không gọi Qwen và không lưu itinerary. Xem [gợi ý lộ trình theo chuyến thuê](trip-route.md).

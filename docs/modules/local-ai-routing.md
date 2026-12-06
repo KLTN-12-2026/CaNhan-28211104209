@@ -21,3 +21,7 @@ For authenticated HTTP routing verification, first run Java21 `mvnw verify` on a
 Các probe/runner OSRM chuyên biệt chưa được đóng gói trong bản công bố này. Cần chuẩn bị dịch vụ và quy trình kiểm chứng riêng trước khi xác nhận khả năng định tuyến thực tế.
 
 The underlying guarded MySQL runner requires `--routing-mode online|offline` when selecting `LocationRouteHttpServerTest`; mode/provider mismatch is rejected before creating evidence or starting MySQL. Other suites need no routing mode. Routing snapshots include existing location/category records, booking/history and itinerary/day/item records; intentional update probes verify that unchanged row counts cannot conceal modifications.
+
+## Trip route suggestions
+
+`POST /api/v1/ai/trip-routes/suggest` (USER only, gated by the same `AI_ROUTING_ENABLED` flag and the shared two-call OSRM permit) routes between two branches that have Admin-entered coordinates. It is the only caller that asks OSRM for geometry (`overview=simplified&geometries=geojson`, response capped at 512 KiB and 5000 points); a missing or malformed line makes the result UNAVAILABLE. Places within `app.trip-route.corridor-km` (default 5) of the line are suggested; detours and the route through chosen stops are separate OSRM calls. The backend builds a public Google Maps directions link from stored coordinates (no API key). The graph covers 107.4–108.8°E, 15.4–16.7°N. Contract: [trip route suggestions](trip-route.md).

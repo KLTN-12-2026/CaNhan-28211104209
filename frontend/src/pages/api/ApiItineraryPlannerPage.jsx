@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { listActiveLocations, previewItinerary, saveItinerary } from "../../api/itineraries";
 import { Page, Field } from "../../components/common/PageKit";
 import EmptyState from "../../components/common/EmptyState";
+import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { useAuth } from "../../context/AuthContext";
 import { candidateSetLines, planSourceLabel, previewExplanation, previewHeading } from "../../utils/itineraryPreview";
 
@@ -551,6 +552,11 @@ export default function ApiItineraryPlannerPage() {
           )}
         </div>
       </div>
+      {user?.role === "USER" && !pendingEmailVerification ? (
+        <div className="mt-6">
+          <TripRoutePanel />
+        </div>
+      ) : null}
     </Page>
   );
 }

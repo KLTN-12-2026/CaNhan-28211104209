@@ -43,6 +43,23 @@ import java.util.*;
   if(id!=null&&b.version!=version)throw DomainException.conflict("Chi nhánh đã thay đổi.");
   b.name=name.strip();b.address=address.strip();if(id==null)b.status="ACTIVE";branches.saveAndFlush(b);return new BranchView(b.id,b.name,b.address,b.status,b.version);
  }
+ /** Branch point for driving routes; null coordinates mean the Admin has not entered them yet. */
+ public record Coordinates(String branchId,String name,String status,java.math.BigDecimal latitude,java.math.BigDecimal longitude,long version){
+  public boolean located(){return latitude!=null&&longitude!=null;}
+ }
+ public Coordinates coordinates(String id){var b=branches.findById(id).orElseThrow(DomainException::missing);return new Coordinates(b.id,b.name,b.status,b.latitude,b.longitude,b.version);}
+ public List<Coordinates> allCoordinates(Actor actor){actor.require("ADMIN");return branches.findAll().stream().map(b->new Coordinates(b.id,b.name,b.status,b.latitude,b.longitude,b.version)).toList();}
+ @Transactional public Coordinates locate(Actor actor,String id,java.math.BigDecimal latitude,java.math.BigDecimal longitude,long expectedVersion){
+  actor.require("ADMIN");
+  if((latitude==null)!=(longitude==null))throw DomainException.bad("Cần nhập cả vĩ độ và kinh độ, hoặc để trống cả hai.");
+  if(latitude!=null&&(latitude.abs().compareTo(java.math.BigDecimal.valueOf(90))>0||longitude.abs().compareTo(java.math.BigDecimal.valueOf(180))>0))
+   throw DomainException.bad("Vĩ độ phải trong [-90, 90], kinh độ trong [-180, 180].");
+  if(latitude!=null&&(latitude.scale()>7||longitude.scale()>7))throw DomainException.bad("Tọa độ tối đa 7 chữ số thập phân.");
+  var b=branches.lock(id).orElseThrow(DomainException::missing);
+  if(b.version!=expectedVersion)throw DomainException.conflict("Chi nhánh đã thay đổi. Vui lòng tải lại trước khi lưu.");
+  b.latitude=latitude;b.longitude=longitude;branches.saveAndFlush(b);
+  return new Coordinates(b.id,b.name,b.status,b.latitude,b.longitude,b.version);
+ }
  @Transactional public BranchView changeStatus(Actor actor,String id,String status,long expectedVersion){
   actor.require("ADMIN");
   if((!"ACTIVE".equals(status)&&!"INACTIVE".equals(status))||expectedVersion<0)throw DomainException.bad("Trạng thái phải là ACTIVE/INACTIVE và expectedVersion không âm.");

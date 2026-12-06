@@ -1,0 +1,258 @@
+package com.carrental.modules.ai.routing;
+
+import com.carrental.exception.DomainException;
+import com.carrental.modules.ai.AiDiagnostics;
+import com.carrental.modules.ai.AiProviderCapacity;
+import com.carrental.modules.ai.AiRequestDeadline;
+import com.carrental.modules.booking.service.BookingService;
+import com.carrental.modules.branch.service.BranchService;
+import com.carrental.modules.location.service.LocationService;
+import com.carrental.modules.location.service.VisitMetadata;
+import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+/**
+ * B3 (02/12/2026): driving route between the pickup and return branches of a trip, catalog places near that route
+ * and a recomputed route through the places the customer ticks. Suggestions only; nothing is saved or booked.
+ * Every distance/time comes from the local OSRM graph; without a verified route nothing is invented.
+ */
+@Service
+public class TripRouteService {
+    public static final int MAX_CANDIDATES = 10;
+    public static final int MAX_STOPS = 6;
+
+    public record Request(String bookingId, String pickupBranchId, String returnBranchId, LocalDate date, List<String> stopIds) {}
+    public record End(String branchId, String name, double latitude, double longitude) {}
+    public record Candidate(String locationId, String name, String categoryName, double latitude, double longitude,
+                            double offRouteKm, double alongRouteKm, OsrmRoutingClient.Status detourStatus,
+                            Double detourMeters, Double detourSeconds, VisitMetadata.Hours hoursOnDate) {}
+    public record Plan(String mode, OsrmRoutingClient.Status status, End pickup, End destination, LocalDate date,
+                       Double mainDistanceMeters, Double mainDurationSeconds, double corridorKm,
+                       List<Candidate> candidates, List<String> stopIds,
+                       Double distanceMeters, Double durationSeconds, List<OsrmRoutingClient.Point> path,
+                       String googleMapsUrl, String attribution, String note) {}
+
+    private final BookingService bookings;
+    private final BranchService branches;
+    private final LocationService locations;
+    private final OsrmRoutingClient routing;
+    private final boolean enabled;
+    private final double corridorKm;
+    private final double loopRadiusKm;
+    private final AiDiagnostics diagnostics;
+    @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
+
+    public TripRouteService(BookingService bookings, BranchService branches, LocationService locations, OsrmRoutingClient routing,
+                            @Value("${app.ai-routing-enabled:false}") boolean enabled,
+                            @Value("${app.trip-route.corridor-km:5}") double corridorKm,
+                            @Value("${app.trip-route.loop-radius-km:15}") double loopRadiusKm,
+                            AiDiagnostics diagnostics) {
+        if (!(corridorKm > 0 && corridorKm <= 50) || !(loopRadiusKm > 0 && loopRadiusKm <= 100))
+            throw new IllegalArgumentException("Bán kính gợi ý lộ trình không hợp lệ.");
+        this.bookings = bookings; this.branches = branches; this.locations = locations; this.routing = routing;
+        this.enabled = enabled; this.corridorKm = corridorKm; this.loopRadiusKm = loopRadiusKm; this.diagnostics = diagnostics;
+    }
+
+    public Plan suggest(Actor actor, Request request) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
+        actor.require("USER");
+        AiRequestDeadline deadline = AiRequestDeadline.start(Duration.ofSeconds(30), AiRequestDeadline.Operation.ROUTE_PREVIEW);
+        if (!enabled) {
+            diagnostics.record(deadline.operation(), AiDiagnostics.Provider.OSRM, "NOT_PINNED", AiDiagnostics.Cause.DISABLED, deadline.elapsedNanos());
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Tính năng xem tuyến chưa được bật.");
+        }
+        if (request == null) throw DomainException.bad("Thiếu thông tin chuyến đi.");
+        List<String> stopIds = stops(request.stopIds());
+
+        String pickupId, returnId; LocalDate date;
+        if (request.bookingId() != null && !request.bookingId().isBlank()) {
+            if (request.pickupBranchId() != null || request.returnBranchId() != null || request.date() != null)
+                throw DomainException.bad("Chọn theo đơn thuê hoặc theo chi nhánh và ngày, không trộn hai cách.");
+            var ends = bookings.tripEnds(actor, request.bookingId().strip());
+            pickupId = ends.pickupBranchId(); returnId = ends.returnBranchId(); date = ends.pickupDate();
+        } else {
+            if (blank(request.pickupBranchId()) || blank(request.returnBranchId()) || request.date() == null)
+                throw DomainException.bad("Cần chi nhánh nhận, chi nhánh trả và ngày đi.");
+            pickupId = request.pickupBranchId().strip(); returnId = request.returnBranchId().strip(); date = request.date();
+            requireActive(pickupId); requireActive(returnId);
+        }
+        End pickup = end(pickupId), destination = end(returnId);
+        boolean loop = pickup.branchId().equals(destination.branchId());
+        var catalog = locations.activeCatalog(actor);
+        try {
+            return loop ? loop(pickup, date, catalog, stopIds, deadline) : oneWay(pickup, destination, date, catalog, stopIds, deadline);
+        } catch (AiProviderCapacity.CapacityExceededException error) {
+            throw new DomainException(HttpStatus.TOO_MANY_REQUESTS, "Đang xử lý nhiều tuyến; vui lòng thử lại.");
+        }
+    }
+
+    private Plan oneWay(End a, End b, LocalDate date, List<LocationService.PublicView> catalog, List<String> stopIds, AiRequestDeadline deadline) {
+        var main = routing.routeWithPath(List.of(point(a), point(b)), deadline);
+        var estimate = main.estimate();
+        if (estimate.status() != OsrmRoutingClient.Status.VERIFIED)
+            return new Plan("ONE_WAY", estimate.status(), a, b, date, null, null, corridorKm, List.of(), List.of(), null, null, List.of(), null,
+                estimate.attribution(), unavailable(estimate.status()));
+        var near = new ArrayList<Candidate>();
+        for (var item : catalog) {
+            var p = new OsrmRoutingClient.Point(item.latitude().doubleValue(), item.longitude().doubleValue());
+            double[] offAlong = offAndAlong(p, main.path());
+            if (offAlong[0] <= corridorKm) near.add(candidate(item, p, offAlong[0], offAlong[1], null, date));
+        }
+        near.sort(Comparator.comparingDouble(Candidate::alongRouteKm).thenComparing(Candidate::locationId));
+        var kept = near.size() > MAX_CANDIDATES ? near.subList(0, MAX_CANDIDATES) : near;
+        var withDetour = new ArrayList<Candidate>();
+        for (var c : kept) {
+            var via = routing.route(List.of(point(a), new OsrmRoutingClient.Point(c.latitude(), c.longitude()), point(b)), deadline);
+            withDetour.add(detour(c, via, estimate));
+        }
+        return finish("ONE_WAY", a, b, date, estimate, main.path(), withDetour, stopIds, deadline);
+    }
+
+    private Plan loop(End a, LocalDate date, List<LocationService.PublicView> catalog, List<String> stopIds, AiRequestDeadline deadline) {
+        var near = new ArrayList<Candidate>();
+        var origin = point(a);
+        for (var item : catalog) {
+            var p = new OsrmRoutingClient.Point(item.latitude().doubleValue(), item.longitude().doubleValue());
+            double km = haversineKm(origin, p);
+            if (km <= loopRadiusKm) near.add(candidate(item, p, km, km, null, date));
+        }
+        near.sort(Comparator.comparingDouble(Candidate::offRouteKm).thenComparing(Candidate::locationId));
+        var kept = near.size() > MAX_CANDIDATES ? near.subList(0, MAX_CANDIDATES) : near;
+        var withDetour = new ArrayList<Candidate>();
+        for (var c : kept) {
+            var round = routing.route(List.of(origin, new OsrmRoutingClient.Point(c.latitude(), c.longitude()), origin), deadline);
+            withDetour.add(detour(c, round, null));
+        }
+        var none = new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.VERIFIED, 0.0, 0.0, "© OpenStreetMap contributors; OSRM driving estimate");
+        return finish("LOOP", a, a, date, none, List.of(origin), withDetour, stopIds, deadline);
+    }
+
+    private Plan finish(String mode, End a, End b, LocalDate date, OsrmRoutingClient.Estimate main, List<OsrmRoutingClient.Point> mainPath,
+                        List<Candidate> candidates, List<String> stopIds, AiRequestDeadline deadline) {
+        boolean loop = "LOOP".equals(mode);
+        String note = loop
+            ? "Nhận và trả cùng chi nhánh: các điểm gợi ý nằm trong " + format(loopRadiusKm) + " km quanh chi nhánh; quãng đường là đi và về."
+            : "Các điểm gợi ý nằm trong " + format(corridorKm) + " km quanh tuyến chính, xếp theo thứ tự dọc tuyến.";
+        if (stopIds.isEmpty()) {
+            String url = loop ? null : mapsUrl(a, b, List.of());
+            return new Plan(mode, OsrmRoutingClient.Status.VERIFIED, a, b, date, main.distanceMeters(), main.durationSeconds(), corridorKm,
+                List.copyOf(candidates), List.of(), main.distanceMeters(), main.durationSeconds(), mainPath, url, main.attribution(), note);
+        }
+        var byId = new java.util.HashMap<String, Candidate>();
+        candidates.forEach(c -> byId.put(c.locationId(), c));
+        for (String id : stopIds)
+            if (!byId.containsKey(id)) throw DomainException.bad("Điểm ghé không nằm trong danh sách gợi ý của tuyến này.");
+        var ordered = candidates.stream().filter(c -> stopIds.contains(c.locationId())).toList();
+        var points = new ArrayList<OsrmRoutingClient.Point>();
+        points.add(point(a));
+        ordered.forEach(c -> points.add(new OsrmRoutingClient.Point(c.latitude(), c.longitude())));
+        points.add(point(b));
+        var chosen = routing.routeWithPath(points, deadline);
+        var estimate = chosen.estimate();
+        var orderedIds = ordered.stream().map(Candidate::locationId).toList();
+        if (estimate.status() != OsrmRoutingClient.Status.VERIFIED)
+            return new Plan(mode, estimate.status(), a, b, date, main.distanceMeters(), main.durationSeconds(), corridorKm, List.copyOf(candidates),
+                orderedIds, null, null, List.of(), null, estimate.attribution(), unavailable(estimate.status()));
+        return new Plan(mode, OsrmRoutingClient.Status.VERIFIED, a, b, date, main.distanceMeters(), main.durationSeconds(), corridorKm,
+            List.copyOf(candidates), orderedIds, estimate.distanceMeters(), estimate.durationSeconds(), chosen.path(),
+            mapsUrl(a, b, ordered), estimate.attribution(), note);
+    }
+
+    private static Candidate detour(Candidate c, OsrmRoutingClient.Estimate via, OsrmRoutingClient.Estimate main) {
+        if (via.status() != OsrmRoutingClient.Status.VERIFIED)
+            return new Candidate(c.locationId(), c.name(), c.categoryName(), c.latitude(), c.longitude(), c.offRouteKm(), c.alongRouteKm(),
+                via.status(), null, null, c.hoursOnDate());
+        double meters = main == null ? via.distanceMeters() : Math.max(0, via.distanceMeters() - main.distanceMeters());
+        double seconds = main == null ? via.durationSeconds() : Math.max(0, via.durationSeconds() - main.durationSeconds());
+        return new Candidate(c.locationId(), c.name(), c.categoryName(), c.latitude(), c.longitude(), c.offRouteKm(), c.alongRouteKm(),
+            OsrmRoutingClient.Status.VERIFIED, meters, seconds, c.hoursOnDate());
+    }
+
+    private static Candidate candidate(LocationService.PublicView item, OsrmRoutingClient.Point p, double off, double along,
+                                       OsrmRoutingClient.Status status, LocalDate date) {
+        VisitMetadata.Hours hours = item.metadata() == null ? null : item.metadata().hoursOn(date);
+        return new Candidate(item.id(), item.name(), item.categoryName(), p.latitude(), p.longitude(),
+            round(off), round(along), status, null, null, hours);
+    }
+
+    /** Distance (km) from the point to the line and the distance along the line to the closest spot. */
+    static double[] offAndAlong(OsrmRoutingClient.Point p, List<OsrmRoutingClient.Point> path) {
+        if (path.size() == 1) return new double[]{haversineKm(p, path.get(0)), 0};
+        double best = Double.MAX_VALUE, bestAlong = 0, walked = 0;
+        for (int i = 0; i + 1 < path.size(); i++) {
+            var s = path.get(i); var e = path.get(i + 1);
+            double cos = Math.cos(Math.toRadians(p.latitude()));
+            double sx = (s.longitude() - p.longitude()) * 111.320 * cos, sy = (s.latitude() - p.latitude()) * 110.574;
+            double ex = (e.longitude() - p.longitude()) * 111.320 * cos, ey = (e.latitude() - p.latitude()) * 110.574;
+            double dx = ex - sx, dy = ey - sy, len2 = dx * dx + dy * dy;
+            double t = len2 == 0 ? 0 : Math.max(0, Math.min(1, -(sx * dx + sy * dy) / len2));
+            double cx = sx + t * dx, cy = sy + t * dy, d = Math.sqrt(cx * cx + cy * cy);
+            double segment = Math.sqrt(len2);
+            if (d < best) { best = d; bestAlong = walked + t * segment; }
+            walked += segment;
+        }
+        return new double[]{best, bestAlong};
+    }
+
+    static double haversineKm(OsrmRoutingClient.Point a, OsrmRoutingClient.Point b) {
+        double dLat = Math.toRadians(b.latitude() - a.latitude()), dLon = Math.toRadians(b.longitude() - a.longitude());
+        double h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(Math.toRadians(a.latitude())) * Math.cos(Math.toRadians(b.latitude())) * Math.pow(Math.sin(dLon / 2), 2);
+        return 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+
+    /** Public Google Maps directions link (no API key), built only from coordinates stored by the backend. */
+    static String mapsUrl(End a, End b, List<Candidate> stops) {
+        var url = new StringBuilder("https://www.google.com/maps/dir/?api=1&travelmode=driving")
+            .append("&origin=").append(enc(coord(a.latitude(), a.longitude())))
+            .append("&destination=").append(enc(coord(b.latitude(), b.longitude())));
+        if (!stops.isEmpty())
+            url.append("&waypoints=").append(enc(String.join("|", stops.stream().map(c -> coord(c.latitude(), c.longitude())).toList())));
+        return url.toString();
+    }
+
+    private static String coord(double lat, double lon) { return String.format(Locale.ROOT, "%.7f,%.7f", lat, lon); }
+    private static String enc(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
+    private static double round(double km) { return Math.round(km * 100.0) / 100.0; }
+    private static String format(double km) { return km == Math.rint(km) ? Long.toString((long) km) : Double.toString(km); }
+    private static boolean blank(String s) { return s == null || s.isBlank(); }
+    private static OsrmRoutingClient.Point point(End e) { return new OsrmRoutingClient.Point(e.latitude(), e.longitude()); }
+
+    private static String unavailable(OsrmRoutingClient.Status status) {
+        return status == OsrmRoutingClient.Status.NO_ROUTE
+            ? "Bản đồ định tuyến không tìm được đường lái xe cho tuyến này; hệ thống không ước lượng thay."
+            : "Chưa tính được tuyến lúc này (dịch vụ định tuyến không phản hồi); hệ thống không ước lượng thay.";
+    }
+
+    private static List<String> stops(List<String> raw) {
+        if (raw == null) return List.of();
+        if (raw.stream().anyMatch(TripRouteService::blank)) throw DomainException.bad("Mã điểm ghé không hợp lệ.");
+        var unique = new LinkedHashSet<>(raw.stream().map(String::strip).toList());
+        if (unique.size() != raw.size()) throw DomainException.bad("Điểm ghé bị trùng.");
+        if (unique.size() > MAX_STOPS) throw DomainException.bad("Chọn tối đa " + MAX_STOPS + " điểm ghé.");
+        return List.copyOf(unique);
+    }
+
+    private void requireActive(String id) {
+        var c = branches.coordinates(id);
+        if (!"ACTIVE".equals(c.status())) throw DomainException.conflict("Chi nhánh " + c.name() + " đang tạm ngưng.");
+    }
+
+    private End end(String id) {
+        var c = branches.coordinates(id);
+        if (!c.located())
+            throw DomainException.conflict("Chi nhánh " + c.name() + " chưa có tọa độ; quản trị viên cần cập nhật trước khi xem tuyến.");
+        return new End(c.branchId(), c.name(), c.latitude().doubleValue(), c.longitude().doubleValue());
+    }
+}
