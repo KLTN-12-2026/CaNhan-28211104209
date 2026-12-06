@@ -55,6 +55,8 @@ export default function ApiItineraryPlannerPage() {
   const [preferredCategoryId, setPreferredCategoryId] = useState("");
   // P2-BRANCH: optional start branch, preview only (owner 04/12/2026).
   const [branches, setBranches] = useState([]);
+  const [branchLoadError, setBranchLoadError] = useState(false);
+  const [branchLoadAttempt, setBranchLoadAttempt] = useState(0);
   const [startBranchId, setStartBranchId] = useState("");
   const [returnToBranch, setReturnToBranch] = useState(false);
 
@@ -159,10 +161,18 @@ export default function ApiItineraryPlannerPage() {
   useEffect(() => {
     let active = true;
     listBranches()
-      .then((data) => { if (active) setBranches((data || []).filter((b) => b.status === "ACTIVE")); })
-      .catch(() => { if (active) setBranches([]); });
+      .then((data) => {
+        if (!active) return;
+        setBranches((data || []).filter((b) => b.status === "ACTIVE"));
+        setBranchLoadError(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setBranches([]);
+        setBranchLoadError(true);
+      });
     return () => { active = false; };
-  }, []);
+  }, [branchLoadAttempt]);
 
   async function handlePreview(e) {
     e.preventDefault();
@@ -328,6 +338,15 @@ export default function ApiItineraryPlannerPage() {
               ))}
             </select>
           </Field>
+          {branchLoadError && (
+            <div className="text-sm text-red-700">
+              <p role="alert">Không tải được danh sách trạm.</p>
+              <button type="button" data-testid="branch-load-retry" className="font-semibold underline"
+                onClick={() => setBranchLoadAttempt((attempt) => attempt + 1)}>
+                Thử lại
+              </button>
+            </div>
+          )}
           {startBranchId && (
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input

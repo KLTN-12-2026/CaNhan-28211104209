@@ -121,6 +121,82 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+test("ITIN-BRANCH-LOAD: failed load permits preview, retry restores active branches and branch interactions", async () => {
+  resetRequests();
+  const container = document.createElement("div"); document.body.append(container);
+  const root = createRoot(container); roots.add(root);
+  try {
+    await act(async () => root.render(createElement(AuthContext.Provider,
+      { value: { user: { id: "u1", role: "USER" } } },
+      createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+    await act(async () => resolve(take("/ai/locations"), [
+      { id: "loc-1", name: "Test A", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+    ]));
+    // The mounted trip-route tab loads its own branches before the planner effect.
+    await act(async () => resolve(take("/branches"), []));
+    await act(async () => take("/branches").reject(new Error("Network Error")));
+    const select = container.querySelector('[data-testid="start-branch"]');
+    assert.equal(container.querySelector('form [role="alert"]').textContent, "Không tải được danh sách trạm.");
+    const retry = container.querySelector('[data-testid="branch-load-retry"]');
+    assert.equal(retry.textContent.trim(), "Thử lại");
+    assert.equal(retry.type, "button");
+    assert.deepEqual([...select.options].map(o => [o.value, o.textContent]), [["", "Không tính chặng từ trạm"]]);
+    const submit = async () => act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.equal(container.querySelector('button[type="submit"]').disabled, false);
+    await submit();
+    const withoutBranch = take("/ai/itineraries/preview", "post");
+    assert.equal(JSON.parse(withoutBranch.config.data).startBranchId, null, "existing contract sends no branch as null");
+    await act(async () => retry.click());
+    assert.equal(requests.filter(r => r.config.url === "/ai/itineraries/preview").length, 1, "retry never submits the plan");
+    await act(async () => resolve(take("/branches"), [
+      { id: "branch-1", name: "Trạm hoạt động", status: "ACTIVE" },
+      { id: "branch-2", name: "Trạm ngừng hoạt động", status: "INACTIVE" },
+    ]));
+    assert.equal(container.querySelector('form [role="alert"]'), null);
+    assert.equal(container.querySelector('[data-testid="branch-load-retry"]'), null);
+    assert.deepEqual([...select.options].map(o => o.value), ["", "branch-1"]);
+    assert.equal(select.options[1].textContent, "Trạm hoạt động");
+    assert.equal(container.querySelector('input[type="checkbox"]'), null);
+    await act(async () => {
+      select.value = "branch-1";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    const checkbox = container.querySelector('input[type="checkbox"]');
+    assert.ok(checkbox.closest("label").textContent.includes("Quay về trạm"));
+    await act(async () => checkbox.click());
+    assert.equal(checkbox.checked, true);
+    await submit();
+    const withBranch = take("/ai/itineraries/preview", "post");
+    const criteria = JSON.parse(withBranch.config.data);
+    assert.equal(criteria.startBranchId, "branch-1");
+    assert.equal(criteria.returnToBranch, true);
+    await act(async () => resolve(withBranch, {
+      status: "VALIDATED", fingerprint: "fp", criteria, orderedLocationIds: ["loc-1"],
+      items: [], totals: { totalTravelMinutes: 0, totalDistanceMeters: 0 },
+      branchJourney: { outbound: { branchName: "Trạm hoạt động", travelMinutes: 10, distanceKm: 2 },
+        totalTravelMinutes: 10, totalDistanceKm: 2, finishTime: "09:00" },
+    }));
+    assert.equal(select.closest('[role="tabpanel"]').querySelectorAll("form").length, 1, "branch journey has no save form in the plan panel");
+    assert.equal(container.querySelector('[data-testid="branch-preview-only"]').textContent,
+      "Hành trình xuất phát từ chi nhánh hiện chỉ xem trước, chưa lưu được. Bỏ chọn chi nhánh để lưu hành trình.");
+    await act(async () => {
+      select.value = "";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(container.querySelector('input[type="checkbox"]'), null);
+    await submit();
+    const cleared = JSON.parse(take("/ai/itineraries/preview", "post").config.data);
+    assert.equal(cleared.startBranchId, null);
+    assert.equal(cleared.returnToBranch, false);
+    await act(async () => {
+      select.value = "branch-1";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(container.querySelector('input[type="checkbox"]').checked, false, "clearing resets the return choice");
+    assert.equal(requests.filter(r => r.config.url === "/itineraries").length, 0);
+  } finally { await unmountAll(); }
+});
+
 function take(url, method = "get") {
   const request = requests.find(
     (item) => !item.claimed && item.config.url === url && (item.config.method || "get").toLowerCase() === method
