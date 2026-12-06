@@ -7,7 +7,10 @@ What it does:
 - reads backend/.env.local (only keys used by application.yml); shell variables win over
   the file, the file wins over this script's feature defaults;
 - turns on DEPOSIT_ENABLED / DEPOSIT_METHOD=DEMO_QR_MANUAL / QWEN_PARSER_ENABLED /
-  AI_RECOMMENDATION_ENABLED unless the shell or the file says otherwise;
+  AI_RECOMMENDATION_ENABLED and MAIL_MODE=dev-log unless the shell or the file says otherwise;
+- requires EMAIL_OTP_SECRET (at least 32 bytes) since email verification (EV1);
+- with --routing, turns on AI_ROUTING_ENABLED and requires OSRM already answering on
+  127.0.0.1:5000 (it never starts the OSRM container);
 - reuses Ollama if 127.0.0.1:11434 already answers, otherwise starts `ollama serve`;
 - rebuilds the backend JAR only when it is missing or older than backend sources;
 - starts the JAR (JDK 21) and Vite in API mode, waits for health, and on Ctrl+C stops only
@@ -38,12 +41,14 @@ OLLAMA_EXE = Path(os.environ.get('KDRIVE_OLLAMA_EXE',
                                  'C:/Users/LENOVO/AppData/Local/Programs/Ollama/ollama.exe'))
 OLLAMA_MODELS = os.environ.get('KDRIVE_OLLAMA_MODELS', 'E:/AI_Cache/ollama')
 OLLAMA_PORT = 11434
-REQUIRED = ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET')
+REQUIRED = ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'EMAIL_OTP_SECRET')
+OSRM_PORT = 5000
 FEATURE_DEFAULTS = {
     'DEPOSIT_ENABLED': 'true',
     'DEPOSIT_METHOD': 'DEMO_QR_MANUAL',
     'QWEN_PARSER_ENABLED': 'true',
     'AI_RECOMMENDATION_ENABLED': 'true',
+    'MAIL_MODE': 'dev-log',
 }
 # Variables that would silently redirect Spring or Vite away from this launcher's settings.
 DROPPED_PREFIXES = ('SPRING_', 'VITE_')
@@ -108,11 +113,23 @@ def check_env(env):
                          + ' (set them in backend/.env.local or the shell)')
     if len(env['JWT_SECRET']) < 32:
         raise StartError('JWT_SECRET must be at least 32 characters')
+    if len(env['EMAIL_OTP_SECRET'].encode('utf-8')) < 32:
+        raise StartError('EMAIL_OTP_SECRET must be at least 32 bytes')
     host, port = db_endpoint(env['DB_URL'])
     if port == 3306:
         raise StartError('DB_URL points to port 3306, which belongs to another project; '
                          'use the KDrive MySQL port')
     return host, port
+
+
+def routing_env(env, enabled, osrm_open):
+    """--routing: the itinerary/route preview needs OSRM on 127.0.0.1:5000, started by the user beforehand."""
+    if not enabled:
+        return env
+    if not osrm_open:
+        raise StartError(f'--routing needs OSRM on 127.0.0.1:{OSRM_PORT}; start the registered OSRM '
+                         'container first (this script does not start Docker)')
+    return dict(env, AI_ROUTING_ENABLED='true')
 
 
 def port_open(port, host='127.0.0.1', timeout=.5):
@@ -249,6 +266,8 @@ def parse_args(argv=None):
     parser.add_argument('--no-ollama', action='store_true', help='do not check or start Ollama')
     parser.add_argument('--skip-build', action='store_true', help='use the existing JAR as is')
     parser.add_argument('--rebuild', action='store_true', help='always rebuild the JAR')
+    parser.add_argument('--routing', action='store_true',
+                        help='turn on AI_ROUTING_ENABLED; OSRM must already answer on 127.0.0.1:5000')
     parser.add_argument('--timeout', type=int, default=240, help='seconds to wait per service')
     return parser.parse_args(argv)
 
@@ -270,6 +289,7 @@ def main(argv=None):
         raise StartError(f'MySQL at {db_host}:{db_port} is not reachable; start the KDrive '
                          'MySQL container first (this script does not start Docker)')
     require_free((args.backend_port, args.frontend_port))
+    env = routing_env(env, args.routing, args.routing and port_open(OSRM_PORT))
     java = JAVA_HOME / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
     if not java.exists():
         raise StartError(f'JDK 21 not found at {JAVA_HOME}; set KDRIVE_JAVA_HOME')
@@ -280,6 +300,7 @@ def main(argv=None):
     print('Feature flags for this run:')
     for key in FEATURE_DEFAULTS:
         print(f'  {key}={env[key]}  ({sources[key]})')
+    print(f"  AI_ROUTING_ENABLED={env.get('AI_ROUTING_ENABLED', 'false')}  ({'--routing' if args.routing else 'default'})")
 
     if args.rebuild or (not args.skip_build and jar_is_stale()):
         build_backend(env)
