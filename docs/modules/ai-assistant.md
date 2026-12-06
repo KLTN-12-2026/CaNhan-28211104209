@@ -30,7 +30,7 @@ Mỗi tài khoản USER có 6 câu hỏi AI mỗi ngày theo lịch Việt Nam; 
 
 GET `/api/v1/ai/quota` chỉ USER, đọc lượt không trừ lượt: `{ "limit": 6, "used": 2, "remaining": 4, "resetAt": "2026-11-11T17:00:00Z", "hotline": { "number": "10008888", "sample": true } }`. Khi hết lượt, POST `/api/v1/ai/criteria/parse` trả 429 với cùng các trường cùng `code: "AI_DAILY_LIMIT"` và `message`, không gọi model. 429 không có mã này là trợ lý đang bận và có thể thử lại.
 
-Chatbox hiện “Còn x/6 lượt hỏi AI hôm nay”, đọc lại số lượt từ backend khi mở và sau mỗi câu trả lời, và tự đọc lại khi sang ngày mới (00:00 giờ Việt Nam). Khi hết lượt, ô nhập và câu gợi ý bị khóa; thông báo cho biết giờ có lượt mới, trang Tìm xe và hotline. Hotline 10008888 là số mẫu cho bản demo và được ghi rõ như vậy khi `hotline.sample` là true.
+Chatbox hiện “Còn x/6 lượt hỏi AI hôm nay”, đọc lại số lượt từ backend khi mở và sau mỗi câu trả lời, và tự đọc lại khi sang ngày mới (00:00 giờ Việt Nam). Khi hết lượt, ô nhập, nút gửi, ba câu hỏi gợi ý ban đầu và nút gửi lại bị khóa; các nút mục kiến thức trong câu trả lời (gợi ý của câu hỏi lại hoặc “chưa có thông tin”, và “Bạn còn hỏi”) vẫn bấm được vì backend trả nguyên văn mục đã duyệt, không gọi model và không trừ lượt. Thông báo cho biết giờ có lượt mới, trang Tìm xe và hotline. Hotline 10008888 là số mẫu cho bản demo và được ghi rõ như vậy khi `hotline.sample` là true.
 
 Cấu hình: `AI_DAILY_LIMIT` (mặc định 6), `AI_HOTLINE` (mặc định 10008888), `AI_HOTLINE_SAMPLE` (mặc định true; đặt false khi dùng số thật).
 

@@ -9,7 +9,7 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
   "messages": [ { "role": "user", "text": "Xin chào" }, { "role": "assistant", "text": "Chào bạn…" } ] }
 ```
 
-`choice` (tùy chọn) là ID mục kiến thức (`K-…`) trong `options` hoặc `followUps` của phản hồi trước mà khách bấm chọn: backend trả nguyên văn mục đó kèm nguồn, **không gọi model và không trừ lượt**; ID không phải mục trả lời (ví dụ câu từ chối) bị từ chối 400. `message` khi đó là tiêu đề mục và vẫn được kiểm như câu hỏi thường.
+`choice` (tùy chọn) là ID mục kiến thức (`K-…`) trong `options` hoặc `followUps` của phản hồi trước mà khách bấm chọn: backend trả nguyên văn mục đó kèm nguồn, **không gọi model và không trừ lượt**, kể cả khi đã hết lượt trong ngày; ID không phải mục trả lời (ví dụ câu từ chối) bị từ chối 400. `message` khi đó là tiêu đề mục và vẫn được kiểm như câu hỏi thường.
 
 `criteria` (tùy chọn) là tiêu chí tìm xe mà phản hồi trước trả về, trình duyệt gửi lại nguyên dạng: `{pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, askedField}`. Backend kiểm lại từng giá trị và bỏ giá trị không hợp lệ hoặc chi nhánh không còn hoạt động.
 
@@ -60,7 +60,7 @@ Model chỉ soạn nháp; backend quyết định nội dung trả về:
 
 ## Lỗi và hạn mức
 
-Theo [hạn mức hằng ngày](ai-assistant.md#hạn-mức-câu-hỏi-ai-mỗi-ngày), một câu chỉ trừ lượt khi backend đã có câu trả lời hoàn chỉnh cho nó (model trả lời, hậu kiểm và tìm xe xong). Lỗi phía backend sau khi model trả lời (ví dụ bước tìm xe lỗi) hoàn lại lượt. Khách tự đóng, tải lại hoặc đăng xuất khi backend vẫn hoàn tất câu trả lời thì lượt vẫn bị trừ. Không trừ lượt: 400, 401, 403, 503 (tắt hoặc lỗi provider), 429 khi trợ lý đang bận (không có `code`), hết thời gian chờ, và câu backend tự trả lời không cần model. Hết lượt trả 429 `code: "AI_DAILY_LIMIT"`, không gọi model. Số lượt còn lại (`quota.remaining`) đã trừ cả câu đang được trả lời; hạn mức giữ trong bộ nhớ của một backend nên khởi động lại thì đếm lại, và nhiều backend sẽ đếm riêng.
+Theo [hạn mức hằng ngày](ai-assistant.md#hạn-mức-câu-hỏi-ai-mỗi-ngày), một câu chỉ trừ lượt khi backend đã có câu trả lời hoàn chỉnh cho nó (model trả lời, hậu kiểm và tìm xe xong). Lỗi phía backend sau khi model trả lời (ví dụ bước tìm xe lỗi) hoàn lại lượt. Khách tự đóng, tải lại hoặc đăng xuất khi backend vẫn hoàn tất câu trả lời thì lượt vẫn bị trừ. Không trừ lượt: 400, 401, 403, 503 (tắt hoặc lỗi provider), 429 khi trợ lý đang bận (không có `code`), hết thời gian chờ, và câu backend tự trả lời không cần model. Hết lượt thì câu cần model trả 429 `code: "AI_DAILY_LIMIT"`, không gọi model; câu backend tự trả lời (kể cả bấm mục kiến thức qua `choice`) vẫn được trả lời. Số lượt còn lại (`quota.remaining`) đã trừ cả câu đang được trả lời; hạn mức giữ trong bộ nhớ của một backend nên khởi động lại thì đếm lại, và nhiều backend sẽ đếm riêng.
 
 ## Đo thời gian
 

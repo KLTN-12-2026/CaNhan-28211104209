@@ -290,6 +290,19 @@ class AiChatHttpTest {
         assertEquals("AI_DAILY_LIMIT", exhausted.getBody().path("code").asText());
         assertEquals("10008888", exhausted.getBody().path("hotline").path("number").asText());
         assertEquals(calls, PROVIDER_REQUESTS.size(), "an exhausted allowance never reaches the model");
+
+        // Decision #3: a chosen approved entry needs neither the model nor the allowance, so it is answered at 0.
+        var chosenAtZero = chat("demo-user", Map.of("message", "Đơn chờ xác nhận được giữ bao lâu?", "choice", "K-B04"));
+        assertEquals(200, chosenAtZero.getStatusCode().value());
+        assertEquals("ANSWER", chosenAtZero.getBody().path("intent").asText());
+        assertEquals("K-B04", chosenAtZero.getBody().path("citations").get(0).path("id").asText());
+        assertEquals(0, chosenAtZero.getBody().path("quota").path("remaining").asInt());
+        assertEquals(calls, PROVIDER_REQUESTS.size(), "no model call for a chosen entry");
+        // Still refused at 0: a typed question, a refusal entry as choice, personal data with a choice.
+        assertEquals(429, ask("demo-user", "Xin chào bạn, xe có bảo hiểm không?").getStatusCode().value());
+        assertEquals(400, chat("demo-user", Map.of("message", "x", "choice", "K-G01")).getStatusCode().value());
+        assertEquals(400, chat("demo-user", Map.of("message", "Gọi 0901234567", "choice", "K-B04")).getStatusCode().value());
+        assertEquals(0, remaining());
     }
 
     static List<String> ids(JsonNode options) {

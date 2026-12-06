@@ -115,7 +115,7 @@ test('C4.1 the daily limit locks sending with the sample hotline, from the count
  assert.doesNotMatch(c.querySelector('.assistant-quota-empty').textContent,/biểu mẫu/);
  assert.equal(c.querySelector('form[aria-label="Gửi câu hỏi"]').querySelectorAll('input,select').length,0,'no criteria form in the chatbox');
  assert.ok([...c.querySelectorAll('a')].some(a=>a.getAttribute('href')==='/vehicles'&&/Tìm xe/.test(a.textContent)),'the Tìm xe link is still there');
- assert.equal(area().disabled,true);for(const b of c.querySelectorAll('.assistant-suggestions button'))assert.equal(b.disabled,true);
+ assert.equal(area().disabled,true);for(const b of c.querySelectorAll('.assistant-suggestions button'))assert.equal(b.disabled,true,'typed starter questions need the model and stay locked');
  assert.equal(chatRequests().length,0);
  await click(button('Bắt đầu lại'));await click(button('Thu nhỏ trợ lý'));
  root.unmount();root=createRoot(c);await mount();await open(5);
@@ -336,15 +336,33 @@ test('L2 "no information" offers its suggestions under a "Có phải bạn muố
  assert.ok(turn.querySelector('a[href="/vehicles"]'),'the vehicle-search link stays');
 });
 
-test('L2 suggestion buttons are locked while answering and when the allowance is used up',async()=>{
+test('L2 suggestion buttons are locked while answering; decision #3: approved-entry buttons stay usable when the allowance is used up',async()=>{
  await mount();await open();
  await send('Xin chào');
  await respond(take('/ai/chat'),reply('Mình là Trợ lý KDrive.',{intent:'CLARIFY',quota:quotaBody(0),options:[{id:'K-C01',title:'Thuê xe cần giấy tờ gì?'},{id:'K-B07',title:'Có phải đặt cọc không?'}]}));
- await send('Xe có bảo hiểm không?');
+ await send('Thuê xe cần giấy tờ gì? Có giao xe tận nhà không?');
  assert.ok([...c.querySelectorAll('.assistant-options button')].every(b=>b.disabled),'locked while answering');
- await respond(take('/ai/chat'),reply('Có.',{citations:[{id:'K-H05',title:'Xe có bảo hiểm không?'}],quota:quotaBody(6)}));
+ await respond(take('/ai/chat'),reply('Bạn cần GPLX còn hạn.',{citations:[{id:'K-C01',title:'Thuê xe cần giấy tờ gì?'}],quota:quotaBody(6),
+  followUps:[{id:'K-H07',title:'Có giao xe tận nhà không?'}]}));
  await respond(take('/ai/quota'),quotaBody(6));
- assert.ok([...c.querySelectorAll('.assistant-options button')].every(b=>b.disabled),'locked when the allowance is used up');
+ assert.ok(c.querySelector('.assistant-quota-empty'),'the allowance is used up');
+ assert.equal(area().disabled,true,'typing stays locked');
+ assert.equal(button('Gửi').disabled,true);
+ const entryButtons=[...c.querySelectorAll('.assistant-options button, .assistant-follow-ups button')];
+ assert.equal(entryButtons.length,3);
+ assert.ok(entryButtons.every(b=>!b.disabled),'approved-entry buttons are usable: no model, no allowance');
+ // A typed question cannot get through even if the form is submitted.
+ await send('Xe có bảo hiểm không?');
+ assert.equal(chatRequests().filter(r=>!r.claimed).length,0,'no typed question is sent');
+ await click(button('Có giao xe tận nhà không?'));
+ const req=take('/ai/chat');const body=JSON.parse(req.config.data);
+ assert.equal(body.choice,'K-H07');assert.equal(body.message,'Có giao xe tận nhà không?');
+ assert.ok(entryButtons.every(b=>b.disabled),'locked while answering');
+ await respond(req,reply('Chưa hỗ trợ giao xe tận nhà.',{citations:[{id:'K-H07',title:'Có giao xe tận nhà không?'}],quota:quotaBody(6)}));
+ assert.deepEqual(bubbles().slice(-2),['Bạn: Có giao xe tận nhà không?','Trợ lý: Chưa hỗ trợ giao xe tận nhà.']);
+ assert.ok(c.querySelector('.assistant-quota-empty'),'still used up');
+ await click(button('Có phải đặt cọc không?'));
+ assert.equal(JSON.parse(take('/ai/chat').config.data).choice,'K-B07','another approved entry can be chosen');
 });
 
 test('L4 the other questions of a message come back as "Bạn còn hỏi" buttons; one sends its title with the choice',async()=>{
