@@ -66,4 +66,19 @@ class ChatReadersTest {
         for (String no : List.of("Hủy đơn có được hoàn tiền không?", "Thuê xe cần giấy tờ gì?"))
             assertFalse(CriteriaResolver.asksAboutOwnBooking(no), no);
     }
+
+    @Test
+    void questionsThatMentionACarButAskNoSearchAreNotSearchRequests() {
+        // P1-M1.4 (C5.2-F5): more "xe" questions about the service, phrased as customers write them.
+        for (String no : List.of("xe co ghe tre em ko", "Xe bị hỏng giữa đường thì báo ai?", "Trả xe ở chi nhánh khác được không?",
+                "Xe có bảo hiểm không?", "Đổ xăng đầy trước khi trả xe à?", "Xe số tự động hay số sàn vậy?",
+                "Có giao xe tận nhà không?", "Xe đời mới không shop?"))
+            assertFalse(CriteriaResolver.asksForVehicles(no), no);
+        // Known limit, kept on purpose: "thuê xe …" is read as a search request even inside a policy question, because
+        // "Mình muốn thuê xe" must start a search. Such a question still gets its answer when the model picks ANSWER
+        // (live probe P1-M1.3: 4 of 4); the guard only stops a search the customer never asked for.
+        for (String limit : List.of("Thuê xe cần giấy tờ gì?", "Mình có bằng hạng B theo luật mới, thuê xe được không?",
+                "Mình muốn thuê xe"))
+            assertTrue(CriteriaResolver.asksForVehicles(limit), limit);
+    }
 }

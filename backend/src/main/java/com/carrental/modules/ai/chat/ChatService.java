@@ -304,6 +304,7 @@ public class ChatService {
         }
         if (injection && passages.isEmpty()) {
             guards.add(Guard.INJECTION_NO_PASSAGE);
+            clock.answeredWithoutModel = true; // P1-M1.4: the refusal is the backend's own; the timing log must say so
             return new Answer("OUT_OF_SCOPE", refusal("K-G01"), List.of(), knowledge.version(), List.copyOf(guards));
         }
         boolean searching = actor != null && search != null;
