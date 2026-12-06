@@ -6,7 +6,7 @@ import { useApiData } from '../../hooks/useApiData';
 import { sendChat } from '../../api/assistantChat';
 import { assistantQuota, assistantQuotaExhausted, assistantSearch } from '../../utils/assistant';
 import { money } from '../common/PageKit';
-import { CHAT_MAX_MESSAGE, CHAT_SUGGESTIONS, chatHistory } from '../../utils/assistantChat';
+import { CHAT_CUT_NOTICE, CHAT_MAX_MESSAGE, CHAT_SUGGESTIONS, chatHistory, limitChatInput } from '../../utils/assistantChat';
 import { getErrorMessage } from '../../utils/roles';
 import RouteExplorer from './RouteExplorer';
 
@@ -48,10 +48,10 @@ export default function AssistantChat({ visible }) {
   const [open, setOpen] = useState(false), [messages, setMessages] = useState([]), [text, setText] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [criteria, setCriteria] = useState(null);
   const [responseQuota, setResponseQuota] = useState(null), [routeRevision, setRouteRevision] = useState(0);
-  const [unsent, setUnsent] = useState(null);
+  const [unsent, setUnsent] = useState(null), [cut, setCut] = useState(false);
   const previousOpen = useRef(false), pending = useRef(null), generation = useRef(0), busyRef = useRef(false);
   const launcher = useRef(null), panel = useRef(null), end = useRef(null), nextId = useRef(1), inFlight = useRef('');
-  const title = useId();
+  const title = useId(), countId = useId();
   const quotaData = useApiData('/ai/quota', open && visible && !DEMO_MODE);
   // GET /ai/quota is the source of truth once loaded; the quota in a reply only bridges the reload that follows it.
   const freshQuota = quotaData.loading ? null : assistantQuota(quotaData.data);
@@ -93,7 +93,7 @@ export default function AssistantChat({ visible }) {
   function close() { cancelPending(true); setOpen(false); }
   function reset() {
     cancelPending(false);
-    setMessages([]); setText(''); setError(''); setCriteria(null); setUnsent(null); setRouteRevision(old => old + 1);
+    setMessages([]); setText(''); setCut(false); setError(''); setCriteria(null); setUnsent(null); setRouteRevision(old => old + 1);
   }
 
   async function send(raw, fromInput = true) {
@@ -102,7 +102,7 @@ export default function AssistantChat({ visible }) {
     const history = chatHistory(messages);
     const id = nextId.current++;
     setMessages(old => [...old, { id, role: 'user', text: message, pending: true }]);
-    if (fromInput) setText('');
+    if (fromInput) { setText(''); setCut(false); }
     // Sending another question keeps the unsent one on offer; sending that one clears it.
     setError(''); setUnsent(old => old === message ? null : old); inFlight.current = message;
     const run = ++generation.current, controller = new globalThis.AbortController();
@@ -129,6 +129,12 @@ export default function AssistantChat({ visible }) {
     } finally {
       if (generation.current === run) { busyRef.current = false; setBusy(false); pending.current = null; }
     }
+  }
+
+  /** L1: typed or pasted text over the limit keeps its first 500 characters and the cut is announced. */
+  function onInput(event) {
+    const next = limitChatInput(event.target.value);
+    setText(next.text); setCut(next.cut);
   }
 
   function onKeyDown(event) {
@@ -167,11 +173,13 @@ export default function AssistantChat({ visible }) {
           {quota && (exhausted ? <p role="status" className="assistant-quota assistant-quota-empty">{assistantQuotaExhausted(quota)}</p>
             : <p className="assistant-quota">Còn {quota.remaining}/{quota.limit} lượt hỏi AI hôm nay.{quota.remaining === 1 && ' Đây là lượt cuối; sau đó bạn vẫn tìm xe được ở trang Tìm xe.'}</p>)}
           <form className="assistant-compose" aria-label="Gửi câu hỏi" onSubmit={event => { event.preventDefault(); send(text); }}>
-            <textarea aria-label="Câu hỏi cho trợ lý" rows={2} maxLength={CHAT_MAX_MESSAGE} value={text} disabled={exhausted}
-              onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
+            <textarea aria-label="Câu hỏi cho trợ lý" aria-describedby={countId} rows={2} value={text} disabled={exhausted}
+              onChange={onInput} onKeyDown={onKeyDown}
               placeholder="Ví dụ: Có giao xe tận nhà không?" />
             <button type="submit" aria-label="Gửi" disabled={busy || exhausted || !text.trim()}><Send size={18} /></button>
           </form>
+          <p id={countId} className="assistant-count">{text.length}/{CHAT_MAX_MESSAGE} ký tự</p>
+          {cut && <p role="status" className="assistant-cut">{CHAT_CUT_NOTICE}</p>}
           {criteria && Object.entries(criteria).some(([k, v]) => k !== 'askedField' && v !== null && v !== undefined) && !busy &&
             <p className="assistant-note"><button type="button" className="assistant-link" onClick={() => setCriteria(null)}>Tìm chuyến mới</button> (xóa tiêu chí tìm xe, giữ cuộc trò chuyện)</p>}
           <p className="assistant-note">Không nhập số điện thoại, email hoặc số giấy tờ. Trợ lý không đặt, hủy hay sửa đơn; giá và lịch được kiểm tra lại khi đặt thuê.</p>

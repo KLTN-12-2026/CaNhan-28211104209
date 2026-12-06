@@ -90,11 +90,12 @@ class ChatPromptBuilderTest {
         assertEquals("lượt 10", p.messages().get(6).content());
         assertEquals("assistant", p.messages().get(6).role());
 
-        var long3 = List.of(new Turn(Role.USER, "a".repeat(900)), new Turn(Role.ASSISTANT, "b".repeat(900)),
-            new Turn(Role.USER, "c".repeat(900)));
+        // Each turn is within its role limit (L1: customer 500, assistant 1000); together they exceed 2000.
+        var long3 = List.of(new Turn(Role.ASSISTANT, "a".repeat(900)), new Turn(Role.USER, "b".repeat(500)),
+            new Turn(Role.ASSISTANT, "c".repeat(900)));
         var trimmed = ChatPromptBuilder.trim(long3);
         assertEquals(2, trimmed.size(), "the oldest turn that would exceed 2000 characters is dropped");
-        assertEquals("b".repeat(900), trimmed.get(0).text());
+        assertEquals("b".repeat(500), trimmed.get(0).text());
         assertTrue(trimmed.stream().mapToInt(t -> t.text().length()).sum() <= ChatPromptBuilder.MAX_HISTORY_CHARS);
     }
 
@@ -105,6 +106,7 @@ class ChatPromptBuilderTest {
         history.add(new Turn(Role.USER, "Gọi 0901234567 nhé"));
         history.add(new Turn(Role.USER, "   "));
         history.add(new Turn(Role.ASSISTANT, "x".repeat(1001)));
+        history.add(new Turn(Role.USER, "y".repeat(501)));
         history.add(new Turn(null, "không rõ vai"));
         history.add(null);
         history.add(new Turn(Role.USER, "  Mình muốn thuê xe  "));
@@ -114,12 +116,30 @@ class ChatPromptBuilderTest {
 
     @Test
     void currentQuestionWithSensitiveDataOrOutOfBoundsIsRefused() {
-        for (String bad : List.of("Email tôi a@b.vn", "Số tôi 0901234567", "GPLX 123456789012", "", "   ", "x".repeat(1001))) {
+        for (String bad : List.of("Email tôi a@b.vn", "Số tôi 0901234567", "GPLX 123456789012", "", "   ", "x".repeat(501), "x".repeat(1000))) {
             var e = assertThrows(DomainException.class, () -> builder.build(bad, List.of(), List.of()), bad);
             assertEquals(400, e.status.value());
         }
         assertThrows(DomainException.class, () -> builder.build(null, List.of(), List.of()));
-        assertEquals(2, builder.build("x".repeat(1000), null, null).messages().size());
+        assertEquals(2, builder.build("x".repeat(500), null, null).messages().size());
+        var e = assertThrows(DomainException.class, () -> builder.build("x".repeat(501), List.of(), List.of()));
+        assertEquals("Nhập câu hỏi từ 1 đến 500 ký tự.", e.getMessage());
+    }
+
+    @Test
+    void historyTurnLimitsDependOnTheRole() {
+        // L1: a customer turn has the question limit; an assistant turn may be an approved entry longer than that.
+        assertEquals(500, ChatPromptBuilder.MAX_MESSAGE);
+        assertEquals(1000, ChatPromptBuilder.MAX_ASSISTANT_TURN);
+        var kept = ChatPromptBuilder.trim(List.of(new Turn(Role.USER, "u".repeat(500)), new Turn(Role.ASSISTANT, "a".repeat(1000))));
+        assertEquals(List.of(new Turn(Role.USER, "u".repeat(500)), new Turn(Role.ASSISTANT, "a".repeat(1000))), kept);
+        assertEquals(List.of(new Turn(Role.ASSISTANT, "a".repeat(700))),
+            ChatPromptBuilder.trim(List.of(new Turn(Role.USER, "u".repeat(501)), new Turn(Role.ASSISTANT, "a".repeat(700)))),
+            "a customer turn over 500 characters is left out, an assistant turn of 700 is kept");
+        assertEquals(List.of(), ChatPromptBuilder.trim(List.of(new Turn(Role.ASSISTANT, "a".repeat(1001)))));
+        // The longest approved entry is longer than a question and must survive as history.
+        int longest = KB.entries().stream().mapToInt(x -> x.answer().length()).max().orElseThrow();
+        assertTrue(longest > ChatPromptBuilder.MAX_MESSAGE && longest <= ChatPromptBuilder.MAX_ASSISTANT_TURN, "longest entry " + longest);
     }
 
     @Test

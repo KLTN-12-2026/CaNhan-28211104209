@@ -15,7 +15,10 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class ChatPromptBuilder {
-    public static final int MAX_MESSAGE = 1000;
+    /** The customer's current question (L1: 500 characters, about 100 Vietnamese words). */
+    public static final int MAX_MESSAGE = 500;
+    /** One earlier assistant turn: an approved entry can exceed {@link #MAX_MESSAGE} and a reply may join two entries. */
+    public static final int MAX_ASSISTANT_TURN = 1000;
     public static final int MAX_HISTORY_TURNS = 6;
     public static final int MAX_HISTORY_CHARS = 2000;
     static final String NO_PASSAGE = "(không có đoạn liên quan)";
@@ -85,7 +88,7 @@ public class ChatPromptBuilder {
 
     /**
      * Most recent turns first back to {@link #MAX_HISTORY_TURNS} and {@link #MAX_HISTORY_CHARS}; turns that are
-     * blank, over {@link #MAX_MESSAGE} characters, contain a sensitive identifier or look like an attempt to change
+     * blank, longer than {@link #maxTurn(Role)} for their role, contain a sensitive identifier or look like an attempt to change
      * the instructions are left out.
      */
     static List<Turn> trim(List<Turn> history) {
@@ -95,7 +98,7 @@ public class ChatPromptBuilder {
         for (int i = history.size() - 1; i >= 0 && kept.size() < MAX_HISTORY_TURNS; i--) {
             Turn t = history.get(i);
             if (t == null || t.role() == null || t.text() == null || t.text().isBlank()
-                || t.text().length() > MAX_MESSAGE || SensitiveText.contains(t.text())) continue;
+                || t.text().length() > maxTurn(t.role()) || SensitiveText.contains(t.text())) continue;
             // R2: the client sends history back, so an "assistant" turn can be forged; instruction-like turns are left out.
             if (PromptInjection.matches(t.text())) continue;
             String text = t.text().strip();
@@ -105,4 +108,7 @@ public class ChatPromptBuilder {
         }
         return List.copyOf(kept);
     }
+
+    /** Longest earlier turn kept: a customer turn has the question limit, an assistant turn {@link #MAX_ASSISTANT_TURN}. */
+    static int maxTurn(Role role) { return role == Role.USER ? MAX_MESSAGE : MAX_ASSISTANT_TURN; }
 }

@@ -92,6 +92,8 @@ class AiChatHttpTest {
             .getBody().path("remaining").asInt();
     }
 
+    static final String LONG_ASSISTANT_TURN = ("Chào bạn, mình giúp gì được? " + "a".repeat(1000)).substring(0, 1000);
+
     @Test void chatContractRolesValidationAllowanceAndProviderFailures() {
         String question = "Đơn chờ xác nhận được giữ bao lâu?";
         assertEquals(401, ask(null, question).getStatusCode().value());
@@ -102,7 +104,12 @@ class AiChatHttpTest {
         assertEquals(400, ask("demo-user", "Email tôi là a@b.vn").getStatusCode().value());
         assertEquals(400, ask("demo-user", "Gọi 0901234567").getStatusCode().value());
         assertEquals(400, ask("demo-user", " ").getStatusCode().value());
-        assertEquals(400, ask("demo-user", "x".repeat(1001)).getStatusCode().value());
+        // L1: a question is 1-500 characters; history text is up to 1000 (an assistant turn can be a long approved entry).
+        var over = ask("demo-user", "x".repeat(501));
+        assertEquals(400, over.getStatusCode().value());
+        assertEquals(400, ask("demo-user", "x".repeat(1000)).getStatusCode().value());
+        assertEquals(400, chat("demo-user", Map.of("message", question, "messages",
+            List.of(Map.of("role", "assistant", "text", "a".repeat(1001))))).getStatusCode().value());
         var tooLong = new ArrayList<Map<String, String>>();
         for (int i = 0; i < 21; i++) tooLong.add(Map.of("role", "user", "text", "lượt " + i));
         assertEquals(400, chat("demo-user", Map.of("message", question, "messages", tooLong)).getStatusCode().value());
@@ -121,7 +128,7 @@ class AiChatHttpTest {
 
         // A grounded answer, with history passed as user/assistant turns.
         var answered = chat("demo-user", Map.of("message", question, "messages", List.of(
-            Map.of("role", "user", "text", "Xin chào"), Map.of("role", "assistant", "text", "Chào bạn, mình giúp gì được?"))));
+            Map.of("role", "user", "text", "Xin chào"), Map.of("role", "assistant", "text", LONG_ASSISTANT_TURN))));
         assertEquals(200, answered.getStatusCode().value());
         var body = answered.getBody();
         assertEquals("ANSWER", body.path("intent").asText());
@@ -140,6 +147,7 @@ class AiChatHttpTest {
         assertEquals(0, body.path("cards").size());
         var sent = PROVIDER_REQUESTS.get(0).path("messages");
         assertEquals(List.of("system", "user", "assistant", "user"), roles(sent));
+        assertEquals(LONG_ASSISTANT_TURN, sent.get(2).path("content").asText(), "a 1000-character assistant turn is kept");
         for (String forbidden : List.of("demo-user", "Bearer", "u1"))
             assertFalse(PROVIDER_REQUESTS.get(0).toString().contains("\"" + forbidden + "\""), forbidden);
 

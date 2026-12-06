@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/ai/chat")
 public class ChatController {
     public record TurnInput(@NotNull @Pattern(regexp = "user|assistant") String role,
-                            @NotBlank @Size(max = ChatPromptBuilder.MAX_MESSAGE) String text) {}
+                            @NotBlank @Size(max = ChatPromptBuilder.MAX_ASSISTANT_TURN) String text) {}
 
     public record Request(@NotBlank @Size(max = ChatPromptBuilder.MAX_MESSAGE) String message,
                           @Size(max = 20) List<@NotNull @Valid TurnInput> messages,
