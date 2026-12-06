@@ -7,6 +7,7 @@ import NoShowForm from "../../components/booking/NoShowForm";
 import { REPORT_CHANNELS, cancellationCauses, customerReportNeeded } from "../../utils/depositRules";
 import RentalBalance, { rentalBalanceBlocksHandover } from "../../components/booking/RentalBalance";
 import PaymentSchedule from "../../components/booking/PaymentSchedule";
+import { invoiceSummary } from "../../utils/invoiceSummary";
 import ContractDocument, { isNumberedContract } from "../../components/booking/ContractDocument";
 import ContractAcceptance from "../../components/booking/ContractAcceptance";
 import { contractAcceptance, handoverBlockedByContract } from "../../utils/contractAcceptance";
@@ -2321,7 +2322,14 @@ export function ApiDocumentPage({ kind, area }) {
           <section className="panel mx-auto max-w-3xl">
             <div className="mb-5 flex flex-wrap justify-between gap-3 border-b pb-4">
               <strong className="text-2xl text-teal-800">KDrive</strong>
-              <span className="font-semibold">{doc.id}</span>
+              <div className="text-right">
+                <span className="font-semibold">{doc.id}</span>
+                {kind === "invoice" && invoiceSummary(doc).issuedAt != null ? (
+                  <p className="mt-1 text-sm text-slate-500">
+                    Ngày phát hành: {dateTime(invoiceSummary(doc).issuedAt)}
+                  </p>
+                ) : null}
+              </div>
             </div>
             <dl className="grid gap-4 text-sm sm:grid-cols-2">
               {Object.entries(labels).map(([key, label]) => {
@@ -2358,6 +2366,12 @@ export function ApiDocumentPage({ kind, area }) {
                     <strong>{money(item.amount)}</strong>
                   </div>
                 ))}
+                {invoiceSummary(doc).total != null ? (
+                  <div className="flex justify-between gap-3 border-t pt-3 text-base" data-testid="invoice-total">
+                    <span className="font-semibold">Tổng cộng</span>
+                    <strong className="text-teal-800">{money(invoiceSummary(doc).total)}</strong>
+                  </div>
+                ) : null}
               </div>
             ) : null}
             <p className="mt-5 text-sm text-slate-500">

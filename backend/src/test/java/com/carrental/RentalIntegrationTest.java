@@ -77,7 +77,11 @@ class RentalIntegrationTest {
   JsonNode returned=request(post("/api/v1/bookings/"+id+"/actions"),hn,Map.of("next","RETURNED","version",handed.path("version").asLong(),"condition","Good","fuelLevel",5,"odometerKm",12150),200);
   assertEquals("hn",request(get("/api/v1/vehicles/v1"),null,null,200).path("currentBranchId").asText());
   request(post("/api/v1/bookings/"+id+"/actions"),hn,Map.of("next","COMPLETED","version",returned.path("version").asLong()),200);
-  assertEquals(2800000,request(get("/api/v1/bookings/"+id+"/invoice"),user,null,200).get(0).path("total").asLong());
+  JsonNode invoice=request(get("/api/v1/bookings/"+id+"/invoice"),user,null,200).get(0);
+  assertEquals(2800000,invoice.path("total").asLong());
+  // F-02 (P4-M4.5): the invoice page shows issued_at; it must come as ISO text with an offset the browser can read.
+  assertTrue(invoice.path("issued_at").isTextual(),invoice.toString());
+  java.time.OffsetDateTime.parse(invoice.path("issued_at").asText());
   request(post("/api/v1/reviews"),user,Map.of("bookingId",id,"rating",5,"content","Good"),200);
   request(post("/api/v1/reviews"),user,Map.of("bookingId",id,"rating",5,"content","Again"),409);
   // L01 custody assertion: occurredAt before handover or after return must be rejected (400)
