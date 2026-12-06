@@ -49,5 +49,5 @@ export function assistantQuota(data) {
   return { limit, remaining, resetText, hotline: hotline.number, sample: hotline.sample };
 }
 export function assistantQuotaExhausted(quota) {
-  return `Bạn đã dùng hết ${quota.limit} lượt hỏi trợ lý AI hôm nay; lượt mới có từ ${quota.resetText}. Bạn vẫn có thể điền biểu mẫu bên dưới, dùng trang Tìm xe hoặc gọi hotline ${quota.hotline}${quota.sample ? ' (số mẫu dùng cho bản demo)' : ''}.`;
+  return `Bạn đã dùng hết ${quota.limit} lượt hỏi trợ lý AI hôm nay; lượt mới có từ ${quota.resetText}. Bạn vẫn có thể tìm xe theo bộ lọc ở trang Tìm xe hoặc gọi hotline ${quota.hotline}${quota.sample ? ' (số mẫu dùng cho bản demo)' : ''}.`;
 }

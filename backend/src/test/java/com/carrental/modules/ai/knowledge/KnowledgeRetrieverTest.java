@@ -36,6 +36,48 @@ class KnowledgeRetrieverTest {
     }
 
     @Test
+    void synonymsMeetOnBothSidesWithoutTouchingOtherWords() {
+        var licence = KnowledgeRetriever.features("Bằng lái quốc tế");
+        assertTrue(licence.contains("gplx") && licence.contains("bang"), licence.toString());
+        assertTrue(KnowledgeRetriever.features("Giấy phép lái xe hạng B").contains("gplx"));
+        assertTrue(KnowledgeRetriever.features("Hình GPLX").contains("anh"));
+        assertTrue(KnowledgeRetriever.features("Viết review").contains("danh_gia"));
+        assertTrue(KnowledgeRetriever.features("Đi bao nhiêu cây số").contains("km"));
+        // Negative: "bớt" folds to "bot" and is not taken for a chatbot; "tự lái xe" is not a licence;
+        // a syllable that merely contains a phrase is not rewritten.
+        var discount = KnowledgeRetriever.features("Trả sớm có được bớt tiền không?");
+        assertTrue(discount.contains("bot") && !discount.contains("tro"), discount.toString());
+        assertFalse(KnowledgeRetriever.features("Thuê xe tự lái xe").contains("gplx"));
+        assertFalse(KnowledgeRetriever.features("Hinhanh").contains("anh"));
+        // M6 (#2): only photo phrases become "anh"; "hình" alone is left as it is.
+        for (String photo : List.of("Hình ảnh GPLX", "Đổi hình bằng lái", "Hình giấy phép lái xe", "Có cần chụp hình xe không"))
+            assertTrue(KnowledgeRetriever.features(photo).contains("anh"), photo);
+        for (String other : List.of("Hình thức thanh toán là gì?", "Địa hình đồi núi", "Hình phạt khi trả xe muộn", "Hình xe đẹp không"))
+            assertFalse(KnowledgeRetriever.features(other).contains("anh"), other);
+        // The L2 measure of how much a message says is unchanged by the rewriting.
+        assertEquals(4, KnowledgeRetriever.contentSyllables("giấy phép lái xe"));
+    }
+
+    @Test
+    void synonymsReachTheEntryWrittenWithTheOtherWord() {
+        assertEquals("K-F02", ids("Viết review cho xe ở đâu?").get(0));
+        assertTrue(ids("Ai được xem hình GPLX mình đã tải lên?").contains("K-C03"));
+        // M6 (#2): photo phrases still reach the photo entries first; "hình thức"/"địa hình" no longer lean on them.
+        assertEquals("K-C03", ids("Hình GPLX có bị gửi cho AI không?").get(0));
+        assertEquals("K-C04", ids("Đổi hình bằng lái thì sao?").get(0));
+        assertEquals("K-C04", ids("Tôi muốn thay hình GPLX").get(0));
+        assertEquals("K-B06", ids("Hình thức thanh toán là gì?").get(0));
+        assertEquals("K-B07", ids("Hình thức đặt cọc thế nào?").get(0));
+        for (String other : List.of("Địa hình đồi núi đi xe gì?", "KDrive nhận hình thức trả tiền nào?"))
+            assertFalse(new KnowledgeRetriever(KB).nearest(other, 3, 0.1).stream()
+                .anyMatch(m -> List.of("K-C03", "K-C04").contains(m.entry().id())), other + " is not about GPLX photos");
+        // A synonym behaves exactly like the word it stands for, no more: retrieval is not the off-topic guard
+        // ("Đánh giá phim…" already reached K-F02 before L3; the model's fixed refusal rule handles it).
+        assertEquals(ids("Đánh giá phim hay nhất năm nay"), ids("Review phim hay nhất năm nay"));
+        assertEquals(List.of(), ids("Bot nhạc hay nhất năm nay"), "'bot' is not rewritten, so it grounds nothing");
+    }
+
+    @Test
     void everySampleQuestionRanksItsOwnEntryFirst() {
         for (var e : KB.entries()) {
             if (e.kind() != KnowledgeBase.Kind.ANSWER) continue;

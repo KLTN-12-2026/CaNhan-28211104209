@@ -49,14 +49,59 @@ public class ChatService {
         /** The model chose a vehicle search the customer did not ask for; answered without searching (REVIEW #5). */
         SEARCH_NOT_REQUESTED,
         /** Sample hotline mentioned without its sample label; the label was added. */
-        HOTLINE_LABEL_ADDED
+        HOTLINE_LABEL_ADDED,
+        /** L2: greeting, thanks or filler with no question in it; guided without the model and without quota. */
+        NO_MAIN_IDEA,
+        /** L2: a very short question that fits several entries about equally; asked to choose, without the model. */
+        AMBIGUOUS_QUESTION,
+        /** L2: the approved "no information" reply came with the closest entries as suggestions. */
+        SUGGESTIONS_OFFERED,
+        /** L2: the customer chose a suggested entry; its approved text, without the model and without quota. */
+        CHOSEN_SUGGESTION,
+        /** L4: the message held several questions; the first was answered and the others offered as follow-ups. */
+        MULTI_QUESTION
     }
 
-    /** {@code criteria}, {@code missing} and {@code cards} are set only for a vehicle-search turn. */
+    /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
+    public record Option(String id, String title) {}
+
+    /**
+     * {@code criteria}, {@code missing} and {@code cards} are set only for a vehicle-search turn; {@code options}
+     * only for a CLARIFY turn or the approved "no information" reply; {@code followUps} (L4) only when the message
+     * held further questions than the one answered.
+     */
     public record Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
-                         ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards) {
+                         ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
+                         List<Option> options, List<Option> followUps) {
+        public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
+                      ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
+                      List<Option> options) {
+            this(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, options, List.of());
+        }
+
+        public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
+                      ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards) {
+            this(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.of());
+        }
+
         public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards) {
             this(intent, reply, citations, knowledgeVersion, guards, null, List.of(), List.of());
+        }
+
+        Answer withOptions(List<Option> more) {
+            return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more), followUps);
+        }
+
+        /** L4: the further questions, minus any entry this answer already cites or offers; adds MULTI_QUESTION. */
+        Answer withFollowUps(List<Option> more) {
+            var shown = new HashSet<String>(citations);
+            options.forEach(o -> shown.add(o.id()));
+            var kept = more.stream().filter(o -> !shown.contains(o.id())).limit(MAX_OPTIONS).toList();
+            if (kept.isEmpty()) return this;
+            var marked = new ArrayList<>(guards);
+            marked.add(Guard.MULTI_QUESTION);
+            return new Answer(intent, reply, citations, knowledgeVersion, List.copyOf(marked), criteria, missing, cards, options,
+                List.copyOf(kept));
         }
     }
 
@@ -69,6 +114,26 @@ public class ChatService {
     /** At most this many approved entries make up one policy answer. */
     static final int MAX_ANSWER_ENTRIES = 2;
     static final String EXPERIMENTAL_NOTICE = "Lưu ý: đây là chính sách KDrive đang thử nghiệm.";
+    /** L2: suggestions offered with a CLARIFY turn or the "no information" reply. */
+    static final int MAX_OPTIONS = 3;
+    /** L2: a suggestion for "no information" must cover at least this share of the question (retrieval needs 0.2). */
+    static final double SUGGESTION_MIN = 0.1;
+    /** L2: a question this short (content syllables) whose two best entries are this close is asked to choose. */
+    static final int AMBIGUOUS_MAX_SYLLABLES = 2;
+    static final double AMBIGUOUS_RATIO = 0.8;
+    static final String GUIDE_REPLY = "Mình là Trợ lý KDrive. Bạn muốn hỏi về điều gì? Bạn có thể chọn một câu dưới đây, "
+        + "hỏi về giấy tờ, đặt cọc, hủy đơn, nhận/trả xe, hoặc nhờ mình tìm xe theo ngày, chi nhánh và số người.";
+    static final String CLARIFY_REPLY = "Câu hỏi của bạn có thể thuộc nhiều nội dung. Bạn chọn một câu dưới đây, "
+        + "nói rõ hơn để mình trả lời đúng, hoặc nhờ mình tìm xe theo ngày, chi nhánh và số người nhé.";
+    /** Folded words asking the assistant to find or suggest a vehicle. */
+    private static final Pattern SEARCH_VERB = Pattern.compile("\\b(?:tim|kiem|goi y|de xuat|loc)\\b");
+    /** L2: entries offered when the message has no question in it. */
+    static final List<String> GUIDE_ENTRIES = List.of("K-C01", "K-B07", "K-E02");
+    /** Folded filler words: a message made only of these (and courtesy words) asks nothing. */
+    private static final Set<String> FILLER = Set.of(("alo lo hello hi hey chao xin ok oke okay oki uh um hmm hm test "
+        + "giup help ho cam on thanks thank you tks ty").split(" "));
+    private static final Set<String> COURTESY = Set.of(("a ah nhe nha voi oi ad admin shop ban minh toi em anh chi "
+        + "kdrive tro ly bot vay di nhieu rat").split(" "));
     private static final String ASK_WITHOUT_AMOUNT =
         "Bạn cho mình biết ngày nhận, ngày trả, điểm nhận/trả, số người và tổng ngân sách để mình gợi ý xe nhé. "
         + "Giá chính xác hiển thị ở bước báo giá.";
@@ -80,6 +145,8 @@ public class ChatService {
     private final AiDailyQuota quota;
     private final ChatVehicleSearch search;
     private final ChatTimings timings;
+    /** L5: per-day outcome counts, no content. */
+    private final ChatGaps gaps;
     /** Word runs of the system instructions that never occur in approved text: seeing one in a reply is a leak. */
     private final Set<String> instructionRuns;
     static final int LEAK_RUN = 8;
@@ -89,11 +156,18 @@ public class ChatService {
         this(knowledge, retriever, builder, model, quota, search, new ChatTimings());
     }
 
-    @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
                        ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings) {
+        this(knowledge, retriever, builder, model, quota, search, timings, new ChatGaps(java.time.Clock.systemUTC()));
+    }
+
+    @Autowired
+    public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
+                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ChatTimings timings, ChatGaps gaps) {
         this.timings = timings;
+        this.gaps = Objects.requireNonNull(gaps);
         this.knowledge = knowledge;
         this.retriever = retriever;
         this.builder = builder;
@@ -142,21 +216,40 @@ public class ChatService {
     /** As above, with the vehicle-search criteria the client carried from earlier turns (may be null). */
     public Answer answer(Actor actor, String message, List<ChatPromptBuilder.Turn> history,
                          ChatVehicleSearch.Session session, AiRequestDeadline deadline) {
+        return answer(actor, message, history, session, null, deadline);
+    }
+
+    /** As above; {@code choice} is the ID of a suggested entry the customer clicked (null for a typed question). */
+    public Answer answer(Actor actor, String message, List<ChatPromptBuilder.Turn> history,
+                         ChatVehicleSearch.Session session, String choice, AiRequestDeadline deadline) {
         actor.require("USER");
-        return answer(message, history, deadline, actor, session);
+        return answer(message, history, deadline, actor, session, choice);
     }
 
     public Answer answer(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline) {
-        return answer(message, history, deadline, null, null);
+        return answer(message, history, deadline, null, null, null);
     }
 
     private Answer answer(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
-                          ChatVehicleSearch.Session session) {
+                          ChatVehicleSearch.Session session, String choice) {
         // R7: every question records where its time went, errors included; no content is recorded.
         var clock = new ChatTimings.Clock();
         try {
-            var answer = answer(message, history, deadline, actor, session, clock);
+            // L4: several questions in one message → the first is answered, the others become follow-up buttons.
+            String asked = message;
+            List<Option> followUps = List.of();
+            if (choice == null && session == null && message != null && !looksLikeInjection(message)) {
+                var parts = questions(message);
+                if (parts.size() >= 2) {
+                    builder.build(message, history, List.of()); // the whole message is checked (400) as before
+                    followUps = followUps(parts);
+                    if (!followUps.isEmpty()) asked = parts.get(0);
+                }
+            }
+            var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
+                .withFollowUps(followUps);
             timings.add(clock.finish(answer.intent(), 200));
+            gaps.record(answer, knowledge.fallbackReply());
             return answer;
         } catch (DomainException e) {
             timings.add(clock.finish(null, e.status.value()));
@@ -167,14 +260,48 @@ public class ChatService {
         }
     }
 
-    private Answer answer(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
-                          ChatVehicleSearch.Session session, ChatTimings.Clock clock) {
+    /** L2: "no information" keeps its approved wording and offers the closest entries, if any, as next steps. */
+    private Answer withSuggestions(String message, Answer answer) {
+        if (!"ANSWER".equals(answer.intent()) || !answer.citations().isEmpty() || !answer.options().isEmpty()
+            || !answer.reply().equals(knowledge.fallbackReply())) return answer;
+        var options = options(retriever.nearest(message, MAX_OPTIONS, SUGGESTION_MIN));
+        if (options.isEmpty()) return answer;
+        var guards = new ArrayList<>(answer.guards());
+        guards.add(Guard.SUGGESTIONS_OFFERED);
+        return new Answer(answer.intent(), answer.reply(), answer.citations(), answer.knowledgeVersion(), List.copyOf(guards),
+            answer.criteria(), answer.missing(), answer.cards(), options);
+    }
+
+    private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
+                           ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock) {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
         clock.retrieveNanos = ChatTimings.Clock.since(t);
         var prompt = builder.build(message, history, passages); // 400 for blank, oversized or sensitive input
-        boolean injection = looksLikeInjection(message);
         var guards = new ArrayList<Guard>();
+        if (choice != null) {
+            // L2: a clicked suggestion is answered with that approved entry; no model, no allowance.
+            var entry = knowledge.find(choice).filter(e -> e.kind() == KnowledgeBase.Kind.ANSWER)
+                .orElseThrow(() -> DomainException.bad("Gợi ý không hợp lệ."));
+            guards.add(Guard.CHOSEN_SUGGESTION);
+            clock.answeredWithoutModel = true;
+            return done("ANSWER", approvedText(List.of(entry.id())), List.of(entry.id()), guards);
+        }
+        boolean injection = looksLikeInjection(message);
+        if (!injection && session == null) {
+            // L2: nothing asked, or too little to tell which entry: ask back with suggestions; no model, no allowance.
+            if (noMainIdea(message)) {
+                guards.add(Guard.NO_MAIN_IDEA);
+                clock.answeredWithoutModel = true;
+                return done("CLARIFY", GUIDE_REPLY, List.of(), guards)
+                    .withOptions(GUIDE_ENTRIES.stream().map(id -> option(knowledge.find(id).orElseThrow())).toList());
+            }
+            if (ambiguous(message, passages)) {
+                guards.add(Guard.AMBIGUOUS_QUESTION);
+                clock.answeredWithoutModel = true;
+                return done("CLARIFY", CLARIFY_REPLY, List.of(), guards).withOptions(options(passages));
+            }
+        }
         if (injection && passages.isEmpty()) {
             guards.add(Guard.INJECTION_NO_PASSAGE);
             return new Answer("OUT_OF_SCOPE", refusal("K-G01"), List.of(), knowledge.version(), List.copyOf(guards));
@@ -320,6 +447,63 @@ public class ChatService {
             }
         }
     }
+
+    /** L2: only greetings, thanks, filler and courtesy words ("Trợ lý ơi"), or no letter or digit at all. */
+    static boolean noMainIdea(String message) {
+        String words = wordsOnly(message);
+        if (words.isEmpty()) return true;
+        for (String w : words.split(" ")) if (!FILLER.contains(w) && !COURTESY.contains(w)) return false;
+        return true;
+    }
+
+    /** L2: a very short question whose two best entries score about the same. */
+    static boolean ambiguous(String message, List<KnowledgeRetriever.Match> passages) {
+        if (SEARCH_VERB.matcher(fold(message)).find()) return false; // "Tìm xe" starts a search, it is not vague
+        return passages.size() >= 2 && KnowledgeRetriever.contentSyllables(message) <= AMBIGUOUS_MAX_SYLLABLES
+            && passages.get(1).score() >= AMBIGUOUS_RATIO * passages.get(0).score();
+    }
+
+    /**
+     * L4: the questions of a message, in order: split after each "?" (context before a question stays with it, as in
+     * "Mình đi 3 ngày. Cần giấy tờ gì?"); a part counts only when it says something (not just a greeting or filler)
+     * and has at least {@value #MIN_QUESTION_SYLLABLES} content syllables. "và", commas and line breaks are not split
+     * points: one sentence stays one question.
+     */
+    static List<String> questions(String message) {
+        var out = new ArrayList<String>();
+        var part = new StringBuilder();
+        for (int i = 0; i < message.length(); i++) {
+            char c = message.charAt(i);
+            part.append(c);
+            if (c == '?' || i == message.length() - 1) {
+                String p = part.toString().strip();
+                part.setLength(0);
+                if (!p.isEmpty() && !noMainIdea(p) && KnowledgeRetriever.contentSyllables(p) >= MIN_QUESTION_SYLLABLES) out.add(p);
+            }
+        }
+        return out;
+    }
+
+    static final int MIN_QUESTION_SYLLABLES = 2;
+
+    /**
+     * L4: the best entry for each question after the first, when retrieval finds one; distinct. The limit of
+     * {@link #MAX_OPTIONS} applies after the answer's own entries are left out ({@link Answer#withFollowUps}).
+     */
+    private List<Option> followUps(List<String> parts) {
+        var out = new LinkedHashMap<String, Option>();
+        for (String p : parts.subList(1, parts.size())) {
+            var found = retriever.retrieve(p);
+            if (!found.isEmpty()) out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
+        }
+        return List.copyOf(out.values());
+    }
+
+    private static List<Option> options(List<KnowledgeRetriever.Match> matches) {
+        return matches.stream().limit(MAX_OPTIONS).map(m -> option(m.entry())).toList();
+    }
+
+    private static Option option(KnowledgeBase.Entry entry) { return new Option(entry.id(), entry.questions().get(0)); }
 
     /** Approved wording of the cited entries, in retrieval order; trial policies open with a fixed notice. */
     String approvedText(List<String> ids) {

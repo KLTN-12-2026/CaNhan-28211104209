@@ -80,6 +80,32 @@ Mở `http://127.0.0.1:5173`. Script dùng API mode, proxy `/api/v1` sang backen
 - Chạy `npm test`, `npm run lint`, `npm run build` trong `frontend`. Build không thay thế kiểm thử nghiệp vụ trên trình duyệt.
 - Ctrl+C ở từng terminal để dừng dịch vụ đã khởi động. Scripts không tự khởi động hoặc xóa MySQL.
 
+### Một lệnh, bật sẵn cọc QR DEMO và AI (máy local tự kiểm thử)
+
+```bash
+python scripts/operations/start-local-full.py
+```
+
+Trên Windows có thể bấm đúp `scripts/start-local-full.cmd`. Script đọc `backend/.env.local` và bật sẵn `DEPOSIT_ENABLED=true`, `DEPOSIT_METHOD=DEMO_QR_MANUAL`, `QWEN_PARSER_ENABLED=true`, `AI_RECOMMENDATION_ENABLED=true`. Thứ tự ưu tiên: biến trong terminal, rồi `.env.local`, rồi mặc định của script; muốn tắt một tính năng thì đặt cờ đó `=false` trong `.env.local`. `application.yml` giữ mặc định tắt.
+
+Trình tự chạy:
+
+1. Nếu cổng 11434 đã mở thì dùng lại Ollama; nếu chưa thì tự chạy `ollama serve` và báo khi thiếu model `qwen3:8b`.
+2. Build lại JAR khi JAR thiếu hoặc cũ hơn source. Bước này bỏ qua test nên không thay `./mvnw verify`.
+3. Chạy backend bằng JDK 21, rồi chạy Vite ở chế độ API, chờ health cả hai.
+4. In địa chỉ `http://127.0.0.1:5173` và thư mục log `.runtime/local-full/<thời điểm>/`.
+
+Ctrl+C chỉ dừng các tiến trình do script khởi động; Ollama đã chạy từ trước vẫn giữ nguyên.
+
+Script dừng với thông báo, không dừng dịch vụ khác, khi:
+
+- thiếu `DB_URL`/`DB_USER`/`DB_PASSWORD`/`JWT_SECRET`;
+- `DB_URL` trỏ cổng 3306;
+- MySQL chưa mở (script không khởi động Docker);
+- cổng 8080/5173 đang bận.
+
+Script không in secrets. Đơn mới tạo trong lúc chạy sẽ lưu chính sách cọc QR DEMO; đơn cũ giữ chính sách đã lưu. VNPAY cần merchant thật; vẽ tuyến/hành trình cần OSRM và không được bật trong script này. Tùy chọn: `--no-ollama`, `--skip-build`, `--rebuild`, `--env-file`, `--backend-port`, `--frontend-port`.
+
 ## Nhóm người sử dụng
 
 | Actor | Trách nhiệm |

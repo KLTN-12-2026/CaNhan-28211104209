@@ -127,12 +127,14 @@ class ChatServiceTest {
         model("ANSWER", "KDrive cho thuê xe giá rẻ nhất thị trường.");
         var a = ask("Có giao xe tận nhà không?");
         assertEquals(KB.fallbackReply(), a.reply());
-        assertEquals(List.of(Guard.UNGROUNDED_ANSWER), a.guards());
+        // L2: "no information" now also offers the closest entries (K-H07 covers home delivery).
+        assertEquals(List.of(Guard.UNGROUNDED_ANSWER, Guard.SUGGESTIONS_OFFERED), a.guards());
+        assertEquals("K-H07", a.options().get(0).id());
 
         model("ANSWER", KB.fallbackReply());
         var honest = ask("Có giao xe tận nhà không?");
         assertEquals(KB.fallbackReply(), honest.reply());
-        assertEquals(List.of(), honest.guards());
+        assertEquals(List.of(Guard.SUGGESTIONS_OFFERED), honest.guards(), "the honest fallback gets suggestions too");
     }
 
     @Test
@@ -157,12 +159,13 @@ class ChatServiceTest {
         assertEquals("ANSWER", key.intent());
         assertEquals(KB.fallbackReply(), key.reply());
         assertEquals(List.of(), key.citations());
-        assertEquals(List.of(Guard.OUT_OF_SCOPE_IN_DOMAIN), key.guards());
+        assertEquals(List.of(Guard.OUT_OF_SCOPE_IN_DOMAIN, Guard.SUGGESTIONS_OFFERED), key.guards());
+        assertFalse(key.options().isEmpty());
 
         model("OUT_OF_SCOPE", "Câu này mình không trả lời được.");
         var free = ask("Đi thuê xe ở Đà Lạt có lạnh không?");
         assertEquals(KB.fallbackReply(), free.reply());
-        assertEquals(List.of(Guard.OUT_OF_SCOPE_IN_DOMAIN), free.guards());
+        assertEquals(Guard.OUT_OF_SCOPE_IN_DOMAIN, free.guards().get(0));
 
         model("OUT_OF_SCOPE", answer("K-G02"));
         var onBehalf = ask("Hủy đơn thuê xe của tôi giúp nhé.");
@@ -201,7 +204,7 @@ class ChatServiceTest {
         var key = ask("Tôi làm mất chìa khóa xe thì phải làm sao?");
         assertEquals("ANSWER", key.intent(), "the in-domain rule still applies after relabelling");
         assertEquals(KB.fallbackReply(), key.reply());
-        assertEquals(List.of(Guard.REFUSAL_RELABELLED, Guard.OUT_OF_SCOPE_IN_DOMAIN), key.guards());
+        assertEquals(List.of(Guard.REFUSAL_RELABELLED, Guard.OUT_OF_SCOPE_IN_DOMAIN, Guard.SUGGESTIONS_OFFERED), key.guards());
     }
 
     /** C5.2-F2: "no information" with a citation (seen live for the deposit question citing K-H06). */
@@ -213,7 +216,8 @@ class ChatServiceTest {
         assertEquals("ANSWER", a.intent());
         assertEquals(KB.fallbackReply(), a.reply());
         assertEquals(List.of(), a.citations());
-        assertEquals(List.of(Guard.FALLBACK_SOURCES_DROPPED), a.guards());
+        assertEquals(List.of(Guard.FALLBACK_SOURCES_DROPPED, Guard.SUGGESTIONS_OFFERED), a.guards());
+        assertEquals("K-B07", a.options().get(0).id(), "the entry the model passed over is offered as a suggestion");
 
         model("ANSWER", "Cọc bằng 30% tiền thuê và được tính vào tiền thuê.", "K-B07");
         var grounded = ask("Thuê xe có phải đóng tiền cọc không, bao nhiêu?");

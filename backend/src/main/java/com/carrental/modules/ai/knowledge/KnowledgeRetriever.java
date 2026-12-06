@@ -67,6 +67,36 @@ public class KnowledgeRetriever {
         return scored.stream().limit(TOP_K).filter(m -> m.score() >= floor).toList();
     }
 
+    /**
+     * L2: the closest ANSWER entries for suggestions, even below {@link #THRESHOLD}: at most {@code n}, best first,
+     * each scoring at least {@code min} and at least {@link #RELATIVE} of the best. Never used to ground an answer.
+     */
+    public List<Match> nearest(String text, int n, double min) {
+        var query = features(text == null ? "" : text);
+        double total = 0;
+        for (String f : query) total += idf(f);
+        if (total == 0) return List.of();
+        var scored = new ArrayList<Match>();
+        for (var e : entries) {
+            double s = 0;
+            for (String f : query) {
+                if (questionFeatures.get(e.id()).contains(f)) s += idf(f);
+                else if (answerFeatures.get(e.id()).contains(f)) s += ANSWER_WEIGHT * idf(f);
+            }
+            scored.add(new Match(e, s / total));
+        }
+        scored.sort(Comparator.comparingDouble(Match::score).reversed().thenComparing(m -> m.entry().id()));
+        double floor = Math.max(min, scored.get(0).score() * RELATIVE);
+        return scored.stream().limit(n).filter(m -> m.score() > 0 && m.score() >= floor).toList();
+    }
+
+    /** Content syllables of the text (stop words and single letters left out): a measure of how much it says. */
+    public static int contentSyllables(String text) {
+        int n = 0;
+        for (String w : syllables(text == null ? "" : text)) if (!STOP.contains(w) && w.length() > 1) n++;
+        return n;
+    }
+
     private double idf(String feature) {
         return Math.log((entries.size() + 1) / (documentFrequency.getOrDefault(feature, 0) + 0.5));
     }
@@ -80,8 +110,40 @@ public class KnowledgeRetriever {
         return out;
     }
 
+    /**
+     * L3: folded phrases that mean the same thing, rewritten to one form on both sides (sample questions and the
+     * customer's question) before features are taken. Longest phrases first; whole syllables only. Chosen from the
+     * v3 development set; ambiguous short forms ("bot", which is also "bớt") are deliberately left out.
+     */
+    static final List<String[]> SYNONYMS = List.of(
+        new String[] {"giay phep lai xe", "bang gplx"},
+        new String[] {"bang lai xe", "bang gplx"},
+        new String[] {"bang lai", "bang gplx"},
+        new String[] {"tro ly ao", "tro ly"},
+        new String[] {"chatbot", "tro ly"},
+        new String[] {"hinh anh", "anh"},
+        // M6 (#2): "hinh" alone also starts "hinh thuc", "dia hinh", "hinh phat"; only photo contexts become "anh".
+        new String[] {"hinh gplx", "anh gplx"},
+        new String[] {"hinh bang", "anh bang"},
+        new String[] {"chup hinh", "chup anh"},
+        new String[] {"tro chuyen", "chat"},
+        new String[] {"hoi thoai", "chat"},
+        new String[] {"cay so", "km"},
+        new String[] {"review", "danh gia"},
+        new String[] {"nhan xet", "danh gia"},
+        new String[] {"truc tuyen", "online"},
+        new String[] {"qua mang", "online"});
+
+    static List<String> canonical(List<String> syllables) {
+        String s = " " + String.join(" ", syllables) + " ";
+        for (String[] p : SYNONYMS) s = s.replace(" " + p[0] + " ", " " + p[1] + " ");
+        var out = new ArrayList<String>();
+        for (String w : s.trim().split(" ")) if (!w.isEmpty()) out.add(w);
+        return out;
+    }
+
     static Set<String> features(String text) {
-        var t = syllables(text);
+        var t = canonical(syllables(text));
         var f = new LinkedHashSet<String>();
         for (String w : t) if (!STOP.contains(w) && w.length() > 1) f.add(w);
         for (int i = 0; i + 1 < t.size(); i++) {

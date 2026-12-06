@@ -28,5 +28,8 @@ test('C1.2 quota view trusts only a well-formed allowance and shows the reset in
  const q=assistantQuota(body);assert.deepEqual(q,{limit:6,remaining:0,resetText:'00:00 12/11/2026',hotline:'10008888',sample:true});
  assert.match(assistantQuotaExhausted(q),/hết 6 lượt.*00:00 12\/11\/2026.*hotline 10008888 \(số mẫu dùng cho bản demo\)\.$/);
  assert.doesNotMatch(assistantQuotaExhausted(assistantQuota({...body,hotline:{number:'19001234',sample:false}})),/số mẫu/);
+ // M2-F5: the chatbox has no criteria form any more; the notice points only to what is really there.
+ assert.equal(assistantQuotaExhausted(q),'Bạn đã dùng hết 6 lượt hỏi trợ lý AI hôm nay; lượt mới có từ 00:00 12/11/2026. Bạn vẫn có thể tìm xe theo bộ lọc ở trang Tìm xe hoặc gọi hotline 10008888 (số mẫu dùng cho bản demo).');
+ assert.doesNotMatch(assistantQuotaExhausted(q),/biểu mẫu/);
  for(const bad of [null,'x',{...body,remaining:7},{...body,remaining:-1},{...body,limit:1.5},{...body,resetAt:'later'},{...body,hotline:{number:'<b>',sample:true}},{...body,hotline:{number:'10008888'}}])assert.equal(assistantQuota(bad),null,JSON.stringify(bad));
 });

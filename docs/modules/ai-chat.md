@@ -1,6 +1,6 @@
 # Hỏi đáp Trợ lý KDrive — API
 
-POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ; bật cùng cờ `QWEN_PARSER_ENABLED`, tắt thì trả 503.
+POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ, bật cùng cờ `QWEN_PARSER_ENABLED`. Các nhánh cần model phụ thuộc provider: khi cờ tắt hoặc chưa có model thì trả 503 và không trừ lượt. Backend vẫn tự trả lời, không cần model, trong các trường hợp: bấm gợi ý (`choice`), câu không có ý chính hoặc mơ hồ (`CLARIFY`), tin nhắn có dấu hiệu chèn lệnh mà không có mục liên quan (`OUT_OF_SCOPE`), câu trả lời đúng trường đang hỏi trong phiên tìm xe, và tin nhắn nhiều câu mà câu đầu thuộc một trong các trường hợp trên (xem các mục dưới). Tin nhắn bị từ chối 400 vẫn là 400.
 
 ## Yêu cầu
 
@@ -9,19 +9,36 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
   "messages": [ { "role": "user", "text": "Xin chào" }, { "role": "assistant", "text": "Chào bạn…" } ] }
 ```
 
+`choice` (tùy chọn) là ID mục kiến thức (`K-…`) trong `options` hoặc `followUps` của phản hồi trước mà khách bấm chọn: backend trả nguyên văn mục đó kèm nguồn, **không gọi model và không trừ lượt**, kể cả khi đã hết lượt trong ngày; ID không phải mục trả lời (ví dụ câu từ chối) bị từ chối 400. `message` khi đó là tiêu đề mục và vẫn được kiểm như câu hỏi thường.
+
 `criteria` (tùy chọn) là tiêu chí tìm xe mà phản hồi trước trả về, trình duyệt gửi lại nguyên dạng: `{pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, askedField}`. Backend kiểm lại từng giá trị và bỏ giá trị không hợp lệ hoặc chi nhánh không còn hoạt động.
 
-`message` 1–1000 ký tự. `messages` là lịch sử do trình duyệt giữ, tối đa 20 lượt, `role` là `user` hoặc `assistant`, mỗi lượt tối đa 1000 ký tự. Backend chỉ gửi cho model 6 lượt gần nhất trong 2000 ký tự; không lưu hội thoại. Câu hỏi có email, số điện thoại (kể cả viết cách bằng khoảng trắng, dấu chấm, gạch hoặc +84) hoặc chuỗi số dài như số giấy tờ bị từ chối 400 trước khi gọi model; lượt lịch sử có các dữ liệu này bị bỏ. Đây là nhận diện các dạng phổ biến, không phải bộ phát hiện mọi dữ liệu cá nhân; khách vẫn được nhắc không nhập thông tin riêng tư.
+`message` 1–500 ký tự (quá 500 bị từ chối 400 trước khi gọi model, không trừ lượt). `messages` là lịch sử do trình duyệt giữ, tối đa 20 lượt, `role` là `user` hoặc `assistant`, mỗi lượt không rỗng và tối đa 4000 ký tự (vượt các giới hạn này bị từ chối 400, không gọi model, không trừ lượt). Backend chỉ gửi cho model 6 lượt gần nhất trong 2000 ký tự; lượt `user` dài quá 500 ký tự và lượt `assistant` dài quá 1000 ký tự (câu trả lời đã duyệt có thể dài hơn một câu hỏi) bị bỏ khỏi lịch sử, câu hỏi hiện tại vẫn được trả lời; không lưu hội thoại. Câu hỏi có email, số điện thoại (kể cả viết cách bằng khoảng trắng, dấu chấm, gạch hoặc +84) hoặc chuỗi số dài như số giấy tờ bị từ chối 400 trước khi gọi model; lượt lịch sử có các dữ liệu này bị bỏ. Đây là nhận diện các dạng phổ biến, không phải bộ phát hiện mọi dữ liệu cá nhân; khách vẫn được nhắc không nhập thông tin riêng tư.
 
 ## Phản hồi
 
 ```json
 { "intent": "ANSWER", "reply": "…", "citations": [ { "id": "K-B04", "title": "Đơn chờ xác nhận được giữ bao lâu?" } ],
-  "knowledgeVersion": "2026-11-12-v2", "criteria": null, "missing": [], "cards": [],
+  "knowledgeVersion": "2026-11-18-v4", "criteria": null, "missing": [], "cards": [], "options": [], "followUps": [],
   "quota": { "limit": 6, "used": 1, "remaining": 5, "resetAt": "2026-11-11T17:00:00Z", "hotline": { "number": "10008888", "sample": true } } }
 ```
 
-`intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt). `citations` là các mục kiến thức đã dùng.
+`intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt), `CLARIFY` (hỏi lại kèm gợi ý). `citations` là các mục kiến thức đã dùng. `options` là tối đa 3 mục gợi ý `{id, title}` (tiêu đề là câu hỏi đầu của mục); chỉ có ở `CLARIFY` và ở câu “chưa có thông tin”, các phản hồi khác là mảng rỗng. `followUps` là tối đa 3 mục `{id, title}` cho các câu hỏi còn lại khi tin nhắn có nhiều câu (xem dưới); không trùng mục trong `citations`/`options`, các phản hồi khác là mảng rỗng.
+
+## Câu thiếu ý chính, mơ hồ và “chưa có thông tin”
+
+Ngoài phiên tìm xe (không gửi `criteria`) và khi không có dấu hiệu chèn lệnh, backend xét trước khi gọi model:
+- **Không có ý chính**: tin nhắn chỉ gồm lời chào, cảm ơn, “ok”, “giúp mình với”, từ xưng hô hoặc không có chữ/số → `CLARIFY` với câu hướng dẫn cố định và 3 gợi ý (giấy tờ, đặt cọc, hủy đơn).
+- **Mơ hồ**: câu rất ngắn (tối đa 2 từ nội dung) mà mục liên quan thứ hai đạt từ 80% điểm mục đầu, ví dụ “Hủy đơn?”, “Giấy tờ?” → `CLARIFY` với câu hỏi lại cố định và tối đa 3 mục liên quan. Câu có từ tìm/kiếm/gợi ý/lọc (“Tìm xe”) không bị hỏi lại.
+- Hai trường hợp trên **không gọi model và không trừ lượt**.
+- **“Chưa có thông tin”**: câu đã duyệt giữ nguyên; nếu có mục gần (điểm từ 0,1, không dùng làm căn cứ trả lời) thì kèm tối đa 3 gợi ý “Có phải bạn muốn hỏi”. Lượt này vẫn tính như trước vì model đã trả lời.
+
+## Tin nhắn có nhiều câu hỏi
+
+Ngoài phiên tìm xe, khi không có `choice` và không có dấu hiệu chèn lệnh, tin nhắn được tách sau mỗi dấu `?` (câu bối cảnh trước dấu `?` đi cùng câu hỏi đó; “và”, dấu phẩy, xuống dòng không tách). Một phần chỉ tính là câu hỏi khi không chỉ là lời chào/từ đệm và có ít nhất 2 từ nội dung. Có từ 2 câu hỏi trở lên:
+- Cả tin nhắn vẫn được kiểm như trước (rỗng, quá 500 ký tự, có email/số điện thoại/số giấy tờ ở bất kỳ câu nào → 400).
+- Mỗi câu sau câu đầu lấy mục kiến thức phù hợp nhất (nếu có) làm `followUps`. Không câu nào có mục → xử lý cả tin nhắn như trước.
+- Có `followUps`: chỉ câu đầu được xử lý (hỏi lại, truy xuất, model — vẫn một lời gọi model và tính một lượt như câu thường). Bấm một nút gửi `choice` như gợi ý: nguyên văn mục, không gọi model, không trừ lượt.
 
 ## Tìm xe trong trò chuyện
 
@@ -43,8 +60,23 @@ Model chỉ soạn nháp; backend quyết định nội dung trả về:
 
 ## Lỗi và hạn mức
 
-Theo [hạn mức hằng ngày](ai-assistant.md#hạn-mức-câu-hỏi-ai-mỗi-ngày), một câu chỉ trừ lượt khi backend đã có câu trả lời hoàn chỉnh cho nó (model trả lời, hậu kiểm và tìm xe xong). Lỗi phía backend sau khi model trả lời (ví dụ bước tìm xe lỗi) hoàn lại lượt. Khách tự đóng, tải lại hoặc đăng xuất khi backend vẫn hoàn tất câu trả lời thì lượt vẫn bị trừ. Không trừ lượt: 400, 401, 403, 503 (tắt hoặc lỗi provider), 429 khi trợ lý đang bận (không có `code`), hết thời gian chờ, và câu backend tự trả lời không cần model. Hết lượt trả 429 `code: "AI_DAILY_LIMIT"`, không gọi model. Số lượt còn lại (`quota.remaining`) đã trừ cả câu đang được trả lời; hạn mức giữ trong bộ nhớ của một backend nên khởi động lại thì đếm lại, và nhiều backend sẽ đếm riêng.
+Theo [hạn mức hằng ngày](ai-assistant.md#hạn-mức-câu-hỏi-ai-mỗi-ngày), một câu chỉ trừ lượt khi backend đã có câu trả lời hoàn chỉnh cho nó (model trả lời, hậu kiểm và tìm xe xong). Lỗi phía backend sau khi model trả lời (ví dụ bước tìm xe lỗi) hoàn lại lượt. Khách tự đóng, tải lại hoặc đăng xuất khi backend vẫn hoàn tất câu trả lời thì lượt vẫn bị trừ. Không trừ lượt: 400, 401, 403, 503 (tắt hoặc lỗi provider), 429 khi trợ lý đang bận (không có `code`), hết thời gian chờ, và câu backend tự trả lời không cần model. Hết lượt thì câu cần model trả 429 `code: "AI_DAILY_LIMIT"`, không gọi model; câu backend tự trả lời (kể cả bấm mục kiến thức qua `choice`) vẫn được trả lời. Số lượt còn lại (`quota.remaining`) đã trừ cả câu đang được trả lời; hạn mức giữ trong bộ nhớ của một backend nên khởi động lại thì đếm lại, và nhiều backend sẽ đếm riêng.
 
 ## Đo thời gian
 
 Mỗi câu chat ghi một dòng log `ai_chat_timing`: kết quả (`intent` hoặc mã lỗi), có gọi model hay backend tự trả lời, thời gian truy xuất, đọc danh mục chi nhánh (một lần mỗi câu), gọi model, tìm xe và tổng; kèm số liệu Ollama trả về nếu có (thời gian nạp model, số token và thời gian đọc prompt, sinh câu trả lời). Dòng log chỉ có thời lượng và số đếm, không có câu hỏi, câu trả lời, tiêu chí hay tài khoản. Bản chạy đánh giá live ghi các số này vào từng lượt và `scripts/ai/evaluation/chat_timing_summary.py` tóm tắt p50/p95 theo loại câu, tách lượt model đang nạp (cold).
+
+## Thống kê câu chưa trả lời được (Admin)
+
+`GET /api/v1/admin/ai/chat-gaps` (chỉ ADMIN; USER/STAFF 403, chưa đăng nhập 401) trả số đếm theo ngày Việt Nam, mới nhất trước:
+
+```json
+{ "since": "2026-11-16T01:00:00Z",
+  "days": [{ "date": "2026-11-16", "questions": 12, "answered": 7, "chosen": 1, "noInformation": 2, "outOfScope": 1,
+             "askedBack": 1, "askedBackNoMainIdea": 1, "askedBackAmbiguous": 0, "multiQuestion": 1,
+             "suggestedEntries": { "K-D03": 2, "K-D06": 1 } }] }
+```
+
+- Mỗi câu trả lời thành công (HTTP 200) tính vào `questions` và đúng một nhóm: `answered` (có nguồn, tìm xe, hỏi thiếu tiêu chí), `chosen` (bấm gợi ý/câu còn lại), `noInformation` (câu “chưa có thông tin”), `outOfScope` (câu từ chối), `askedBack` (hỏi lại; tách lời chào/không ý chính và câu mơ hồ). `multiQuestion` đếm tin nhắn có nhiều câu hỏi. `suggestedEntries` đếm số lần mỗi mục kiến thức được gợi ý kèm câu “chưa có thông tin” — gợi ý mục nào cần thêm câu hỏi mẫu.
+- Câu bị từ chối nhập (400), hết lượt, provider bận/lỗi, quá thời gian không được tính.
+- Chỉ lưu số đếm và ID mục kiến thức; **không lưu câu hỏi, câu trả lời, tài khoản hay thời điểm từng câu**. Giữ trong bộ nhớ 7 ngày lịch gần nhất theo giờ Việt Nam (hôm nay và 6 ngày trước, kể cả ngày không có câu hỏi; ngày cũ hơn bị loại cả khi chỉ đọc), không ghi DB; khởi động lại backend thì đếm lại từ 0 (`since` là thời điểm bắt đầu đếm). Chưa có màn hình Admin cho số liệu này.
