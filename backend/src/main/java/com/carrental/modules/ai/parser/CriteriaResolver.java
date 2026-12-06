@@ -176,11 +176,15 @@ public final class CriteriaResolver {
      * P4-M4.4-F3: a message about getting a vehicle ("tôi muốn nhận xe ngày …", "cần xe 4 chỗ ngày …") that is not a
      * rules question nor about the customer's own booking. Together with a stated criterion it is a search request.
      */
-    private static final java.util.regex.Pattern VEHICLE_WORD = java.util.regex.Pattern.compile("\\bxe\\b");
+    // ACC-ALL A1: "xe" alone is not enough ("bán xe", "xe buýt", "sửa xe", "kẹt xe", "đi xe … mất bao lâu"); the customer
+    // must want to get a vehicle ("cần/muốn/nhận/lấy … xe", not selling, repairing, washing or buying one) or name a seat count.
+    private static final java.util.regex.Pattern GET_VEHICLE = java.util.regex.Pattern.compile(
+        "\\b(?:can|muon|nhan|lay)\\b(?:\\s+(?!(?:ban|sua|rua|mua|do)\\b)\\S+){0,3}?\\s+xe\\b(?!\\s+(?:buyt|bus|khach)\\b)"
+        + "|\\b[0-9]{1,2}\\s+cho\\b");
 
     public static boolean wantsVehicle(String text) {
         String words = StatedCriteria.words(text);
-        return VEHICLE_WORD.matcher(words).find() && !RULES_QUESTION.matcher(words).find()
+        return GET_VEHICLE.matcher(words).find() && !RULES_QUESTION.matcher(words).find()
             && !OWN_BOOKING.matcher(words).find() && !OWN_BOOKING_LOOKUP.matcher(words).find();
     }
 

@@ -65,7 +65,7 @@ class ChatSearchRecoveryTest {
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
-            new AiDailyQuota(6, "10008888", true, Clock.systemUTC()), new ChatVehicleSearch(catalog, recommendations, CLOCK),
+            new AiDailyQuota(100, "10008888", true, Clock.systemUTC()), new ChatVehicleSearch(catalog, recommendations, CLOCK),
             new ChatTimings());
     }
 
@@ -127,6 +127,40 @@ class ChatSearchRecoveryTest {
             assertEquals("OUT_OF_SCOPE", a.intent(), message);
             assertEquals(refusal(), a.reply(), message);
             assertFalse(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
+        }
+    }
+
+    /** ACC-ALL A1: "xe" with a date is not a search unless the customer wants to get a vehicle. */
+    @Test
+    void offTopicMessagesAboutOtherVehiclesStayAsTheModelAnswered() throws Exception {
+        var messages = List.of("Tôi muốn bán xe vào ngày 25/12/2026, KDrive có mua không?",
+            "Xe buýt từ Đà Nẵng đi Hội An ngày 25/12/2026 chạy mấy giờ?", "Sửa xe ở Đà Nẵng ngày 25/12/2026 chỗ nào tốt?",
+            "Rửa xe ngày 25 tháng 12 năm 2026 ở đâu rẻ?", "Kẹt xe ở Đà Nẵng ngày 25/12/2026 không?",
+            "Đi xe từ Đà Nẵng ra Huế ngày 25/12/2026 mất bao lâu?", "Tôi cần mua xe cũ ngày 25/12/2026");
+        for (String message : messages) {
+            modelSays("OUT_OF_SCOPE", refusal());
+            var refused = ask(message);
+            // An in-domain word may turn the refusal into the "no information" reply (older guard); never into a search.
+            assertTrue(List.of(refusal(), KB.fallbackReply()).contains(refused.reply()), message + " -> " + refused.reply());
+            assertNull(refused.criteria() == null ? null : refused.criteria().pickupDate(), message);
+            assertFalse(refused.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
+            modelSays("ANSWER", KB.fallbackReply());
+            var unknown = ask(message);
+            assertNotEquals("ASK_MISSING", unknown.intent(), message);
+            assertFalse(unknown.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
+        }
+        verifyNoInteractions(recommendations);
+    }
+
+    @Test
+    void aSeatCountOrANeedForACarWithADateIsStillASearch() throws Exception {
+        for (String message : List.of("cần xe 7 chỗ cho 6 người ngày 25 tháng 12 năm 2026", "xe 4 chỗ ngày 25/12/2026 ở Đà Nẵng",
+                "mình muốn lấy xe ngày 25/12/2026")) {
+            modelSays("OUT_OF_SCOPE", refusal());
+            var a = ask(message);
+            assertEquals("ASK_MISSING", a.intent(), message);
+            assertEquals("2026-12-25", a.criteria().pickupDate(), message);
+            assertTrue(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
         }
     }
 
