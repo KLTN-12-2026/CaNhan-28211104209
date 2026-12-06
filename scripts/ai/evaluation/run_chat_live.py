@@ -4,7 +4,7 @@
   python -X utf8 scripts/ai/evaluation/run_chat_live.py --provider gemini --pace-ms 9000 --dir <prepared dir> \
       --key-env-file backend/.env.local
 
-chat-v6 and chat-v7 need --branch-names website (their READMEs). <prepared dir> comes from `run_chat_evaluation.py prepare` (cases.json); this writes observations.json and maven.log
+chat-v6, chat-v7 and chat-v8 need --branch-names website (their READMEs). <prepared dir> comes from `run_chat_evaluation.py prepare` (cases.json); this writes observations.json and maven.log
 there, then `run_chat_evaluation.py score --dir <prepared dir>` scores it. For Gemini only the GEMINI_API_KEY line of
 the env file is read, and only into the Maven child's environment: it is never printed, logged or written to a file.
 Qwen needs a local Ollama already serving the model; this script starts and stops nothing but Maven.
@@ -54,7 +54,7 @@ def main(argv=None):
     p.add_argument('--model', default='qwen3:8b', help='Qwen tag (qwen only)')
     p.add_argument('--pace-ms', type=int, default=0)
     p.add_argument('--branch-names', default='fixture', choices=['fixture', 'website'],
-                   help='website for chat-v6/v7: the H2 branches carry the website names')
+                   help='website for chat-v6/v7/v8: the H2 branches carry the website names')
     p.add_argument('--key-env-file', help='env file holding GEMINI_API_KEY (gemini only)')
     p.add_argument('--java-home', default='E:/Tools/Java/jdk-21.0.12.1+1')
     a = p.parse_args(argv)
