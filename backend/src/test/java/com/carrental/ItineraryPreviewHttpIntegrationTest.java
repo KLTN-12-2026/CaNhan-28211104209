@@ -233,7 +233,14 @@ public class ItineraryPreviewHttpIntegrationTest {
             .andExpect(jsonPath("$.items[0].fullHoursDescription").isNotEmpty())
             .andExpect(jsonPath("$.items[0].osmAttribution").value("© OpenStreetMap contributors; OSRM driving estimate"))
             .andExpect(jsonPath("$.items[1].locationId").value(locId2))
-            .andExpect(jsonPath("$.items[1].arrival").value("09:18"));
+            .andExpect(jsonPath("$.items[1].arrival").value("09:18"))
+            // G4: suites run app.ai-itinerary-explanation=template, so the backend wording is returned without Gemini.
+            .andExpect(jsonPath("$.explanation.source").value("TEMPLATE"))
+            .andExpect(jsonPath("$.explanation.fallbackReason").value("DISABLED"))
+            .andExpect(jsonPath("$.explanation.summary").value(org.hamcrest.Matchers.startsWith("Lịch trình gồm 2 điểm, bắt đầu lúc 08:00")))
+            .andExpect(jsonPath("$.explanation.stops.length()").value(2))
+            .andExpect(jsonPath("$.explanation.stops[0].locationId").value(locId1))
+            .andExpect(jsonPath("$.explanation.stops[1].locationId").value(locId2));
     }
 
     @Test
@@ -255,6 +262,7 @@ public class ItineraryPreviewHttpIntegrationTest {
             .andExpect(jsonPath("$.status").value("UNAVAILABLE"))
             .andExpect(jsonPath("$.fingerprint").isEmpty())
             .andExpect(jsonPath("$.planSource").isEmpty())
+            .andExpect(jsonPath("$.explanation").isEmpty())
             .andExpect(jsonPath("$.notices[0]").value("Dịch vụ định tuyến OSRM hiện không khả dụng."));
     }
 

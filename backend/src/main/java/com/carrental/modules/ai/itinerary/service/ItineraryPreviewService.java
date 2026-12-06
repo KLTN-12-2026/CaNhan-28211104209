@@ -52,8 +52,12 @@ public class ItineraryPreviewService {
     }
 
     public ItineraryPreviewResponse preview(Actor actor, ItineraryPreviewRequest request) {
+        return preview(actor, request, AiRequestDeadline.start(AiRequestDeadline.Operation.ITINERARY_PREVIEW));
+    }
+
+    /** G4: the controller passes one deadline shared by the search and the explanation that follows it. */
+    public ItineraryPreviewResponse preview(Actor actor, ItineraryPreviewRequest request, AiRequestDeadline deadline) {
         if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
-        AiRequestDeadline deadline = AiRequestDeadline.start(AiRequestDeadline.Operation.ITINERARY_PREVIEW);
         actor.require("USER");
         validateRequest(request);
 

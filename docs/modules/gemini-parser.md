@@ -9,7 +9,8 @@ Từ G2 (03/12/2026), `POST /api/v1/ai/criteria/parse` (trang gợi ý xe) mặc
 | `AI_CRITERIA_PROVIDER` | `gemini` | Chỉ nhận `gemini` hoặc `qwen`; giá trị khác làm khởi động thất bại |
 | `GEMINI_API_KEY` | rỗng | Khóa dùng chung với chat. Thiếu khóa thì ứng dụng vẫn chạy, health báo `ai.criteria.readiness=NOT_CONFIGURED` và mỗi lần đọc nhu cầu trả 503 "Chưa cấu hình khóa Gemini để đọc nhu cầu; hãy dùng biểu mẫu." mà không gửi gì đi |
 | `GEMINI_CHAT_MODEL` | `gemini-3.5-flash-lite` | Một model chung cho chat và đọc nhu cầu |
-| `GEMINI_DAILY_LIMIT`, `GEMINI_PER_MINUTE_LIMIT` | `450`, `12` | Bộ đếm Gemini dùng chung cho chat và đọc nhu cầu, xem [gemini-chat.md](gemini-chat.md) |
+| `GEMINI_ITINERARY_MODEL`, `AI_ITINERARY_EXPLANATION` | `gemini-3.5-flash-lite`, `gemini` | Lời giải thích hành trình (G4); `template` không gọi Gemini, xem [ai-itinerary.md](ai-itinerary.md) |
+| `GEMINI_DAILY_LIMIT`, `GEMINI_PER_MINUTE_LIMIT` | `450`, `12` | Bộ đếm Gemini dùng chung cho chat, đọc nhu cầu và lời giải thích hành trình, xem [gemini-chat.md](gemini-chat.md) |
 | `QWEN_PARSER_ENABLED` | `false` | Chỉ dùng khi `AI_CRITERIA_PROVIDER=qwen`; chọn qwen mà không bật thì endpoint trả 503 |
 
 `app.gemini-parser-enabled` và `GEMINI_MODEL` cũ đã bỏ. Khóa chỉ đặt trong môi trường backend, không đặt ở frontend, URL, Git hoặc log; Spring không tự đọc `backend/.env.local`, launcher phải nạp biến môi trường.

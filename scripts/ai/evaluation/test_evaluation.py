@@ -58,6 +58,7 @@ class EvaluationTests(unittest.TestCase):
         return dict(status='VALIDATED',criteria=dict(contractVersion='kdrive-itinerary-v1',planVersion=1,**c['input'],startLocationName=locs['a']['name'],fingerprint=None),orderedLocationIds=w['order'],items=items,
                     totals=dict(totalDwellMinutes=sum(x['dwellMinutes'] for x in items),totalWaitMinutes=sum(x['waitMinutes'] for x in items),totalTravelMinutes=sum(x['travelToNextMinutes'] or 0 for x in items),
                                 totalDistanceMeters=sum(x['distanceToNextMeters'] or 0 for x in items),locationCount=len(items)),fingerprint='synthetic-fingerprint',notices=[],
+                    explanation=dict(source='TEMPLATE',summary='Validated itinerary.',stops=[dict(locationId=lid,note='Planned stop.') for lid in w['order']],fallbackReason='DISABLED'),
                     planSource='BACKEND_SEARCH',candidateSet=dict(eligibleCount=len(s['proof']['candidateIds']),candidateIds=[c['input']['startLocationId']]+sorted(set(s['proof']['candidateIds'])-{c['input']['startLocationId']}),excluded=[],truncatedLocationIds=[]))
 
     def outcome(self,cid,obs):return scoring.score(self.by_id[cid],obs,self.facts)['outcome']
@@ -106,11 +107,52 @@ class EvaluationTests(unittest.TestCase):
     def test_itinerary_valid(self):self.assertEqual(self.outcome('iti-01',response(self.iti_body())),'PASS')
     def test_itinerary_accepts_different_valid_order(self):
         b=self.iti_body('iti-07');b['orderedLocationIds']=['a','c','b']
+        b['explanation']['stops'][1],b['explanation']['stops'][2]=b['explanation']['stops'][2],b['explanation']['stops'][1]
         b['items'][1],b['items'][2]=b['items'][2],b['items'][1]
         b['items'][1].update(sortOrder=2,arrival='08:40',departure='09:10',travelToNextMinutes=5,distanceToNextMeters=1000)
         b['items'][2].update(sortOrder=3,arrival='09:15',departure='09:45',travelToNextMinutes=None,distanceToNextMeters=None)
         b['totals']['totalTravelMinutes']=15
         self.assertEqual(self.outcome('iti-07',response(b)),'PASS')
+    def test_itinerary_explanation_contract(self):
+        mutations={
+            'missing field':lambda b:b.pop('explanation'),
+            'null validated':lambda b:b.update(explanation=None),
+            'missing nested key':lambda b:b['explanation'].pop('summary'),
+            'extra key':lambda b:b['explanation'].update(extra=True),
+            'wrong source':lambda b:b['explanation'].update(source='OTHER'),
+            'Gemini with reason':lambda b:b['explanation'].update(source='GEMINI'),
+            'template without reason':lambda b:b['explanation'].update(fallbackReason=None),
+            'unknown reason':lambda b:b['explanation'].update(fallbackReason='OTHER'),
+            'stop order':lambda b:b['explanation']['stops'].reverse(),
+            'missing stop':lambda b:b['explanation']['stops'].pop(),
+            'invalid stops':lambda b:b['explanation'].update(stops={}),
+            'extra stop key':lambda b:b['explanation']['stops'][0].update(extra=True),
+            'missing note':lambda b:b['explanation']['stops'][0].pop('note'),
+            'blank summary':lambda b:b['explanation'].update(summary=' '),
+            'long summary':lambda b:b['explanation'].update(summary='s'*501),
+            'non-string summary':lambda b:b['explanation'].update(summary=1),
+            'blank note':lambda b:b['explanation']['stops'][0].update(note=' '),
+            'long note':lambda b:b['explanation']['stops'][0].update(note='n'*301),
+            'non-string note':lambda b:b['explanation']['stops'][0].update(note=1),
+        }
+        for name,mutate in mutations.items():
+            with self.subTest(name=name):
+                b=self.iti_body();mutate(b)
+                self.assertEqual(self.outcome('iti-01',response(b)),'CONTRACT_FAIL')
+    def test_itinerary_explanation_sources_and_boundaries(self):
+        for reason in ('DISABLED','NOT_CONFIGURED','DAILY_LIMIT','MINUTE_LIMIT','QUOTA','CAPACITY','DEADLINE','TIMEOUT','PROVIDER_ERROR','OUTPUT_REJECTED',None):
+            with self.subTest(reason=reason):
+                b=self.iti_body();b['explanation'].update(source='GEMINI' if reason is None else 'TEMPLATE',fallbackReason=reason,summary='s'*500)
+                b['explanation']['stops'][0]['note']='n'*300
+                self.assertEqual(self.outcome('iti-01',response(b)),'PASS')
+    def test_itinerary_nonvalidated_explanation(self):
+        for status in ('NEEDS_DATA','NO_FEASIBLE_PLAN','UNAVAILABLE'):
+            with self.subTest(status=status):
+                b=self.iti_body();b.update(status=status,items=[],totals=None,fingerprint=None,orderedLocationIds=[],planSource=None,candidateSet=None)
+                c=deepcopy(self.by_id['iti-01']);c['expected']['status']=status
+                self.assertEqual(scoring.score(c,response(b),self.facts)['outcome'],'CONTRACT_FAIL')
+                b['explanation']=None
+                self.assertEqual(scoring.score(c,response(b),self.facts)['outcome'],'API_ERROR' if status=='UNAVAILABLE' else 'PASS')
     def test_itinerary_wrong_arrival(self):
         b=self.iti_body();b['items'][1]['arrival']='08:39'
         self.assertEqual(self.outcome('iti-01',response(b)),'CONTRACT_FAIL')

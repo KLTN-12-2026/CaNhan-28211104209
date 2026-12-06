@@ -68,6 +68,9 @@ app:
   gemini-per-minute-limit: ${GEMINI_PER_MINUTE_LIMIT:12}
   # G2 (RT-GEM-PARSER): the criteria reader of the recommendation form; AI_CRITERIA_PROVIDER=qwen selects local Qwen.
   ai-criteria-provider: ${AI_CRITERIA_PROVIDER:gemini}
+  # G4 (RT-ITIN-P2-EXPLAIN): Gemini words a VALIDATED itinerary; template = backend wording only, no Gemini call.
+  ai-itinerary-explanation: ${AI_ITINERARY_EXPLANATION:gemini}
+  gemini-itinerary-model: ${GEMINI_ITINERARY_MODEL:gemini-3.5-flash-lite}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
   qwen-model: ${QWEN_MODEL:qwen3:4b}

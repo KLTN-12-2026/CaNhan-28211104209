@@ -124,7 +124,7 @@ def plan_context(body,inp,s,locs,chosen):
 
 
 def itinerary_score(case,body,facts):
-    keys(body,{'status','criteria','orderedLocationIds','items','totals','fingerprint','notices','planSource','candidateSet'},'itinerary response')
+    keys(body,{'status','criteria','orderedLocationIds','items','totals','fingerprint','notices','planSource','candidateSet','explanation'},'itinerary response')
     require(body['status'] in ('VALIDATED','NEEDS_DATA','NO_FEASIBLE_PLAN','UNAVAILABLE'),'itinerary status')
     c=body['criteria']; inp=case['input']; s=facts['scenarios'][case['fixtureRef']]
     keys(c,{'contractVersion','planVersion','tripDate','startTime','endTime','startLocationId','startLocationName','preferredCategoryId','fingerprint'},'itinerary criteria')
@@ -134,6 +134,24 @@ def itinerary_score(case,body,facts):
     strings(body['notices']); order=body['orderedLocationIds']; chosen=unique(order)
     require(chosen<=locs.keys(),'invented location')
     plan_context(body,inp,s,locs,chosen)
+    explanation=body['explanation']
+    if body['status']=='VALIDATED':
+        keys(explanation,{'source','summary','stops','fallbackReason'},'itinerary explanation')
+        require(explanation['source'] in ('GEMINI','TEMPLATE'),'explanation source')
+        text(explanation['summary']); require(len(explanation['summary'])<=500,'explanation summary length')
+        if explanation['source']=='GEMINI':
+            require(explanation['fallbackReason'] is None,'Gemini fallback reason')
+        else:
+            require(explanation['fallbackReason'] in ('DISABLED','NOT_CONFIGURED','DAILY_LIMIT','MINUTE_LIMIT','QUOTA',
+                    'CAPACITY','DEADLINE','TIMEOUT','PROVIDER_ERROR','OUTPUT_REJECTED'),'template fallback reason')
+        stops=explanation['stops']; require(isinstance(stops,list),'explanation stops')
+        for stop in stops:
+            keys(stop,{'locationId','note'},'explanation stop')
+            text(stop['note']); require(len(stop['note'])<=300,'explanation note length')
+        ids=[stop['locationId'] for stop in stops]; strings(ids)
+        require(ids==order,'explanation stop order')
+    else:
+        require(explanation is None,'failed preview contains explanation')
     if body['status']!='VALIDATED':
         require(body['items']==[] and body['totals'] is None and body['fingerprint'] is None,'failed preview contains schedule')
         return body['status']==case['expected']['status']
