@@ -2,6 +2,8 @@
 
 chat-v6 đã chạy một lần ngày 04/12/2026, và các sửa đổi sau đó được làm khi đã biết kết quả của nó, nên chat-v6 nay là bộ regression. chat-v7 là bộ độc lập kế tiếp. Bộ này chỉ có split `heldout`.
 
+**Trạng thái (04/12/2026):** chủ dự án chọn để agent viết; Codex viết, chỉ đọc ba file của gói; chủ dự án giữ nguyên bản nháp. Đã biên dịch `--writer ai-agent` (AI_AGENT_WRITTEN), 32 đoạn, 8 hội thoại; `heldout.json` và `heldout-input.csv` được khóa bằng SHA-256 trong `test_chat_scoring.py`. Báo cáo phải ghi bộ này do AI viết, không phải người ngoài dự án.
+
 - Người viết và gắn nhãn: **một người ngoài dự án** do chủ dự án bố trí (`--writer outside`, `OUTSIDE_WRITTEN`), chưa từng đọc bộ câu hỏi nào khác của KDrive và chưa dùng thử trợ lý. Nếu chủ dự án quyết định khác (ví dụ agent viết), biên dịch bằng `--writer ai-agent` và báo cáo ghi đúng nguồn.
 - Khoảng 30 đoạn chat, mỗi đoạn 1–3 lượt; nhóm, nhãn và số lượng tối thiểu giống chat-v5/v6.
 - Khác chat-v6: ngày trong nhãn nằm trong **04/01/2027 – 30/06/2027**, để bộ chạy vào bất kỳ ngày nào trong tháng 12/2026 cũng không hỏi ngày nhận đã qua. Vì vậy phải chạy **trước 04/01/2027**.

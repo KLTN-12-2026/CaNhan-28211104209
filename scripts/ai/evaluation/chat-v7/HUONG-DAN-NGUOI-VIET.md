@@ -2,7 +2,7 @@
 
 Cảm ơn bạn đã nhận giúp. Bạn sẽ viết khoảng **30 đoạn chat ngắn**, đóng vai khách hàng nhắn cho trợ lý của một dịch vụ thuê xe. Với mỗi tin nhắn, bạn ghi thêm trợ lý **nên** phản hồi theo hướng nào. Bộ câu này dùng để chấm trợ lý **đúng một lần**, nên điều quan trọng nhất là câu hỏi phải do bạn tự nghĩ ra.
 
-Thời gian ước tính: 2–3 giờ. **Hạn gửi: [chủ dự án điền trước khi gửi gói].** Bộ câu sẽ được chạy một lần sau khi nhận và khóa file, trước ngày 31/12/2026.
+Thời gian ước tính: 2–3 giờ. **Hạn gửi: 04/12/2026.** Bộ câu sẽ được chạy một lần sau khi nhận và khóa file, trước ngày 31/12/2026.
 
 ## 1. KDrive là gì
 - KDrive là website cho thuê **ô tô tự lái** (khách tự lái, không có tài xế), làm cho một khóa luận tốt nghiệp.

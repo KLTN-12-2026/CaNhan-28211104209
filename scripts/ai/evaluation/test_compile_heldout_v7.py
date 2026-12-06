@@ -107,10 +107,11 @@ class CompileHeldoutV7Tests(unittest.TestCase):
         for d in days:
             v5.day(d, 'template', v7.WINDOW)
 
-    def test_the_pack_has_no_frozen_set_yet_and_points_at_chat_v7(self):
+    def test_the_defaults_point_at_the_frozen_chat_v7_set(self):
         self.assertEqual('chat-v7', v7.V7.name)
-        self.assertFalse((v7.V7 / 'heldout.json').exists(), 'nothing is frozen until the writer has sent the file')
-        self.assertFalse((v7.V7 / 'heldout-input.csv').exists())
+        # Since 04/12/2026 the pack carries the frozen set; test_chat_scoring.py pins both files by hash.
+        self.assertTrue((v7.V7 / 'heldout.json').is_file(), 'the frozen heldout sits where the defaults point')
+        self.assertTrue((v7.V7 / 'heldout-input.csv').is_file(), 'the frozen written input sits where the defaults point')
 
     def test_the_code_table_prints_every_answer_whole_from_the_current_knowledge(self):
         text = v7.index_markdown(KB)
