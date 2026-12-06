@@ -173,4 +173,41 @@ class ChatReadersTest {
         assertTrue(CriteriaResolver.mentionsReturn("Tôi trả xe ngày 02/12/2026."));
         assertFalse(CriteriaResolver.mentionsPickup("Tôi trả xe ngày 02/12/2026."));
     }
+
+    /** CHAT-ROUTING L12: which fields the customer's text speaks of this turn. */
+    @Test
+    void aFieldIsTouchedOnlyWhenTheTextSpeaksOfIt() {
+        String newPickupDay = "Mình đổi ngày nhận sang 28/11/2026 nhé.";
+        assertTrue(CriteriaResolver.touches(newPickupDay, "pickupDate", false));
+        assertFalse(CriteriaResolver.touches(newPickupDay, "returnDate", false), "only the pickup day is spoken of");
+        assertFalse(CriteriaResolver.touches(newPickupDay, "passengers", false));
+        assertFalse(CriteriaResolver.touches(newPickupDay, "budgetVndTotal", false));
+        assertFalse(CriteriaResolver.touches(newPickupDay, "pickupBranchName", false));
+
+        String place = "Tôi định lấy xe tại Hà Nội.";
+        assertTrue(CriteriaResolver.touches(place, "pickupBranchName", true));
+        assertFalse(CriteriaResolver.touches(place, "returnBranchName", true), "lấy xe is the pickup end");
+        assertFalse(CriteriaResolver.touches(place, "passengers", true));
+        assertFalse(CriteriaResolver.touches(place, "pickupDate", true));
+
+        for (String people : List.of("Mình chưa chắc đi mấy người.", "Nhóm mình có 5 người lớn.", "Cả nhà đi, chưa biết mấy chỗ",
+                "Thêm 2 em bé nữa", "Xe 7 chỗ nhé"))
+            assertTrue(CriteriaResolver.touches(people, "passengers", false), people);
+        for (String money : List.of("Ngân sách chưa rõ", "Tầm 3 triệu", "Khoảng 800k thôi", "Giá bao nhiêu cũng được"))
+            assertTrue(CriteriaResolver.touches(money, "budgetVndTotal", false), money);
+        assertFalse(CriteriaResolver.touches("Gia đình mình đi", "budgetVndTotal", false), "gia đình is not a price");
+        assertTrue(CriteriaResolver.touches("Gia đình mình đi", "passengers", false));
+
+        String returnDay = "Ngày trả mình chưa chốt";
+        assertTrue(CriteriaResolver.touches(returnDay, "returnDate", false));
+        assertFalse(CriteriaResolver.touches(returnDay, "pickupDate", false));
+        String bothDays = "Lịch đi chưa chắc";
+        assertTrue(CriteriaResolver.touches(bothDays, "pickupDate", false));
+        assertTrue(CriteriaResolver.touches(bothDays, "returnDate", false));
+        assertTrue(CriteriaResolver.touches("Chi nhánh nào cũng được", "returnBranchName", false));
+        assertTrue(CriteriaResolver.touches("Đà Nẵng hay Hà Nội mình chưa biết", "pickupBranchName", true), "a branch name");
+        assertFalse(CriteriaResolver.touches("Đà Nẵng hay Hà Nội mình chưa biết", "pickupBranchName", false));
+        assertFalse(CriteriaResolver.touches("Ok bạn", "passengers", false));
+        assertFalse(CriteriaResolver.touches(null, "passengers", false));
+    }
 }

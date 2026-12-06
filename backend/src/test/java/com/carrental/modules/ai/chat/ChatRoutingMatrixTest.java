@@ -551,4 +551,75 @@ class ChatRoutingMatrixTest {
             assertNull(none.answer().criteria(), none.row());
         }
     }
+
+    // ---- L12: a value already in the search stays unless the customer speaks of that field again.
+
+    /** The stub drafts a search with these values and leaves these fields undecided, as the live model did. */
+    void modelLeavesOpen(Map<String, Object> values, List<String> undecided) throws Exception {
+        var criteria = new LinkedHashMap<String, Object>();
+        for (String k : List.of("pickupDate", "returnDate", "pickupBranchName", "returnBranchName", "passengers",
+                "budgetVndTotal", "transmission")) criteria.put(k, values.get(k));
+        criteria.put("unresolvedFields", undecided);
+        content.set(JSON.writeValueAsString(Map.of("intent", "ASK_MISSING", "reply", "Bạn nhận xe ở chi nhánh nào?",
+            "criteria", criteria)));
+    }
+
+    ChatService.Answer send(String message, ChatVehicleSearch.Session session) {
+        return service.answer(renter, message, List.of(), session, AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+    }
+
+    /** Probe m1/3 and K3 m3/3: the model leaving the party size open does not drop it when the customer did not reopen it. */
+    @Test
+    void l12AFieldTheCustomerDidNotReopenIsKept() throws Exception {
+        var m1 = new ChatVehicleSearch.Session("2026-11-27", "2026-11-30", null, null, 5, null, null, "pickupBranchId");
+        modelLeavesOpen(Map.of("pickupDate", "2026-11-28"), List.of("passengers", "returnDate", "returnBranchName"));
+        var a = send("Mình đổi ngày nhận sang 28/11/2026 nhé.", m1);
+        assertEquals("ASK_MISSING", a.intent());
+        assertEquals("2026-11-28", a.criteria().pickupDate(), "the new pickup day is taken");
+        assertEquals(5, a.criteria().passengers(), "the party size is kept");
+        assertEquals("2026-11-30", a.criteria().returnDate(), "a change of pickup day does not reopen the return day");
+        assertEquals("pickupBranchId", a.criteria().askedField());
+
+        // K3 m3/3: the pickup day is asked, so a branch name goes to the model (D2 does not take it).
+        var m3 = new ChatVehicleSearch.Session(null, null, null, null, 6, 3_000_000L, null, "pickupDate");
+        modelLeavesOpen(Map.of("pickupBranchName", "KDrive Hà Nội"), List.of("passengers", "budgetVndTotal", "returnBranchName"));
+        var b = send("Tôi định lấy xe tại Hà Nội.", m3);
+        assertEquals(2, modelCalls.get(), "both messages went to the model");
+        assertEquals("hn", b.criteria().pickupBranchId(), b.reply());
+        assertEquals(6, b.criteria().passengers());
+        assertEquals(3_000_000L, b.criteria().budgetVndTotal());
+        assertEquals("pickupDate", b.criteria().askedField());
+    }
+
+    /** Negative: a field the customer does speak of and the model leaves open is still asked again. */
+    @Test
+    void l12AFieldTheCustomerReopensIsAskedAgain() throws Exception {
+        var known = new ChatVehicleSearch.Session("2026-11-27", "2026-11-30", "dn", "hn", 5, 3_000_000L, null, null);
+        modelLeavesOpen(Map.of(), List.of("passengers"));
+        var people = send("Mình chưa chắc đi mấy người, để mình hỏi lại.", known);
+        assertNull(people.criteria().passengers(), "the customer reopened the party size");
+        assertEquals("2026-11-27", people.criteria().pickupDate());
+        assertEquals(3_000_000L, people.criteria().budgetVndTotal());
+        assertEquals("passengers", people.criteria().askedField());
+
+        modelLeavesOpen(Map.of(), List.of("returnDate", "budgetVndTotal"));
+        var day = send("Ngày trả mình chưa chốt được, để mình xem lịch.", known);
+        assertNull(day.criteria().returnDate(), "the customer reopened the return day");
+        assertEquals("2026-11-27", day.criteria().pickupDate(), "the pickup day is not spoken of");
+        assertEquals(3_000_000L, day.criteria().budgetVndTotal(), "the budget is not spoken of");
+        assertEquals("returnDate", day.criteria().askedField());
+
+        modelLeavesOpen(Map.of(), List.of("budgetVndTotal"));
+        var money = send("Ngân sách thì mình chưa biết, để mình bàn với nhà.", known);
+        assertNull(money.criteria().budgetVndTotal());
+        assertEquals(5, money.criteria().passengers());
+
+        // Only branch names, no place word: the branches are reopened, the rest is kept.
+        modelLeavesOpen(Map.of(), List.of("pickupBranchName", "returnBranchName"));
+        var place = send("Đà Nẵng hay Hà Nội mình chưa biết", known);
+        assertNull(place.criteria().pickupBranchId(), "the customer reopened the branches");
+        assertNull(place.criteria().returnBranchId());
+        assertEquals(5, place.criteria().passengers());
+        assertEquals("2026-11-30", place.criteria().returnDate());
+    }
 }

@@ -209,7 +209,11 @@ public class ChatVehicleSearch {
         var base = sanitize(session, ids(active));
         var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
         var resolved = resolve(message, c, base, active);
-        var undecided = c.unresolvedFields();
+        // CHAT-ROUTING L12: the model leaving a field undecided clears an earlier value only when the customer's text
+        // speaks of that field this turn; "Mình đổi ngày nhận sang 28/11/2026 nhé" keeps the party size already given.
+        boolean named = !resolver.mentioned(message, active).names().isEmpty();
+        var undecided = c.unresolvedFields().stream()
+            .filter(f -> CriteriaResolver.touches(message, f, named)).toList();
 
         String pickupDate = pick(resolved.pickupDate(), base.pickupDate(), undecided.contains("pickupDate"));
         String returnDate = pick(resolved.returnDate(), base.returnDate(), undecided.contains("returnDate"));

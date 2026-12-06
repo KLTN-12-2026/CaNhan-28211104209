@@ -224,6 +224,46 @@ public final class CriteriaResolver {
     /** L10: the message ties its date to the return ("trả xe", "kết thúc"). */
     public static boolean mentionsReturn(String text) { return RETURN_WORDS.matcher(StatedCriteria.words(text)).find(); }
 
+    /** CHAT-ROUTING L12: words that speak of the party size. */
+    private static final java.util.regex.Pattern PEOPLE_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:nguoi|khach|hanh khach|thanh vien|nhom|gia dinh|em be|tre em|tre nho|ca nha|cho ngoi|(?:\\d+|may|bao nhieu)\\s+cho)\\b");
+    /** L12: words that speak of money ("giá" but not "gia đình"). */
+    private static final java.util.regex.Pattern MONEY_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:ngan sach|tien|trieu|nghin|ngan|dong|vnd|gia(?!\\s+dinh)|chi phi|kinh phi|\\d+\\s*k)\\b");
+    /** L12: words that speak of a day, or a written day and month ("28/11" folds to "28 11"). */
+    private static final java.util.regex.Pattern DAY_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:ngay|hom|thu (?:hai|ba|tu|nam|sau|bay)|chu nhat|tuan|thang|mai|lich|dip|tet|\\d{1,2} \\d{1,2})\\b");
+    /** L12: words that speak of a place ("nơi" is left out: it folds like "Hà Nội" and "nói"). */
+    private static final java.util.regex.Pattern PLACE_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:chi nhanh|dia diem|diem|o dau|tai|thanh pho|tinh)\\b");
+    /** L12: which end of the trip a day or place belongs to. */
+    private static final java.util.regex.Pattern PICKUP_SIDE = java.util.regex.Pattern.compile(
+        "\\b(?:nhan|lay|khoi hanh|bat dau|xuat phat)\\b");
+    private static final java.util.regex.Pattern RETURN_SIDE = java.util.regex.Pattern.compile("\\b(?:tra|ket thuc)\\b");
+
+    /**
+     * CHAT-ROUTING L12: the customer's text this turn speaks of the field (a draft field name such as
+     * "pickupBranchName"). A field the model leaves undecided clears an earlier value only when the text touches it;
+     * a day or place said only for the pickup ("đổi ngày nhận …") does not touch the return, and the other way round.
+     * {\\code branchNamed} tells that the text names an active branch.
+     */
+    public static boolean touches(String text, String field, boolean branchNamed) {
+        if (text == null || field == null) return false;
+        String words = StatedCriteria.words(text);
+        boolean pickupSide = PICKUP_SIDE.matcher(words).find(), returnSide = RETURN_SIDE.matcher(words).find();
+        boolean pickupEnd = pickupSide || !returnSide, returnEnd = returnSide || !pickupSide;
+        boolean day = DAY_WORDS.matcher(words).find(), place = branchNamed || PLACE_WORDS.matcher(words).find();
+        return switch (field) {
+            case "passengers" -> PEOPLE_WORDS.matcher(words).find();
+            case "budgetVndTotal" -> MONEY_WORDS.matcher(words).find();
+            case "pickupDate" -> day && pickupEnd;
+            case "returnDate" -> day && returnEnd;
+            case "pickupBranchName" -> place && pickupEnd;
+            case "returnBranchName" -> place && returnEnd;
+            default -> true;
+        };
+    }
+
     /** K4-L6: the customer asks how something is done ("giải thích cách hủy", "hủy thế nào"), see HOW_TO. */
     public static boolean asksHowTo(String text) { return HOW_TO.matcher(StatedCriteria.words(text)).find(); }
 
