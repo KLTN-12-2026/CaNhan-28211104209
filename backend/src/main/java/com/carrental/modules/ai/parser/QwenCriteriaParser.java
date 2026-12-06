@@ -54,6 +54,12 @@ public class QwenCriteriaParser implements CriteriaParser {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
+    /** P1-M1.3: shared Ollama runtime settings; the configured bean replaces the default in a Spring context. */
+    private com.carrental.modules.ai.QwenRuntimeOptions runtime = com.carrental.modules.ai.QwenRuntimeOptions.DEFAULT;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRuntimeOptions(com.carrental.modules.ai.QwenRuntimeOptions runtime) { this.runtime = runtime; }
+
     @org.springframework.beans.factory.annotation.Autowired
     public QwenCriteriaParser(
             ObjectMapper mapper,
@@ -156,8 +162,8 @@ public class QwenCriteriaParser implements CriteriaParser {
             properties.put("conflicts",Map.of("type","array","maxItems",7,
                 "items",Map.of("type","string","minLength",1,"maxLength",160)));
             var schema=Map.of("type","object","properties",properties,"additionalProperties",false,"required",properties.keySet());
-            var body=Map.of("model",model,"think",false,"stream",false,"keep_alive","2m","format",branchNames==null?schema:decisionSchema(schema),
-                "options",Map.of("num_ctx",4096,"num_predict",512,"temperature",0.1),
+            var body=Map.of("model",model,"think",false,"stream",false,"keep_alive",runtime.keepAlive(),"format",branchNames==null?schema:decisionSchema(schema),
+                "options",runtime.modelOptions(),
                 "messages",List.of(Map.of("role","system","content",branchNames==null?SYSTEM_PROMPT:DECISION_PROMPT+SYSTEM_PROMPT),Map.of("role","user","content",text)));
             Duration callTimeout=deadline.timeoutFor(timeout);
             var request=HttpRequest.newBuilder(endpoint).timeout(callTimeout).header("Content-Type","application/json")

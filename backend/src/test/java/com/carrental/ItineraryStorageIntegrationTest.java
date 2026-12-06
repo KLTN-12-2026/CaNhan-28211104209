@@ -360,6 +360,120 @@ public class ItineraryStorageIntegrationTest {
             json.readTree(offlineRead.getResponse().getContentAsString()), "saved snapshot immutable after catalog edit/providers off");
     }
 
+    /** P2-M2.1 (G7.1): OSRM is called with no transaction open, and a provider failure while saving writes nothing. */
+    @Test
+    void routeIsReverifiedOutsideAnyTransactionAndAProviderFailureLeavesTheDatabaseUnchanged() throws Exception {
+        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
+            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
+        LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(4);
+        var preview = mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new ItineraryPreviewRequest(date, "08:00", "17:00", locAId, null))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED")).andReturn();
+        String fp = json.readTree(preview.getResponse().getContentAsString()).path("fingerprint").asText();
+        var transactionOpenDuringCall = new java.util.concurrent.CopyOnWriteArrayList<Boolean>();
+        java.util.function.Supplier<List<Integer>> counts = () -> List.of("itineraries", "itinerary_days", "itinerary_items").stream()
+            .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();
+        var save = new CreateItineraryRequest("Không giữ transaction khi gọi OSRM", fp, date, "08:00", "17:00", locAId, null,
+            List.of(locAId, locBId));
+
+        // The provider times out (the client reports a timeout as UNAVAILABLE) while the save re-verifies the route.
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            transactionOpenDuringCall.add(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            return new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.UNAVAILABLE, null, null, "OSM Test", List.of());
+        });
+        List<Integer> before = counts.get();
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(save)))
+            .andExpect(status().isConflict());
+        assertEquals(before, counts.get(), "a provider failure while saving leaves no itinerary, day or item");
+        assertFalse(transactionOpenDuringCall.isEmpty(), "the save re-verified the route");
+
+        // The provider answers: the save succeeds, and still no transaction was open while OSRM was called.
+        var leg = new OsrmRoutingClient.Leg(12000.0, 1080.0);
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            transactionOpenDuringCall.add(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            return new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.VERIFIED, 12000.0, 1080.0, "OSM Test", List.of(leg));
+        });
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(save)))
+            .andExpect(status().isCreated());
+        List<Integer> after = counts.get();
+        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + 2), after);
+        assertTrue(transactionOpenDuringCall.size() >= 2);
+        assertEquals(List.of(), transactionOpenDuringCall.stream().filter(open -> open).toList(),
+            "no OSRM call happens inside a database transaction");
+    }
+
+    /**
+     * P2-M2.2 (G7.2): an admin edit that lands while the save is re-verifying the route (after the catalog was read,
+     * before the write transaction) is caught inside the write transaction: 409 and no itinerary, day or item.
+     */
+    @Test
+    void aLocationEditedOrDeactivatedWhileSavingIsAConflictAndWritesNothing() throws Exception {
+        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
+            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
+        LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(5);
+        java.util.function.Supplier<List<Integer>> counts = () -> List.of("itineraries", "itinerary_days", "itinerary_items").stream()
+            .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();
+        var leg = new OsrmRoutingClient.Leg(12000.0, 1080.0);
+        var verified = new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.VERIFIED, 12000.0, 1080.0, "OSM Test", List.of(leg));
+        String originalName = jdbc.queryForObject("SELECT name FROM locations WHERE id = ?", String.class, locBId);
+
+        // 1. The admin renames stop B while the save is calling OSRM.
+        String fp = previewFingerprint(date);
+        var editOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            if (editOnce.getAndSet(false)) {
+                jdbc.update("UPDATE locations SET name = ? WHERE id = ?", originalName + " (đổi tên)", locBId);
+            }
+            return verified;
+        });
+        List<Integer> before = counts.get();
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(saveRequest(fp, date))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("vừa được cập nhật")));
+        assertFalse(editOnce.get(), "the edit happened during the save");
+        assertEquals(before, counts.get(), "an edit during the save leaves no itinerary, day or item");
+
+        // 2. The admin deactivates stop B while the save is calling OSRM.
+        fp = previewFingerprint(date);
+        var deactivateOnce = new java.util.concurrent.atomic.AtomicBoolean(true);
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            if (deactivateOnce.getAndSet(false)) {
+                jdbc.update("UPDATE locations SET status = 'INACTIVE' WHERE id = ?", locBId);
+            }
+            return verified;
+        });
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(saveRequest(fp, date))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("ngừng hoạt động")));
+        assertFalse(deactivateOnce.get());
+        assertEquals(before, counts.get(), "a deactivation during the save leaves no itinerary, day or item");
+
+        // 3. Regression: nothing changes during the save, so it is stored.
+        jdbc.update("UPDATE locations SET status = 'ACTIVE' WHERE id = ?", locBId);
+        fp = previewFingerprint(date);
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenReturn(verified);
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(saveRequest(fp, date))))
+            .andExpect(status().isCreated());
+        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + 2), counts.get());
+    }
+
+    private String previewFingerprint(LocalDate date) throws Exception {
+        var preview = mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new ItineraryPreviewRequest(date, "08:00", "17:00", locAId, null))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED")).andReturn();
+        return json.readTree(preview.getResponse().getContentAsString()).path("fingerprint").asText();
+    }
+
+    private CreateItineraryRequest saveRequest(String fingerprint, LocalDate date) {
+        return new CreateItineraryRequest("Địa điểm đổi trong lúc lưu", fingerprint, date, "08:00", "17:00", locAId, null,
+            List.of(locAId, locBId));
+    }
+
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "KDRIVE_TEST_DB_URL", matches = "jdbc:mysql:.*")
     void nativeMySqlRollbackAfterFirstItemInsert() throws Exception {

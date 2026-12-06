@@ -192,6 +192,12 @@
       "mustContain": [
         "Việt Nam"
       ]
+    },
+    "K-H09": {
+      "mustContain": [
+        "chỉ cho thuê xe tự lái",
+        "chưa có dịch vụ thuê xe kèm tài xế"
+      ]
     }
   }
 }

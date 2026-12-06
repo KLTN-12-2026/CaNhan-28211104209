@@ -105,6 +105,21 @@ test("saveItinerary dispatches POST /itineraries with title and fingerprint", as
   assert.equal(capturedConfig.url, "/itineraries");
   assert.deepEqual(JSON.parse(capturedConfig.data), savePayload);
   assert.equal(saved.id, "trip-999");
+  assert.equal(capturedConfig.timeout, 65000, "save waits past the server's 60 s re-verification budget");
+});
+
+test("P2-M2.3: saveItinerary sends one POST and never retries a lost response", async () => {
+  const { AxiosError } = await import("axios");
+  for (const code of ["ERR_NETWORK", "ECONNABORTED"]) {
+    let calls = 0;
+    apiClient.defaults.adapter = async (config) => {
+      calls += 1;
+      throw new AxiosError(code === "ERR_NETWORK" ? "Network Error" : "timeout of 65000ms exceeded", code, config);
+    };
+    await assert.rejects(itinerariesApi.saveItinerary({ title: "x", fingerprint: "fp" }), (err) => err.code === code);
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(calls, 1, `${code}: exactly one POST, no retry`);
+  }
 });
 
 test("listSavedItineraries dispatches GET /itineraries", async () => {

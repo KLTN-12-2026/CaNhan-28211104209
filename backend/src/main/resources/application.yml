@@ -48,6 +48,9 @@ app:
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
   qwen-model: ${QWEN_MODEL:qwen3:8b}
+  # P1-M1.3: how long Ollama keeps the model loaded after the last call; layers on the GPU (empty = Ollama decides).
+  qwen-keep-alive: ${QWEN_KEEP_ALIVE:30m}
+  qwen-num-gpu: ${QWEN_NUM_GPU:}
   ai-daily-limit: ${AI_DAILY_LIMIT:6}
   ai-hotline: ${AI_HOTLINE:10008888}
   ai-hotline-sample: ${AI_HOTLINE_SAMPLE:true}

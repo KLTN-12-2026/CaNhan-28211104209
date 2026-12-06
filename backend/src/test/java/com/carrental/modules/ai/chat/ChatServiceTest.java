@@ -112,6 +112,34 @@ class ChatServiceTest {
     }
 
     @Test
+    void runtimeOptionsReachOllamaWithTheFormatRulesUnchanged() throws Exception {
+        // P1-M1.3 default: model kept loaded 30 minutes, GPU layers left to Ollama, context/output/temperature fixed.
+        model("ANSWER", "Yêu cầu thuê được giữ lịch tối đa 2 giờ và không quá hết ngày nhận xe.", "K-B04");
+        ask("Đơn chờ xác nhận được giữ bao lâu?");
+        var sent = requests.get(0);
+        assertEquals("30m", sent.path("keep_alive").asText());
+        var options = sent.path("options");
+        assertEquals(4096, options.path("num_ctx").asInt());
+        assertEquals(512, options.path("num_predict").asInt());
+        assertEquals(0.1, options.path("temperature").asDouble());
+        assertFalse(options.has("num_gpu"), "no num_gpu unless configured");
+        // The format rules are unchanged: in the live probe (P1-M1.3) even one extra rule ("JSON trên một dòng") made a
+        // licence question miss its answer 4 times out of 4 (search or refusal), so only runtime settings changed.
+        String system = sent.path("messages").get(0).path("content").asText();
+        assertTrue(system.endsWith(QwenChatModel.FORMAT_RULES
+            + "Tin nhắn không nêu chi nhánh đang hoạt động nào; để tên chi nhánh là null.\n"), system);
+        assertFalse(system.contains("một dòng") || system.contains("tối đa 20 từ"), system);
+
+        // Configured: both values are sent as given.
+        model.setRuntimeOptions(new com.carrental.modules.ai.QwenRuntimeOptions("10m", 22));
+        ask("Đơn chờ xác nhận được giữ bao lâu?");
+        sent = requests.get(1);
+        assertEquals("10m", sent.path("keep_alive").asText());
+        assertEquals(22, sent.path("options").path("num_gpu").asInt());
+        assertEquals(4096, sent.path("options").path("num_ctx").asInt());
+    }
+
+    @Test
     void anUnofferedCitationIsDroppedAndAnAnswerLeftWithoutOneBecomesTheFallback() {
         var prompt = new ChatPromptBuilder(KB).build("Đơn chờ xác nhận được giữ bao lâu?", List.of(),
             new KnowledgeRetriever(KB).retrieve("Đơn chờ xác nhận được giữ bao lâu?"));
@@ -145,10 +173,18 @@ class ChatServiceTest {
         assertEquals(answer("K-G01"), a.reply());
         assertEquals(List.of(Guard.REFUSAL_REWORDED), a.guards());
 
+        // A message the backend does not refuse by itself, so the model's refusal wording is what gets normalised.
         model("OUT_OF_SCOPE", answer("K-G03").replace(".", ""));
-        var own = ask("Đơn của tôi tới đâu rồi?");
+        var own = ask("Chiếc xe tôi đặt hôm qua đang ở trạng thái nào?");
         assertEquals(answer("K-G03"), own.reply(), "an approved refusal is normalised to its exact wording");
         assertEquals(List.of(), own.guards());
+
+        // P1-M1.6: "Đơn của tôi tới đâu rồi?" (the K-G03 sample) is now refused by the backend before the model.
+        int calls = requests.size();
+        var lookup = ask("Đơn của tôi tới đâu rồi?");
+        assertEquals(List.of("OUT_OF_SCOPE", answer("K-G03")), List.of(lookup.intent(), lookup.reply()));
+        assertEquals(List.of(Guard.OWN_BOOKING_REFUSED), lookup.guards());
+        assertEquals(calls, requests.size(), "no model call");
     }
 
     /** C2.3-F1: a rental question the knowledge does not cover is answered "no information", not "off-topic". */

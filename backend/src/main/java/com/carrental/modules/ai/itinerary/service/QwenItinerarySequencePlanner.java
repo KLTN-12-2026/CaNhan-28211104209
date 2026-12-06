@@ -59,6 +59,12 @@ public class QwenItinerarySequencePlanner {
         .followRedirects(HttpClient.Redirect.NEVER)
         .build();
 
+    /** P1-M1.3: shared Ollama runtime settings; the configured bean replaces the default in a Spring context. */
+    private com.carrental.modules.ai.QwenRuntimeOptions runtime = com.carrental.modules.ai.QwenRuntimeOptions.DEFAULT;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRuntimeOptions(com.carrental.modules.ai.QwenRuntimeOptions runtime) { this.runtime = runtime; }
+
     public record Candidate(String id, String name, String categoryName) {}
     public record SequenceResult(List<String> orderedLocationIds, String reasonCode) {}
 
@@ -177,9 +183,9 @@ public class QwenItinerarySequencePlanner {
                 "model", model,
                 "think", false,
                 "stream", false,
-                "keep_alive", "2m",
+                "keep_alive", runtime.keepAlive(),
                 "format", schema,
-                "options", Map.of("num_ctx", 4096, "num_predict", 512, "temperature", 0.1),
+                "options", runtime.modelOptions(),
                 "messages", List.of(
                     Map.of("role", "system", "content", "You are an itinerary sequence planner for Da Nang - Hoi An. Select 2-4 location IDs starting strictly with the chosen start ID. Return JSON only."),
                     Map.of("role", "user", "content", prompt)
