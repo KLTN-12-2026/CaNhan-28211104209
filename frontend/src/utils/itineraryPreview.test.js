@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { candidateSetLines, planSourceLabel, previewExplanation, previewHeading } from './itineraryPreview.js';
+import { candidateSetLines, explanationView, planSourceLabel, previewExplanation, previewHeading } from './itineraryPreview.js';
 
 test('each preview status has its own heading and only failures carry an explanation', () => {
   const headings = ['VALIDATED', 'NO_FEASIBLE_PLAN', 'NEEDS_DATA', 'UNAVAILABLE'].map(previewHeading);
@@ -49,4 +49,42 @@ test('candidate set lines name the cap, truncated and excluded locations', () =>
   assert.equal(lines[4], 'Không dùng x: thiếu dữ liệu kiểm chứng.');
   assert.deepEqual(candidateSetLines(null, names), []);
   assert.deepEqual(candidateSetLines({ candidateIds: ['s', 'a'], excluded: [], truncatedLocationIds: [] }), ['Đã xét 2 địa điểm ứng viên đủ dữ liệu.']);
+});
+
+const ITEMS = [{ locationId: 'a', locationName: 'Bảo tàng' }, { locationId: 'b', locationName: 'Chùa' }];
+const NOTES = [{ locationId: 'a', note: 'Đến lúc 08:00.' }, { locationId: 'b', note: 'Đến lúc 09:42.' }];
+
+test('G5: the explanation label says the schedule is the system\'s and who wrote the wording', () => {
+  const gemini = explanationView({ source: 'GEMINI', summary: ' Lịch trình 2 điểm. ', stops: NOTES, fallbackReason: null }, ITEMS);
+  assert.equal(gemini.label, 'Lịch trình do hệ thống tính (OSRM); lời giải thích do Gemini viết và đã được kiểm tra khớp số liệu.');
+  assert.equal(gemini.summary, 'Lịch trình 2 điểm.');
+  assert.deepEqual(gemini.notes, [
+    { locationId: 'a', name: 'Bảo tàng', note: 'Đến lúc 08:00.' },
+    { locationId: 'b', name: 'Chùa', note: 'Đến lúc 09:42.' },
+  ]);
+  const reasons = {
+    QUOTA: 'vì Gemini đã hết hạn mức.', DAILY_LIMIT: 'vì Gemini đã dùng hết lượt hôm nay.',
+    OUTPUT_REJECTED: 'vì lời giải thích của Gemini không khớp số liệu lịch trình.', TIMEOUT: 'vì Gemini chưa phản hồi kịp.',
+    NOT_CONFIGURED: 'vì Gemini chưa được bật.', CAPACITY: 'vì Gemini đang bận.',
+  };
+  for (const [reason, tail] of Object.entries(reasons)) {
+    const view = explanationView({ source: 'TEMPLATE', summary: 'Mẫu.', stops: NOTES, fallbackReason: reason }, ITEMS);
+    assert.equal(view.label, `Lịch trình do hệ thống tính (OSRM); đây là giải thích mẫu của hệ thống ${tail}`);
+    assert.doesNotMatch(view.label, /Gemini viết/);
+  }
+  assert.equal(explanationView({ source: 'TEMPLATE', summary: 'Mẫu.', stops: NOTES, fallbackReason: 'NEW' }, ITEMS).label,
+    'Lịch trình do hệ thống tính (OSRM); đây là giải thích mẫu của hệ thống.');
+});
+
+test('G5: notes are shown only when they follow the schedule exactly; unknown sources show nothing', () => {
+  const base = { source: 'GEMINI', summary: 'Tóm tắt.', fallbackReason: null };
+  for (const stops of [[...NOTES].reverse(), NOTES.slice(0, 1), [NOTES[0], { locationId: 'b', note: ' ' }], null]) {
+    const view = explanationView({ ...base, stops }, ITEMS);
+    assert.deepEqual(view.notes, [], JSON.stringify(stops));
+    assert.equal(view.summary, 'Tóm tắt.');
+  }
+  assert.equal(explanationView({ ...base, summary: '', stops: [] }, ITEMS), null);
+  assert.equal(explanationView({ ...base, source: 'QWEN', stops: NOTES }, ITEMS), null);
+  assert.equal(explanationView(null, ITEMS), null);
+  assert.equal(explanationView({ ...base, summary: 7, stops: NOTES }, ITEMS).summary, null);
 });

@@ -6,7 +6,7 @@ import EmptyState from "../../components/common/EmptyState";
 import Tabs from "../../components/common/Tabs";
 import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { useAuth } from "../../context/AuthContext";
-import { candidateSetLines, planSourceLabel, previewExplanation, previewHeading } from "../../utils/itineraryPreview";
+import { candidateSetLines, explanationView, planSourceLabel, previewExplanation, previewHeading } from "../../utils/itineraryPreview";
 
 function formatDateVn(isoDate) {
   if (!isoDate || typeof isoDate !== "string") return "";
@@ -402,6 +402,8 @@ export default function ApiItineraryPlannerPage() {
                       </div>
                     </div>
 
+                    <ExplanationBlock view={explanationView(previewResult.explanation, previewResult.items)} />
+
                     <div className="space-y-4">
                       {previewResult.items.map((item) => (
                         <div key={item.locationId} className="relative rounded-lg border border-slate-200 bg-white p-4">
@@ -569,5 +571,30 @@ export default function ApiItineraryPlannerPage() {
         />
       ) : planContent}
     </Page>
+  );
+}
+
+/** G5: who wrote the wording of a VALIDATED plan; the schedule itself always comes from the backend. */
+function ExplanationBlock({ view }) {
+  if (!view) return null;
+  return (
+    <section
+      className={`rounded-lg border p-4 text-sm ${view.source === "GEMINI" ? "border-violet-200 bg-violet-50" : "border-slate-200 bg-slate-50"}`}
+      data-testid="itinerary-explanation"
+      data-source={view.source}
+    >
+      <h3 className="font-semibold text-slate-900">Giải thích</h3>
+      <p className="mt-1 text-xs text-slate-500" data-testid="explanation-label">{view.label}</p>
+      {view.summary && <p className="mt-2 text-slate-700">{view.summary}</p>}
+      {view.notes.length > 0 && (
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-slate-700">
+          {view.notes.map((note) => (
+            <li key={note.locationId}>
+              <span className="font-medium text-slate-900">{note.name}:</span> {note.note}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }

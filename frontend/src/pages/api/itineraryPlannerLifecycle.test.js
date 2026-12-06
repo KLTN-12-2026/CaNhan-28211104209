@@ -479,6 +479,55 @@ test("G6.4: preview shows plan source, candidate set and a distinct explanation 
   }
 });
 
+test("G5: a validated plan shows the explanation block with who wrote it, as plain text", async () => {
+  const items = [
+    { sortOrder: 1, locationId: "loc-1", locationName: "Test A", categoryName: "Test", arrival: "09:00", departure: "09:30", dwellMinutes: 30, waitMinutes: 0, travelToNextMinutes: 5, distanceToNextMeters: 1000 },
+    { sortOrder: 2, locationId: "loc-2", locationName: "Test B", categoryName: "Test", arrival: "09:35", departure: "10:05", dwellMinutes: 30, waitMinutes: 0, travelToNextMinutes: null, distanceToNextMeters: null },
+  ];
+  const cases = [
+    { explanation: { source: "GEMINI", summary: "Lịch trình 2 điểm từ 09:00.", fallbackReason: null,
+        stops: [{ locationId: "loc-1", note: "<b>Đến</b> lúc 09:00." }, { locationId: "loc-2", note: "Đến lúc 09:35." }] },
+      expect: ["Giải thích", "lời giải thích do Gemini viết và đã được kiểm tra khớp số liệu", "Lịch trình 2 điểm từ 09:00.", "Test A:", "<b>Đến</b> lúc 09:00.", "Test B:"], notes: 2 },
+    { explanation: { source: "TEMPLATE", summary: "Lịch trình gồm 2 điểm.", fallbackReason: "QUOTA",
+        stops: [{ locationId: "loc-2", note: "lệch" }, { locationId: "loc-1", note: "lệch" }] },
+      expect: ["đây là giải thích mẫu của hệ thống vì Gemini đã hết hạn mức", "Lịch trình gồm 2 điểm."], notes: 0 },
+    { explanation: undefined, expect: [], notes: 0 },
+  ];
+  for (const testCase of cases) {
+    resetRequests();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.add(root);
+    await act(async () => root.render(createElement(AuthContext.Provider, { value: { user: { id: "u1", role: "USER" } } },
+      createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+    await act(async () => resolve(take("/ai/locations"), [
+      { id: "loc-1", name: "Test A", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+      { id: "loc-2", name: "Test B", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+    ]));
+    await act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    await act(async () => resolve(take("/ai/itineraries/preview", "post"), {
+      status: "VALIDATED", planSource: "BACKEND_SEARCH", fingerprint: "fp", orderedLocationIds: ["loc-1", "loc-2"],
+      criteria: { tripDate: "2026-10-25", startTime: "09:00", endTime: "17:00", startLocationId: "loc-1" },
+      items, totals: { totalDwellMinutes: 60, totalTravelMinutes: 5, totalDistanceMeters: 1000 }, notices: [],
+      candidateSet: null, explanation: testCase.explanation,
+    }));
+    const block = container.querySelector('[data-testid="itinerary-explanation"]');
+    assert.ok(container.textContent.includes("HÀNH TRÌNH KHẢ THI"));
+    if (!testCase.explanation) {
+      assert.equal(block, null, "no explanation, no block");
+    } else {
+      assert.ok(block, testCase.explanation.source);
+      assert.equal(block.dataset.source, testCase.explanation.source);
+      for (const text of testCase.expect) assert.ok(block.textContent.includes(text), `${testCase.explanation.source}: ${text}`);
+      assert.equal(block.querySelectorAll("li").length, testCase.notes);
+      assert.equal(block.querySelector("b"), null, "model text is never rendered as markup");
+      assert.equal(block.querySelector("a"), null);
+    }
+    await unmountAll();
+  }
+});
+
 test("DR1: a location left out for missing duration is named, not shown by id, and stays unselectable", async () => {
   resetRequests();
   const container = document.createElement("div");

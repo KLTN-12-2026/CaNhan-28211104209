@@ -66,3 +66,50 @@ export function candidateSetLines(candidateSet, namesById) {
   }
   return lines;
 }
+
+const SYSTEM_PLAN = 'Lịch trình do hệ thống tính (OSRM)';
+
+const TEMPLATE_REASONS = {
+  DAILY_LIMIT: 'Gemini đã dùng hết lượt hôm nay',
+  MINUTE_LIMIT: 'Gemini đang nhận quá nhiều yêu cầu',
+  QUOTA: 'Gemini đã hết hạn mức',
+  CAPACITY: 'Gemini đang bận',
+  DEADLINE: 'Gemini chưa phản hồi kịp',
+  TIMEOUT: 'Gemini chưa phản hồi kịp',
+  PROVIDER_ERROR: 'Gemini chưa phản hồi được',
+  OUTPUT_REJECTED: 'lời giải thích của Gemini không khớp số liệu lịch trình',
+  NOT_CONFIGURED: 'Gemini chưa được bật',
+  DISABLED: 'Gemini chưa được bật',
+};
+
+function plainText(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * G5: the "Giải thích" block of a VALIDATED preview. The schedule stays the backend's; this only says who wrote the
+ * wording. Notes are shown only when they follow the schedule exactly, one per stop in order; an unknown source shows
+ * nothing. Text is returned as plain strings for React to escape.
+ */
+export function explanationView(explanation, items) {
+  if (!explanation || typeof explanation !== 'object') return null;
+  let label;
+  if (explanation.source === 'GEMINI') {
+    label = `${SYSTEM_PLAN}; lời giải thích do Gemini viết và đã được kiểm tra khớp số liệu.`;
+  } else if (explanation.source === 'TEMPLATE') {
+    const reason = TEMPLATE_REASONS[explanation.fallbackReason];
+    label = `${SYSTEM_PLAN}; đây là giải thích mẫu của hệ thống${reason ? ` vì ${reason}` : ''}.`;
+  } else {
+    return null;
+  }
+  const summary = plainText(explanation.summary);
+  const stops = Array.isArray(explanation.stops) ? explanation.stops : [];
+  const schedule = Array.isArray(items) ? items : [];
+  const aligned = stops.length === schedule.length && stops.length > 0
+    && stops.every((stop, i) => stop && stop.locationId === schedule[i].locationId && plainText(stop.note));
+  const notes = aligned
+    ? stops.map((stop, i) => ({ locationId: stop.locationId, name: schedule[i].locationName, note: plainText(stop.note) }))
+    : [];
+  if (!summary && notes.length === 0) return null;
+  return { source: explanation.source, label, summary, notes };
+}

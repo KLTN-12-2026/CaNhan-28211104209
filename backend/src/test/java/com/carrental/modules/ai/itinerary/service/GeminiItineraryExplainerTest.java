@@ -183,6 +183,17 @@ class GeminiItineraryExplainerTest {
         }
     }
 
+    @Test void unaccentedVietnameseIsRejected() throws Exception {
+        // G5 browser proof: Gemini once wrote correct figures without Vietnamese diacritics.
+        var p = explainer(200, answer("Lich trinh tham quan 3 dia diem, bat dau luc 08:00 va ket thuc luc 13:25.",
+            "Den luc 08:00, tham quan trong 90 phut.", "Den luc 09:42, cho 18 phut roi tham quan 60 phut.",
+            "Den luc 11:25, tham quan 120 phut, ket thuc hanh trinh."));
+        assertTemplate(p.explain(validated(), deadline()), "OUTPUT_REJECTED");
+        assertTrue(GeminiItineraryExplainer.hasVietnameseDiacritics("Đến lúc 08:00, tham quan 90 phút."));
+        assertTrue(GeminiItineraryExplainer.hasVietnameseDiacritics("OK 08:00"), "too short to judge");
+        assertTrue(GeminiItineraryExplainer.PROMPT.contains("tiếng Việt có dấu đầy đủ"));
+    }
+
     @Test void wrongShapeIsRejected() throws Exception {
         var shapes = List.of(
             answer(GOOD_SUMMARY, GOOD_NOTES[0], GOOD_NOTES[1]),

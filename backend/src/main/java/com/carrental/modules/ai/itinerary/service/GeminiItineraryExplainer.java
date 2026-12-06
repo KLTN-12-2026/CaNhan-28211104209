@@ -53,7 +53,7 @@ public class GeminiItineraryExplainer {
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     static final String PROMPT = """
-        Bạn viết lời giải thích ngắn bằng tiếng Việt cho một lịch trình tham quan một ngày mà hệ thống KDrive ĐÃ tính \
+        Bạn viết lời giải thích ngắn bằng tiếng Việt có dấu đầy đủ cho một lịch trình tham quan một ngày mà hệ thống KDrive ĐÃ tính \
         và kiểm chứng. Không đổi thứ tự, giờ hay số liệu; không gợi ý điểm khác.
         Quy tắc:
         - Chỉ dùng giờ và số có trong dữ liệu, chép y nguyên: giờ dạng HH:MM, phút và km đúng như đã cho. \
@@ -269,11 +269,15 @@ public class GeminiItineraryExplainer {
         return List.copyOf(result);
     }
 
-    /** Every time and number must come from the plan; no links, markup, money, contact data or unknown quoted names. */
+    /**
+     * Every time and number must come from the plan; no links, markup, money, contact data or unknown quoted names;
+     * and the wording must be Vietnamese with its diacritics (G5 proof: Gemini once answered without them).
+     */
     static boolean faithful(Plan plan, Explanation explanation) {
         var texts = new ArrayList<String>();
         texts.add(explanation.summary());
         explanation.stops().forEach(s -> texts.add(s.note()));
+        if (!hasVietnameseDiacritics(String.join(" ", texts))) return false;
         for (String text : texts) {
             if (text.chars().anyMatch(Character::isISOControl)) return false;
             if (MARKUP.matcher(text).find() || MONEY.matcher(text).find() || SensitiveText.contains(text)) return false;
@@ -291,6 +295,18 @@ public class GeminiItineraryExplainer {
             while (number.find()) if (!plan.numbers().contains(number(number.group()))) return false;
         }
         return true;
+    }
+
+    /** Vietnamese prose has many accented letters; text of 40+ letters with under 5% of them is unaccented. */
+    static boolean hasVietnameseDiacritics(String text) {
+        int letters = 0, accented = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!Character.isLetter(c)) continue;
+            letters++;
+            if (c > 0x7F) accented++;
+        }
+        return letters < 40 || accented * 20 >= letters;
     }
 
     private static String time(String hours, String minutes) {
