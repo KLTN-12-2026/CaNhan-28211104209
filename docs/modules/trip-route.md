@@ -46,3 +46,7 @@ Trang quản lý chi nhánh của Admin có form nhập tọa độ cho từng c
 - Đồ thị OSRM cục bộ phủ khung 107.4–108.8°E, 15.4–16.7°N (Đà Nẵng, Hội An, Huế). Điểm ngoài khung trả `NO_ROUTE`/`UNAVAILABLE`.
 - Mã nguồn không seed địa điểm hay tọa độ chi nhánh. Bộ địa điểm thử `scripts/ai/locations-pilot.json` có 8 điểm ở Đà Nẵng–Hội An, không có điểm ở Huế. Địa điểm Huế, tọa độ, giờ mở cửa và giá vé phải là dữ liệu thật, do Admin nhập qua danh mục địa điểm. Khi danh mục chưa có điểm gần tuyến Đà Nẵng–Huế, tuyến vẫn được tính nhưng danh sách điểm ghé trống.
 - Bật bằng `AI_ROUTING_ENABLED` (mặc định tắt → 503 "Tính năng xem tuyến chưa được bật."). Dùng chung giới hạn OSRM hai lời gọi đồng thời; quá giới hạn → 429.
+
+## Kiểm chứng trên trình duyệt
+
+Proof desktop trên đồ thị OSRM khu vực, MySQL fixture và JAR thật: `python scripts/coordination/ai3/run-routing-proof.py ... --browser-script scripts/operations/verify-trip-route.cjs`. Script tạo dữ liệu thử chỉ trong schema fixture (chi nhánh "Huế · thử", tọa độ nhập qua form Admin, địa điểm SYNTHETIC đặt trên đường OSRM trả về), không phải dữ liệu catalog thật.
