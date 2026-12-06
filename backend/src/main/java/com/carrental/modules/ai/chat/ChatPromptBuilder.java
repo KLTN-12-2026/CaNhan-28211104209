@@ -19,6 +19,11 @@ public class ChatPromptBuilder {
     public static final int MAX_MESSAGE = 500;
     /** One earlier assistant turn: an approved entry can exceed {@link #MAX_MESSAGE} and a reply may join two entries. */
     public static final int MAX_ASSISTANT_TURN = 1000;
+    /**
+     * F1: hard bound on one history turn's text in a request (payload size only). A turn up to this length is accepted
+     * and, if longer than {@link #maxTurn(Role)} for its role, left out of the prompt without an error; a longer one is 400.
+     */
+    public static final int MAX_HISTORY_TEXT = 4000;
     public static final int MAX_HISTORY_TURNS = 6;
     public static final int MAX_HISTORY_CHARS = 2000;
     static final String NO_PASSAGE = "(không có đoạn liên quan)";

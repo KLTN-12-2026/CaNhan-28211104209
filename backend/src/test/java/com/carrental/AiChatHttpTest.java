@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiProviderCapacity;
+import com.carrental.modules.ai.chat.ChatPromptBuilder;
 import com.carrental.modules.ai.chat.QwenChatModel;
 import com.carrental.modules.user.service.AccountService;
 import com.carrental.security.TokenService;
@@ -97,6 +98,7 @@ class AiChatHttpTest {
             .getBody().path("remaining").asInt();
     }
 
+    static final String KEPT_USER_TURN = ("Mình muốn hỏi thêm về xe. " + "u".repeat(500)).substring(0, 500);
     static final String LONG_ASSISTANT_TURN = ("Chào bạn, mình giúp gì được? " + "a".repeat(1000)).substring(0, 1000);
 
     @Test void chatContractRolesValidationAllowanceAndProviderFailures() {
@@ -113,8 +115,11 @@ class AiChatHttpTest {
         var over = ask("demo-user", "x".repeat(501));
         assertEquals(400, over.getStatusCode().value());
         assertEquals(400, ask("demo-user", "x".repeat(1000)).getStatusCode().value());
+        // F1: one history turn above the payload bound (4000) is still refused; turns over the role limit are dropped (below).
         assertEquals(400, chat("demo-user", Map.of("message", question, "messages",
-            List.of(Map.of("role", "assistant", "text", "a".repeat(1001))))).getStatusCode().value());
+            List.of(Map.of("role", "assistant", "text", "a".repeat(ChatPromptBuilder.MAX_HISTORY_TEXT + 1))))).getStatusCode().value());
+        assertEquals(400, chat("demo-user", Map.of("message", question, "messages",
+            List.of(Map.of("role", "user", "text", "u".repeat(ChatPromptBuilder.MAX_HISTORY_TEXT + 1))))).getStatusCode().value());
         var tooLong = new ArrayList<Map<String, String>>();
         for (int i = 0; i < 21; i++) tooLong.add(Map.of("role", "user", "text", "lượt " + i));
         assertEquals(400, chat("demo-user", Map.of("message", question, "messages", tooLong)).getStatusCode().value());
@@ -181,7 +186,13 @@ class AiChatHttpTest {
         assertEquals(6, chosen.getBody().path("quota").path("remaining").asInt());
 
         // A grounded answer, with history passed as user/assistant turns.
+        // F1: an assistant turn of 1001 and a customer turn of 501 characters (up to the 4000 bound) are left out without an
+        // error; a customer turn of 500 and an assistant turn of 1000 are kept.
         var answered = chat("demo-user", Map.of("message", question, "messages", List.of(
+            Map.of("role", "user", "text", KEPT_USER_TURN),
+            Map.of("role", "assistant", "text", "b".repeat(ChatPromptBuilder.MAX_ASSISTANT_TURN + 1)),
+            Map.of("role", "user", "text", "c".repeat(ChatPromptBuilder.MAX_MESSAGE + 1)),
+            Map.of("role", "assistant", "text", "d".repeat(ChatPromptBuilder.MAX_HISTORY_TEXT)),
             Map.of("role", "user", "text", "Xin chào"), Map.of("role", "assistant", "text", LONG_ASSISTANT_TURN))));
         assertEquals(200, answered.getStatusCode().value());
         var body = answered.getBody();
@@ -202,8 +213,13 @@ class AiChatHttpTest {
         assertEquals(0, body.path("missing").size());
         assertEquals(0, body.path("cards").size());
         var sent = PROVIDER_REQUESTS.get(0).path("messages");
-        assertEquals(List.of("system", "user", "assistant", "user"), roles(sent));
-        assertEquals(LONG_ASSISTANT_TURN, sent.get(2).path("content").asText(), "a 1000-character assistant turn is kept");
+        assertEquals(List.of("system", "user", "user", "assistant", "user"), roles(sent));
+        assertEquals(KEPT_USER_TURN, sent.get(1).path("content").asText(), "a 500-character customer turn is kept");
+        assertEquals("Xin chào", sent.get(2).path("content").asText());
+        assertEquals(LONG_ASSISTANT_TURN, sent.get(3).path("content").asText(), "a 1000-character assistant turn is kept");
+        assertEquals(question, sent.get(4).path("content").asText());
+        for (String dropped : List.of("bbbbb", "ccccc", "ddddd"))
+            assertFalse(PROVIDER_REQUESTS.get(0).toString().contains(dropped), "over-long turns never reach the model: " + dropped);
         for (String forbidden : List.of("demo-user", "Bearer", "u1"))
             assertFalse(PROVIDER_REQUESTS.get(0).toString().contains("\"" + forbidden + "\""), forbidden);
 
