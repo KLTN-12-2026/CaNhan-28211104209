@@ -48,9 +48,7 @@ final class ChatVehicleModels {
         String t = " " + ChatService.fold(text).replaceAll("[,;:()\"]", " ").replaceAll("\\s+", " ") + " ";
         var found = new LinkedHashMap<String, Asked>();
         for (var m : catalog) {
-            String full = ChatService.fold(m.name());
-            String[] parts = full.split(" ", 2);
-            for (String key : parts.length == 2 ? List.of(full, parts[1]) : List.of(full)) {
+            for (String key : keys(m.name())) {
                 var hit = Pattern.compile("(?<![\\p{L}\\p{N}])" + Pattern.quote(key) + "(?![\\p{L}\\p{N}])").matcher(t);
                 if (hit.find()) { found.putIfAbsent(m.name(), new Asked(m.name(), m.name(), hit.start())); break; }
             }
@@ -58,28 +56,50 @@ final class ChatVehicleModels {
         if (found.size() > 1) return null;
         // A model outside the catalog named beside one inside it ("Vios hoặc Kia Morning") is not narrowed to either.
         var inside = new HashSet<String>();
-        for (var m : catalog) {
-            String[] parts = ChatService.fold(m.name()).split(" ", 2);
-            inside.add(parts[parts.length - 1].replace(" ", ""));
-        }
+        for (var m : catalog) for (String key : keys(m.name())) inside.add(squash(key));
         var outside = new LinkedHashMap<String, Asked>();
         var brand = BRAND_MODEL.matcher(t);
         while (brand.find()) {
             String model = brand.group(2).replace(" ", "");
             if (!DIGIT_MODEL.matcher(model).matches() && !WITH_BRAND.contains(model)
-                && !KNOWN_MODEL.matcher(" " + model + " ").find() || inside.contains(model)) continue;
+                && !KNOWN_MODEL.matcher(" " + model + " ").find() || inside.contains(squash(model))
+                || inside.contains(squash(brand.group(1) + model))) continue;
             outside.putIfAbsent(brand.group(1) + " " + model, new Asked(brand(brand.group(1)) + " " + cap(model), null, brand.start()));
         }
         if (outside.isEmpty()) {
             var known = KNOWN_MODEL.matcher(t);
             while (known.find()) {
                 String model = known.group(1).replace(" ", "");
-                if (!inside.contains(model)) outside.putIfAbsent(model, new Asked(cap(model), null, known.start()));
+                if (!inside.contains(squash(model))) outside.putIfAbsent(model, new Asked(cap(model), null, known.start()));
             }
         }
         if (found.size() == 1) return outside.isEmpty() ? found.values().iterator().next() : null;
         return outside.size() == 1 ? outside.values().iterator().next() : null;
     }
+
+    /**
+     * The ways a catalog name is written: full or without the brand, with or without spaces and hyphens ("VinFast VF 5"
+     * as "VF5", "Mazda CX-5" as "CX5", "Mazda2" as "Mazda 2"), and the first model word of a longer one ("Corolla" for
+     * "Toyota Corolla Cross").
+     */
+    static List<String> keys(String name) {
+        String full = ChatService.fold(name);
+        String[] parts = full.split(" ", 2);
+        var bases = new ArrayList<String>(List.of(full));
+        if (parts.length == 2) {
+            bases.add(parts[1]);
+            String first = parts[1].split(" ")[0];
+            if (parts[1].contains(" ") && first.length() >= 4) bases.add(first);
+        }
+        bases.add(full.replaceAll("(?<=[a-z])(?=[0-9])", " "));
+        var keys = new LinkedHashSet<String>();
+        for (String b : bases)
+            for (String v : List.of(b, b.replace('-', ' '), b.replace(" ", ""), b.replace("-", ""), b.replace(' ', '-')))
+                if (v.length() >= 2) keys.add(v.strip());
+        return List.copyOf(keys);
+    }
+
+    static String squash(String word) { return word.replace(" ", "").replace("-", ""); }
 
     /** The text asks for that model: "có Xpander …", "thuê xe Vios …", or a vehicle request naming it. */
     static boolean requested(String text, Asked asked) {

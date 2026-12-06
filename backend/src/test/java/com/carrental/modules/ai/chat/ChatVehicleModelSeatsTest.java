@@ -96,6 +96,25 @@ class ChatVehicleModelSeatsTest {
     }
 
     @Test
+    void catalogNamesAreMatchedWithOrWithoutSpacesHyphensOrTheirLastWords() {
+        // Found on the website catalog (04/12/2026): without these "VF5" was read as a model KDrive does not have.
+        var site = List.of(new RecommendationService.CatalogModel("a", "VinFast VF 5", "suv", 5, "AUTO", 700_000),
+            new RecommendationService.CatalogModel("b", "Toyota Corolla Cross", "suv", 5, "AUTO", 1_000_000),
+            new RecommendationService.CatalogModel("c", "Mazda2", "sedan", 5, "AUTO", 550_000),
+            new RecommendationService.CatalogModel("d", "Honda CR-V", "suv", 7, "AUTO", 1_200_000),
+            new RecommendationService.CatalogModel("e", "Mazda CX-5", "suv", 5, "AUTO", 950_000));
+        for (var c : List.of(new String[] {"Có VF5 không?", "VinFast VF 5"}, new String[] {"thuê vinfast vf-5", "VinFast VF 5"},
+                new String[] {"Còn Corolla không", "Toyota Corolla Cross"}, new String[] {"thuê mazda 2", "Mazda2"},
+                new String[] {"Có CRV không", "Honda CR-V"}, new String[] {"thuê cx5", "Mazda CX-5"})) {
+            var asked = ChatVehicleModels.asked(c[0], site);
+            assertNotNull(asked, c[0]);
+            assertEquals(c[1], asked.catalogName(), c[0]);
+        }
+        assertEquals("Innova", ChatVehicleModels.asked("Có Toyota Innova không", site).display().replace("Toyota ", ""));
+        assertFalse(ChatVehicleModels.asked("Có Toyota Innova không", site).inCatalog());
+    }
+
+    @Test
     void namingAModelAsksForItOnlyWhenTheMessageAsksForTheCar() {
         assertTrue(search.searchRequested("Có Xpander không?", null, active));
         assertTrue(search.plainSearchRequest("Có Kia Morning" + TRIP + " không?", active));
