@@ -265,6 +265,12 @@ public final class CriteriaResolver {
         + "(?:\\s+(?:ngay|vao|hom|luc|dip)\\b(?:\\s+\\S+){0,4}?)?\\s+nua\\b"
         + "|\\b(?:khong|ko|chang|chua)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
         + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho|toi|minh|em|anh|chi))*$"
+        // RT-CHAT-STOP: "tạm dừng tìm xe nha, …" anywhere ("tạm đừng" is not said), and "dừng/ngừng tìm xe" followed by
+        // the customer's own reason, "…, mình phải xem lại ngày đã", "…, mình đã thuê chỗ khác". "Đừng tìm xe số sàn"
+        // and "đừng tìm xe, mình cần số tự động" still change a criterion.
+        + "|\\btam\\s+(?:dung|ngung)\\s+(?:viec\\s+)?tim\\b"
+        + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho))*"
+        + "\\s+" + PERSON + "\\s+(?:phai|se|da|xem lai|tu|tinh|chot|muon hoi|hoi)\\b"
         // N3: "không cần nữa, cảm ơn", "chưa cần tìm nữa đâu".
         + "|\\b(?:khong|ko|chang|chua)\\s+can(?:\\s+(?:tim|thue|xem))?\\s+nua\\b"
         + "|\\bkhoi\\s+tim\\b"
