@@ -34,6 +34,13 @@ Token màu/shadow nằm tại `frontend/src/index.css`. Nền trang `--color-pag
 
 Form có label/focus rõ, thao tác bàn phím và thông báo dễ hiểu. Chữ thông thường đặt mục tiêu tương phản tối thiểu 4.5:1, biên điều khiển 3:1 so với nền liền kề; đây là tiêu chí từng cặp màu, không tự chứng nhận toàn site đạt WCAG. Responsive web, không phát triển app mobile riêng. Kiểm tra bằng npm test/lint, build API/demo và browser với DB test cô lập; không test ghi trên dữ liệu vận hành.
 
+Trang dài được chia tab (component `components/common/Tabs.jsx`: tablist/tab/tabpanel có aria, phím mũi tên/Home/End; tab ẩn vẫn giữ nội dung đã nhập; tab đang mở được giữ khi trang tải lại sau thao tác, về mặc định khi mở lại trang; chỉ còn một phần thì không hiện thanh tab):
+
+- Chi tiết đơn của khách: "Thông tin đơn thuê" và "Lộ trình chuyến đi" (chỉ khi đơn chờ xác nhận/đã xác nhận/đang thuê).
+- Chi tiết đơn của Staff/Admin: "Tổng quan", "Thanh toán", "Giao–nhận & GPLX" (khi có GPLX khách hoặc biên bản), "Sự cố". Trạng thái, cảnh báo lịch và cột thao tác (chuyển trạng thái, biên nhận trả, thông báo phân công) luôn hiển thị ngoài tab.
+- Hồ sơ: "Hồ sơ", "GPLX", "Bảo mật"; mở từ báo giá (`returnTo`) hoặc `?tab=license` vào thẳng GPLX, `?tab=security` vào Bảo mật.
+- Lập hành trình: "Kế hoạch tham quan" và "Lộ trình chuyến đi".
+
 ## Hủy đơn và quy tắc hoàn cọc
 
 Khối Cọc giữ chỗ trên chi tiết đơn có mục **Quy tắc hủy và hoàn cọc của đơn này**, đọc theo phiên bản chính sách đã lưu trên đơn (đơn mới: hủy sát giờ hoàn toàn bộ, không đến nhận thì cọc không được hoàn; đơn cũ: quản trị viên quyết định 0–100%). Staff/Admin hủy đơn phải chọn nguyên nhân (Doanh nghiệp không giao được xe / Khách yêu cầu hủy); chọn doanh nghiệp thì phải đánh dấu đã liên hệ báo khách. Staff chi nhánh nhận thấy thao tác hủy với đơn đã xác nhận cả trước ngày nhận; chi nhánh trả không thấy. Form khách không đến nhận và cảnh báo ghi nhận khoản sau khi hủy dùng câu đúng phiên bản; form có ô bắt buộc "Khách không báo hủy trước khi hết ngày nhận" và lý do ghi kênh, thời điểm đã liên hệ, không hiện cho đơn đã ghi nhận phần tiền thuê còn lại. Đơn hủy sau khi đã ghi nhận phần tiền thuê hiện khoản cần hoàn/đã hoàn trong khối Phần tiền thuê còn lại. Bản ghi "Không hoàn" do chính sách hiện thông báo cho khách, không hiện lý do nội bộ. API: `POST /bookings/{id}/actions` nhận thêm `customerContacted` (boolean).

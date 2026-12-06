@@ -547,3 +547,83 @@ test("G6-R1: early-closed start is explained by its notice, never as an exhausti
   assert.equal(container.querySelector('[data-testid="plan-source"]'), null);
   await unmountAll();
 });
+
+
+test("RT-TABS: verified USER switches panels without unmounting the plan form", async () => {
+  resetRequests();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.add(root);
+  try {
+    await act(async () => root.render(createElement(AuthContext.Provider,
+      { value: { user: { id: "tabs-user", role: "USER", emailVerified: true } } },
+      createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+    const tablist = container.querySelector('[role="tablist"]');
+    assert.equal(tablist?.getAttribute("aria-label"), "Phần của trang lập hành trình");
+    const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+    assert.deepEqual(tabs.map((tab) => tab.textContent), ["Kế hoạch tham quan", "Lộ trình chuyến đi"]);
+    const panels = [...container.querySelectorAll('[role="tabpanel"]')];
+    assert.equal(panels.length, 2);
+    const [plan, route] = tabs.map((tab) => document.getElementById(tab.getAttribute("aria-controls")));
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "false");
+    assert.equal(plan.hidden, false);
+    assert.equal(route.hidden, true);
+    const form = plan.querySelector("form");
+    assert.ok(form);
+    assert.equal(form.querySelector('button[type="submit"]').textContent, "Xem trước kế hoạch");
+    assert.ok(plan.textContent.includes("Nguyên tắc tính toán thực tế:"));
+    const routeRegion = route.querySelector('section[aria-label="Gợi ý lộ trình"]');
+    assert.ok(routeRegion);
+    assert.equal(routeRegion.querySelector("h2").textContent, "Gợi ý lộ trình");
+    await act(async () => tabs[1].click());
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "false");
+    assert.equal(route.hidden, false);
+    assert.equal(plan.hidden, true);
+    assert.equal(plan.querySelector("form"), form);
+    assert.equal(form.isConnected, true);
+    assert.equal(route.querySelector('section[aria-label="Gợi ý lộ trình"]'), routeRegion);
+    await act(async () => tabs[0].click());
+    assert.equal(plan.hidden, false);
+    assert.equal(route.hidden, true);
+    assert.equal(plan.querySelector("form"), form);
+  } finally {
+    await unmountAll();
+  }
+});
+
+for (const user of [
+  { id: "pending-user", role: "USER", emailVerified: false },
+  { id: "staff-user", role: "STAFF" },
+  { id: "admin-user", role: "ADMIN" },
+  null,
+]) {
+  test(`RT-TABS: ${user?.role || "guest"} without access has no tablist or route panel`, async () => {
+    resetRequests();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.add(root);
+    try {
+      await act(async () => root.render(createElement(AuthContext.Provider, { value: { user } },
+        createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+      assert.equal(container.querySelector('[role="tablist"]'), null);
+      assert.equal(container.querySelector('[role="tabpanel"]'), null);
+      assert.equal(container.querySelector('section[aria-label="Gợi ý lộ trình"]'), null);
+      assert.ok(!container.textContent.includes("Gợi ý lộ trình"));
+      const form = container.querySelector("form");
+      assert.ok(form);
+      assert.equal(form.closest("[hidden]"), null);
+      assert.ok(container.textContent.includes("Nguyên tắc tính toán thực tế:"));
+      if (user?.emailVerified === false) {
+        assert.equal(container.querySelector('a[href="/verify-email"]').textContent, "xác thực email");
+        assert.ok(container.textContent.includes("trước khi dùng AI lập hoặc lưu hành trình."));
+        assert.equal(form.querySelector('button[type="submit"]').disabled, true);
+      }
+    } finally {
+      await unmountAll();
+    }
+  });
+}

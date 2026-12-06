@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { listActiveLocations, previewItinerary, saveItinerary } from "../../api/itineraries";
 import { Page, Field } from "../../components/common/PageKit";
 import EmptyState from "../../components/common/EmptyState";
+import Tabs from "../../components/common/Tabs";
 import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { useAuth } from "../../context/AuthContext";
 import { candidateSetLines, planSourceLabel, previewExplanation, previewHeading } from "../../utils/itineraryPreview";
@@ -257,11 +258,8 @@ export default function ApiItineraryPlannerPage() {
 
   const isCustomer = user && user.role === "USER";
 
-  return (
-    <Page
-      title="Lập kế hoạch hành trình 1 ngày"
-      description="Gợi ý chuỗi thứ tự điểm đến bằng AI và tính toán từng chặng thời gian thực tế bằng OSRM."
-    >
+  const planContent = (
+    <>
       <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-800">
         <p className="font-semibold">Nguyên tắc tính toán thực tế:</p>
         <ul className="mt-1 list-disc pl-5 space-y-1">
@@ -552,11 +550,24 @@ export default function ApiItineraryPlannerPage() {
           )}
         </div>
       </div>
+    </>
+  );
+
+  return (
+    <Page
+      title="Lập kế hoạch hành trình 1 ngày"
+      description="Gợi ý chuỗi thứ tự điểm đến bằng AI và tính toán từng chặng thời gian thực tế bằng OSRM."
+    >
       {user?.role === "USER" && !pendingEmailVerification ? (
-        <div className="mt-6">
-          <TripRoutePanel />
-        </div>
-      ) : null}
+        <Tabs
+          label="Phần của trang lập hành trình"
+          defaultValue="plan"
+          tabs={[
+            { id: "plan", label: "Kế hoạch tham quan", content: planContent },
+            { id: "route", label: "Lộ trình chuyến đi", content: <TripRoutePanel /> },
+          ]}
+        />
+      ) : planContent}
     </Page>
   );
 }
