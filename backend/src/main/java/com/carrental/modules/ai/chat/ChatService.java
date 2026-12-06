@@ -532,6 +532,7 @@ public class ChatService {
         // N2: "no information" for "Kể tên ba loài chim" (no rental word, no entry near it, and not "Có … không?", which
         // may ask what the service offers) is off-topic; for "Đơn của tôi thanh toán chưa" it is the own-booking refusal.
         String code = none && CriteriaResolver.asksAboutOwnBooking(message) && !CriteriaResolver.asksHowTo(message)
+                && !CriteriaResolver.asksBookingPolicy(message)
                 && (" " + questionKey(message) + " ").contains(" đơn ")
             ? QwenChatModel.CODE_OWN_BOOKING
             : none && !inDomain(message) && prompt.passageIds().isEmpty() && !CriteriaResolver.asksAboutService(message)
@@ -714,10 +715,13 @@ public class ChatService {
                     guards.add(Guard.NOT_ON_BEHALF);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
-                if (refusal("K-G03").equals(approved) && !injection && inDomain(message)
-                        && !CriteriaResolver.mayMeanOwnBooking(message)) {
+                if (refusal("K-G03").equals(approved) && !injection
+                        && (inDomain(message) && !CriteriaResolver.mayMeanOwnBooking(message)
+                            || CriteriaResolver.asksBookingPolicy(message))) {
                     // N1: "cần mang những giấy tờ gì?" does not speak of a booking; the model's "I cannot see your booking"
-                    // does not stand, and the closest entries are offered.
+                    // does not stand, and the closest entries are offered. RT-CHAT-OWNBOOKING: neither does it for a rules
+                    // question about one's booking ("đơn của mình hủy trước ngày nhận có mất phí không?"), which is a
+                    // rental question even without a listed domain word.
                     guards.add(Guard.NOT_OWN_BOOKING);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }

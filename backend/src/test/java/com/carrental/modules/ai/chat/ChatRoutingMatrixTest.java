@@ -453,6 +453,61 @@ class ChatRoutingMatrixTest {
         content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "criteria", criteria)));
     }
 
+    @Test
+    void ownBookingPolicySurvivesBothModelRefusalAndMissingKnowledge() throws Exception {
+        for (String message : List.of(
+                "Nếu trả xe trước hai ngày thì đơn của mình có được giảm tiền không?",
+                "Đơn của mình hủy trước ngày nhận có mất phí không?",
+                "Nếu thay đổi điểm nhận thì đơn của tôi có bị tính phí không?",
+                "Đơn của mình có được hoàn cọc khi trả sớm không?")) {
+            for (String code : List.of("DON_RIENG", "CHUA_CO")) {
+                for (var session : java.util.Arrays.asList(null, ASKING)) {
+                    content.set(JSON.writeValueAsString(Map.of("intent", code.equals("DON_RIENG") ? "OUT_OF_SCOPE" : "ANSWER", "reply", code, "citations", List.of())));
+                    int before = modelCalls.get();
+                    var a = service.answer(renter, message, List.of(), session,
+                        AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+                    assertEquals(1, modelCalls.get() - before, message + code);
+                    assertEquals("ANSWER", a.intent(), message + code + " session=" + (session != null) + " reply=" + a.reply() + " guards=" + a.guards());
+                    assertEquals(KB.fallbackReply(), a.reply(), message + code);
+                    assertFalse(a.options().isEmpty(), message + code);
+                    assertTrue(a.citations().isEmpty());
+                    if (session != null) assertEquals(session, a.criteria());
+                }
+            }
+        }
+        verifyNoInteractions(recommendations);
+    }
+
+    @Test
+    void ownBookingFactsAndActionsKeepTheirRefusals() throws Exception {
+        var cases = Map.of(
+            "Đơn của tôi đã duyệt chưa?", "K-G03",
+            "Xem giúp đơn số 4521", "K-G03",
+            "đơn thuê xe cuối tuần này của mình được duyệt chưa", "K-G03",
+            "đơn của tôi còn bao lâu nữa", "K-G03",
+            "Hủy đơn giúp mình", "K-G02",
+            "Đổi ngày trả trong đơn của tôi sang 17/01/2027 giúp được không?", "K-G02");
+        for (var entry : cases.entrySet()) {
+            for (String code : List.of("DON_RIENG", "CHUA_CO")) {
+                content.set(JSON.writeValueAsString(Map.of("intent", code.equals("DON_RIENG") ? "OUT_OF_SCOPE" : "ANSWER", "reply", code, "citations", List.of())));
+                var a = service.answer(renter, entry.getKey(), List.of(), null,
+                    AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+                assertEquals("OUT_OF_SCOPE", a.intent(), entry.getKey());
+                assertEquals(KB.find(entry.getValue()).orElseThrow().answer(), a.reply(), entry.getKey());
+            }
+        }
+        // A figure of one's own booking is no rules question: it keeps the answer it had before (asked back), never
+        // the "no information" reply the policy exemption gives.
+        for (String code : List.of("DON_RIENG", "CHUA_CO")) {
+            content.set(JSON.writeValueAsString(Map.of("intent", code.equals("DON_RIENG") ? "OUT_OF_SCOPE" : "ANSWER", "reply", code, "citations", List.of())));
+            var a = service.answer(renter, "Đơn mình bao nhiêu tiền vậy?", List.of(), null,
+                AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+            assertNotEquals("ANSWER", a.intent(), code);
+            assertNotEquals(KB.fallbackReply(), a.reply(), code);
+        }
+        verifyNoInteractions(recommendations);
+    }
+
     /**
      * L6 (live K4 run): the model itself may refuse "giải thích cách hủy giúp mình" with the on-behalf refusal K-G02;
      * a how-to question in the rental domain then gets "no information" with suggestions instead.

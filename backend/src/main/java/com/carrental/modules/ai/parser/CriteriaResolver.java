@@ -416,6 +416,22 @@ public final class CriteriaResolver {
         return asksAboutOwnBooking(text) || BOOKING_WORDS.matcher(StatedCriteria.words(text)).find();
     }
 
+    private static final java.util.regex.Pattern BOOKING_POLICY = java.util.regex.Pattern.compile(
+        "\\b(?:neu|quy dinh|chinh sach|dieu kien|mat phi|hoan tien|hoan coc|phi|co bi|co duoc)\\b"
+        + "|\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b");
+    private static final java.util.regex.Pattern BOOKING_FACT = java.util.regex.Pattern.compile(
+        "\\b(?:kiem tra|check|tra cuu|xem giup|xem ho|xem lai)\\b"
+        + "|\\b(?:duyet|xac nhan|hoan tat|thanh toan|hoan tien|hoan coc)\\s+(?:chua|roi|xong)\\b"
+        + "|\\b(?:trang thai|toi dau roi|sao roi|con bao lau)\\b"
+        + "|\\b(?:da|dang)\\s+(?:bi\\s+)?(?:tinh|thu|tru)\\s+(?:phi|tien|coc)\\b");
+
+    /** A booking policy question is not a request for its actual status, figures or an action on it. */
+    public static boolean asksBookingPolicy(String text) {
+        String words = StatedCriteria.words(text);
+        return mayMeanOwnBooking(text) && BOOKING_POLICY.matcher(words).find()
+            && !BOOKING_FACT.matcher(words).find() && !asksToActOnBehalf(text);
+    }
+
     /**
      * P1-M1.6: the customer asks the assistant to look up their own booking ("đơn của tôi đã duyệt chưa",
      * "kiểm tra giúp đơn của mình") and asks no rules question with it. The assistant cannot read bookings.
