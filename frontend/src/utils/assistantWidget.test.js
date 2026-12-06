@@ -463,3 +463,14 @@ test('L4 follow-ups repeating a source or a suggestion are rejected',async()=>{
   assert.equal(bubbles().some(b=>b.includes('Trợ lý: y')),false);
  }
 });
+
+test('RT-CHAT-UNSENT: an answered question, even a different one, removes the old unsent notice',async()=>{
+ await mount();await open();
+ await send('Câu A');const a=take('/ai/chat');await type('Câu nháp');
+ await act(async()=>a.reject({config:a.config,response:{status:503,data:{message:'Trợ lý chưa trả lời được.'}}}));
+ assert.ok(c.querySelector('.assistant-unsent'),'the failed question is offered again');
+ await send('Câu E khác');const e=take('/ai/chat');
+ assert.ok(c.querySelector('.assistant-unsent'),'still offered while the other question waits');
+ await respond(e,reply('Trả lời E'));
+ assert.equal(c.querySelector('.assistant-unsent'),null);
+});

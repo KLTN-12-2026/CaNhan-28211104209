@@ -412,7 +412,8 @@ public class ChatVehicleSearch {
                     ask = "Tìm xe trong trò chuyện hiện chưa được bật. Bạn dùng trang Tìm xe nhé. " + ask;
                 }
             }
-            return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), List.of());
+            var modelCards = problem == null && pastPickup == null ? modelCards(model, passengers, catalog) : List.<Card>of();
+            return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), modelCards);
         }
 
         var request = new RecommendationModels.Request("chat-" + UUID.randomUUID(), new RecommendationModels.Criteria(
@@ -526,6 +527,33 @@ public class ChatVehicleSearch {
         var codes = new ArrayList<>(item.reasonCodes());
         codes.add("MODEL_MATCH");
         return List.copyOf(codes);
+    }
+
+    /**
+     * RT-CHAT-MODEL-CARDS (owner 04/12/2026): before the trip is known, the cars of the model asked for (or, for a model
+     * KDrive does not have, the models listed in the reply) are shown as catalog cards so the customer can open them on
+     * the website. Catalog price only: no calendar is checked and no route fee is added.
+     */
+    static List<Card> modelCards(ChatVehicleModels.Asked model, Integer passengers,
+                                 List<RecommendationService.CatalogModel> catalog) {
+        if (model == null) return List.of();
+        var chosen = new ArrayList<RecommendationService.CatalogModel>();
+        String code;
+        if (model.inCatalog()) {
+            code = "MODEL_MATCH";
+            catalog.stream().filter(m -> m.name().equals(model.catalogName()))
+                .sorted(Comparator.comparingLong(RecommendationService.CatalogModel::dailyPrice)).forEach(chosen::add);
+        } else {
+            code = "SIMILAR_MODEL";
+            var seen = new HashSet<String>();
+            catalog.stream().filter(m -> passengers == null || m.seats() >= passengers)
+                .sorted(Comparator.comparingInt(RecommendationService.CatalogModel::seats)
+                    .thenComparing(RecommendationService.CatalogModel::name)
+                    .thenComparingLong(RecommendationService.CatalogModel::dailyPrice))
+                .filter(m -> seen.add(m.name())).forEach(chosen::add);
+        }
+        return chosen.stream().limit(MAX_CARDS).map(m -> new Card(m.vehicleId(), m.name(), m.seats(), m.transmission(), 1,
+            m.dailyPrice(), 0, m.dailyPrice(), List.of("CATALOG_PRICE", code), m.dailyPrice(), null)).toList();
     }
 
     private static String outsideLead(ChatVehicleModels.Asked model) {
