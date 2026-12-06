@@ -20,7 +20,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ItineraryStorageService {
@@ -30,6 +32,8 @@ public class ItineraryStorageService {
     private final ItineraryPreviewService previewService;
     private final ObjectMapper json;
     private final Clock clock;
+    /** P2-M2.1 (G7.1): the short write transaction, opened only after the route is re-verified. */
+    private final TransactionTemplate writes;
 
     public ItineraryStorageService(
             ItineraryRepository itineraryRepo,
@@ -37,16 +41,22 @@ public class ItineraryStorageService {
             ItineraryItemRepository itemRepo,
             ItineraryPreviewService previewService,
             ObjectMapper json,
-            Clock clock) {
+            Clock clock,
+            PlatformTransactionManager transactions) {
         this.itineraryRepo = itineraryRepo;
         this.dayRepo = dayRepo;
         this.itemRepo = itemRepo;
         this.previewService = previewService;
         this.json = json;
         this.clock = clock;
+        this.writes = new TransactionTemplate(transactions);
     }
 
-    @Transactional
+    /**
+     * P2-M2.1 (G7.1): validation and the OSRM re-verification of every leg run outside any write transaction, so a
+     * slow or failed provider never holds a database connection or a transaction open. Only the inserts share one
+     * short transaction, and they are all rolled back together if one fails.
+     */
     public ItineraryDetailDto create(Actor actor, CreateItineraryRequest request) {
         AiRequestDeadline deadline = AiRequestDeadline.start(AiRequestDeadline.Operation.ITINERARY_SAVE);
         actor.require("USER");
@@ -77,6 +87,11 @@ public class ItineraryStorageService {
             deadline
         );
 
+        return writes.execute(status -> persist(actor, title, request, verified));
+    }
+
+    private ItineraryDetailDto persist(Actor actor, String title, CreateItineraryRequest request,
+                                       ItineraryPreviewService.VerifiedSchedule verified) {
         Instant now = Instant.now(clock);
 
         Itinerary itinerary = new Itinerary();

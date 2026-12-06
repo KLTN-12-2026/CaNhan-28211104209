@@ -360,6 +360,50 @@ public class ItineraryStorageIntegrationTest {
             json.readTree(offlineRead.getResponse().getContentAsString()), "saved snapshot immutable after catalog edit/providers off");
     }
 
+    /** P2-M2.1 (G7.1): OSRM is called with no transaction open, and a provider failure while saving writes nothing. */
+    @Test
+    void routeIsReverifiedOutsideAnyTransactionAndAProviderFailureLeavesTheDatabaseUnchanged() throws Exception {
+        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
+            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
+        LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(4);
+        var preview = mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new ItineraryPreviewRequest(date, "08:00", "17:00", locAId, null))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED")).andReturn();
+        String fp = json.readTree(preview.getResponse().getContentAsString()).path("fingerprint").asText();
+        var transactionOpenDuringCall = new java.util.concurrent.CopyOnWriteArrayList<Boolean>();
+        java.util.function.Supplier<List<Integer>> counts = () -> List.of("itineraries", "itinerary_days", "itinerary_items").stream()
+            .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();
+        var save = new CreateItineraryRequest("Không giữ transaction khi gọi OSRM", fp, date, "08:00", "17:00", locAId, null,
+            List.of(locAId, locBId));
+
+        // The provider times out (the client reports a timeout as UNAVAILABLE) while the save re-verifies the route.
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            transactionOpenDuringCall.add(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            return new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.UNAVAILABLE, null, null, "OSM Test", List.of());
+        });
+        List<Integer> before = counts.get();
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(save)))
+            .andExpect(status().isConflict());
+        assertEquals(before, counts.get(), "a provider failure while saving leaves no itinerary, day or item");
+        assertFalse(transactionOpenDuringCall.isEmpty(), "the save re-verified the route");
+
+        // The provider answers: the save succeeds, and still no transaction was open while OSRM was called.
+        var leg = new OsrmRoutingClient.Leg(12000.0, 1080.0);
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            transactionOpenDuringCall.add(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            return new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.VERIFIED, 12000.0, 1080.0, "OSM Test", List.of(leg));
+        });
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(save)))
+            .andExpect(status().isCreated());
+        List<Integer> after = counts.get();
+        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + 2), after);
+        assertTrue(transactionOpenDuringCall.size() >= 2);
+        assertEquals(List.of(), transactionOpenDuringCall.stream().filter(open -> open).toList(),
+            "no OSRM call happens inside a database transaction");
+    }
+
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "KDRIVE_TEST_DB_URL", matches = "jdbc:mysql:.*")
     void nativeMySqlRollbackAfterFirstItemInsert() throws Exception {
