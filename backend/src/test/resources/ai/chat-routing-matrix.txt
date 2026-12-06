@@ -1,0 +1,110 @@
+# CHAT-ROUTING K1 snapshot (ChatRoutingMatrixTest). One row per message x model label x session.
+# Columns: message | stub label | session (none, or pickup 29/11 + 3 people, asking returnDate) | intent | model calls |
+#   allowance used | pickup | return | asked field | criteria in the reply | SEARCH_BY_BACKEND guard.
+# Rows marked L1-L10 (CHAT-ROUTING plan) are today's behaviour, NOT approved behaviour; a fix changes them on purpose.
+# Unmarked rows were checked against docs/modules/ai-chat.md on 20/11/2026. Text after # is ignored by the test.
+
+r1-how-to-cancel | ANSWER-fallback | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | ASK_MISSING | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | SEARCH_VEHICLES | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | ANSWER-fallback | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | ASK_MISSING | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | SEARCH_VEHICLES | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r2-sell-7-seats | ANSWER-fallback | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=true  # L1 selling became a search (contract :54)
+r2-sell-7-seats | OUT_OF_SCOPE-G01 | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=true  # L1 selling became a search (contract :54)
+r2-sell-7-seats | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L1 model search label kept: the date is a criterion (contract :52)
+r2-sell-7-seats | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L1 model search label kept: the date is a criterion (contract :52)
+r2-sell-7-seats | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r2-sell-7-seats | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r2-sell-7-seats | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r2-sell-7-seats | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r3-hourly-dated | ANSWER-fallback | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-03 | return=null | asked=returnDate | criteria=present | searchByBackend=true  # L5 yes/no question with a date became a search (Q2)
+r3-hourly-dated | OUT_OF_SCOPE-G01 | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-03 | return=null | asked=returnDate | criteria=present | searchByBackend=true  # L5 yes/no question with a date became a search (Q2)
+r3-hourly-dated | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-03 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L5 yes/no question with a date became a search (Q2)
+r3-hourly-dated | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-03 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L5 yes/no question with a date became a search (Q2)
+r3-hourly-dated | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-03 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r3-hourly-dated | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-03 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r3-hourly-dated | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-03 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r3-hourly-dated | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-03 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r4-insurance-dated | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+r4-insurance-dated | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+r4-insurance-dated | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-04 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L5 model search label kept: the date is a criterion (contract :52; Q2)
+r4-insurance-dated | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-04 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L5 model search label kept: the date is a criterion (contract :52; Q2)
+r4-insurance-dated | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-04 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r4-insurance-dated | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-04 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r4-insurance-dated | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-04 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r4-insurance-dated | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-04 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r5-no-longer-need | ANSWER-fallback | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-05 | return=null | asked=returnDate | criteria=present | searchByBackend=true  # L7 negation still searches (Q5)
+r5-no-longer-need | OUT_OF_SCOPE-G01 | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-05 | return=null | asked=returnDate | criteria=present | searchByBackend=true  # L7 negation still searches (Q5)
+r5-no-longer-need | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-05 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L7 negation still searches (Q5)
+r5-no-longer-need | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-05 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L7 negation still searches (Q5)
+r5-no-longer-need | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-05 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r5-no-longer-need | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-05 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r5-no-longer-need | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-05 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+r5-no-longer-need | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-05 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+m1-rent-o-to | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L2 "thue o to" not recovered as a search (contract :54)
+m1-rent-o-to | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L2 "thue o to" not recovered as a search (contract :54)
+m1-rent-o-to | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-27 | return=2026-11-30 | asked=pickupBranchId | criteria=present | searchByBackend=false
+m1-rent-o-to | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-27 | return=2026-11-30 | asked=pickupBranchId | criteria=present | searchByBackend=false
+m1-rent-o-to | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-27 | return=2026-11-30 | asked=pickupBranchId | criteria=present | searchByBackend=false
+m1-rent-o-to | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-27 | return=2026-11-30 | asked=pickupBranchId | criteria=present | searchByBackend=false
+m1-rent-o-to | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-27 | return=2026-11-30 | asked=pickupBranchId | criteria=present | searchByBackend=false
+m1-rent-o-to | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-27 | return=2026-11-30 | asked=pickupBranchId | criteria=present | searchByBackend=false
+m2-deposit-mid-search | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m2-deposit-mid-search | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m2-deposit-mid-search | ASK_MISSING | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m2-deposit-mid-search | SEARCH_VEHICLES | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m2-deposit-mid-search | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m2-deposit-mid-search | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m2-deposit-mid-search | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+m2-deposit-mid-search | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+m6-read-cancel-rules | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m6-read-cancel-rules | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L3 cancellation rules refused (contract :64)
+m6-read-cancel-rules | ASK_MISSING | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m6-read-cancel-rules | SEARCH_VEHICLES | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m6-read-cancel-rules | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+m6-read-cancel-rules | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L3 cancellation rules refused (contract :64)
+m6-read-cancel-rules | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+m6-read-cancel-rules | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+c-search | ANSWER-fallback | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=true
+c-search | OUT_OF_SCOPE-G01 | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=true
+c-search | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false
+c-search | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false
+c-search | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L10 the restated pickup day is read as the asked return day (not after pickup), no model
+c-search | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L10 the restated pickup day is read as the asked return day (not after pickup), no model
+c-search | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L10 the restated pickup day is read as the asked return day (not after pickup), no model
+c-search | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L10 the restated pickup day is read as the asked return day (not after pickup), no model
+c-return-date | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-return-date | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-return-date | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # stub drafts a single date as the pickup; a real model may draft it as the return day
+c-return-date | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # stub drafts a single date as the pickup; a real model may draft it as the return day
+c-return-date | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false
+c-return-date | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false
+c-return-date | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false
+c-return-date | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-02 | asked=pickupBranchId | criteria=present | searchByBackend=false
+c-documents | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-documents | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-documents | ASK_MISSING | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-documents | SEARCH_VEHICLES | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-documents | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-documents | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-documents | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+c-documents | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+c-cancel-for-me | ANSWER-fallback | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | ASK_MISSING | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | SEARCH_VEHICLES | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | ANSWER-fallback | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | ASK_MISSING | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | SEARCH_VEHICLES | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-weather | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-weather | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-weather | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-25 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # model search label kept: the date is a criterion (contract :52)
+c-weather | SEARCH_VEHICLES | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-25 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # model search label kept: the date is a criterion (contract :52)
+c-weather | ANSWER-fallback | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-25 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+c-weather | OUT_OF_SCOPE-G01 | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-25 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+c-weather | ASK_MISSING | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-25 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
+c-weather | SEARCH_VEHICLES | session | ASK_MISSING | model=0 | charged=0 | pickup=2026-11-29 | return=2026-12-25 | asked=pickupBranchId | criteria=present | searchByBackend=false  # L10 any full date taken as the asked return day, no model
