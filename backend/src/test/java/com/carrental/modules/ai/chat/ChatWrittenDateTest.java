@@ -105,7 +105,7 @@ class ChatWrittenDateTest {
         var a = service.answer(renter, "ngày 11 tháng 10", List.of(), asked("pickupDate"), deadline());
         assertEquals("ASK_MISSING", a.intent());
         assertEquals("Ngày 11/10 năm nay đã qua. Bạn muốn ngày 11/10/2027 phải không? Nếu đúng, bạn ghi đủ ngày/tháng/năm, ví dụ 11/10/2027. "
-            + ChatVehicleSearch.question("pickupDate", active), a.reply());
+            + ChatVehicleSearch.question(List.of("pickupDate", "returnDate", "pickupBranchId"), active), a.reply());
         assertNull(a.criteria().pickupDate());
         assertEquals("pickupDate", a.criteria().askedField());
         assertEquals(List.of(ChatService.Guard.ANSWERED_WITHOUT_MODEL), a.guards());
@@ -190,7 +190,7 @@ class ChatWrittenDateTest {
     @Test
     void aDayNotOnTheCalendarIsExplainedNotMoved() {
         var a = service.answer(renter, "31 tháng 2 năm 2027", List.of(), asked("pickupDate"), deadline());
-        assertEquals("Ngày bạn ghi không có trên lịch. " + ChatVehicleSearch.question("pickupDate", active), a.reply());
+        assertEquals("Ngày bạn ghi không có trên lịch. " + ChatVehicleSearch.question(List.of("pickupDate", "returnDate", "pickupBranchId"), active), a.reply());
         assertNull(a.criteria().pickupDate());
     }
 

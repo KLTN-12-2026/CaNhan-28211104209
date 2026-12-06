@@ -85,7 +85,7 @@ class AiChatMinimalSearchHttpTest {
         var asked = new ArrayList<String>();
         JsonNode last = null;
         for (String message : List.of("Mình muốn tìm một chiếc xe để đi chơi.", "22/10/2026", "Ngày trả là 26/10/2026.",
-                "Nhận ở " + DN + ".", "Trả cũng ở " + DN + ".", "4", "3 triệu")) {
+                "Nhận ở " + DN + ".")) {
             var body = JSON.createObjectNode().put("message", message);
             if (criteria != null && !criteria.isNull()) body.set("criteria", criteria);
             var r = http.exchange("/api/v1/ai/chat", HttpMethod.POST, new HttpEntity<>(body, flow.headers("demo-user")), JsonNode.class);
@@ -94,11 +94,15 @@ class AiChatMinimalSearchHttpTest {
             criteria = last.path("criteria");
             asked.add(criteria.path("askedField").asText(null));
         }
-        assertEquals(Arrays.asList("pickupDate", "returnDate", "pickupBranchId", "returnBranchId", "passengers", "budgetVndTotal", null), asked);
+        // TS7: return branch defaults to pickup; people and budget no longer delay searching.
+        assertEquals(Arrays.asList("pickupDate", "returnDate", "pickupBranchId", null), asked);
+        assertEquals("dn", criteria.path("returnBranchId").asText());
+        assertTrue(criteria.path("passengers").isNull());
+        assertTrue(criteria.path("budgetVndTotal").isNull());
         assertEquals("SEARCH_VEHICLES", last.path("intent").asText());
         assertTrue(last.path("cards").size() >= 1, last.toString());
         assertEquals(1, PROVIDER_REQUESTS.size(), "only the opening message needed the model");
-        assertEquals(1, last.path("quota").path("used").asInt(), "six field answers used no allowance");
+        assertEquals(1, last.path("quota").path("used").asInt(), "three field answers used no allowance");
         assertEquals(5, last.path("quota").path("remaining").asInt());
     }
 }

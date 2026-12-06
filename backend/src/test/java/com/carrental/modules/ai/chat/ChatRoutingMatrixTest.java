@@ -106,6 +106,7 @@ class ChatRoutingMatrixTest {
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
+        ChatSearchTestFacts.available(recommendations);
         quota = new AiDailyQuota(10_000, "10008888", true, Clock.systemUTC());
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
             quota, new ChatVehicleSearch(catalog, recommendations, CLOCK), timings = new ChatTimings());
@@ -636,7 +637,8 @@ class ChatRoutingMatrixTest {
         assertNull(people.criteria().passengers(), "the customer reopened the party size");
         assertEquals("2026-11-27", people.criteria().pickupDate());
         assertEquals(3_000_000L, people.criteria().budgetVndTotal());
-        assertEquals("passengers", people.criteria().askedField());
+        assertNull(people.criteria().askedField(), "TS7: optional people do not block search");
+        assertEquals("SEARCH_VEHICLES", people.intent());
 
         modelLeavesOpen(Map.of(), List.of("returnDate", "budgetVndTotal"));
         var day = send("Ngày trả mình chưa chốt được, để mình xem lịch.", known);

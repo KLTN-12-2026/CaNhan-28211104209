@@ -168,6 +168,17 @@ public final class CriteriaResolver {
         return amount.isPresent() ? amount.getAsLong() : null;
     }
 
+    /** Chat accepts a daily ceiling as well as an unqualified trip total. */
+    public static boolean chatDailyBudget(String text) {
+        return java.util.regex.Pattern.compile("(?iu)(?:mỗi|moi|một|mot|hàng|hang)\\s+(?:ngày|ngay)|/\\s*(?:ngày|ngay)")
+            .matcher(text).find();
+    }
+
+    public static Long chatBudget(String text) {
+        String amountText = text.replaceAll("(?iu)(?:mỗi|moi|một|mot|hàng|hang)\\s+(?:ngày|ngay)|/\\s*(?:ngày|ngay)", " ");
+        return statedBudget(amountText, true);
+    }
+
     /** Full dates written in the text (YYYY-MM-DD or day/month/year), in order, as ISO strings. */
     public static List<String> fullDates(String text) {
         var found = new ArrayList<String>();

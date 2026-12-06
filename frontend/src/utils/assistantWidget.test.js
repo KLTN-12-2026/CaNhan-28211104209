@@ -156,6 +156,44 @@ const trip={pickupDate:'2100-10-22',returnDate:'2100-10-26',pickupBranchId:'dn',
 const card=(id,total,fee=0)=>({vehicleId:id,vehicleName:'Xe '+id,seats:5,transmission:'AUTO',rentalDays:4,rentalTotal:total-fee,oneWayFee:fee,total,reasonCodes:['WITHIN_TOTAL_BUDGET','ENOUGH_SEATS','TRANSMISSION_MATCH']});
 const found=(cards,criteria=trip)=>reply('Mình tìm được '+cards.length+' xe phù hợp.',{intent:'SEARCH_VEHICLES',criteria,cards});
 
+test('TS7 grouped question, budget catalog and grounded no-match reason render through chat',async()=>{
+ await mount();await open();await send('Tìm xe');
+ const grouped='Bạn cho mình ngày nhận xe, ngày trả xe, chi nhánh nhận xe để kiểm tra lịch trống nhé?';
+ await respond(take('/ai/chat'),reply(grouped,{intent:'ASK_MISSING',criteria:{askedField:'pickupDate'},missing:['pickupDate','returnDate','pickupBranchId']}));
+ assert.ok(bubbles().some(b=>b.includes(grouped)));
+ await send('Tôi có 3 triệu, gợi ý xe');
+ const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:4,reasonCodes:['CATALOG_PRICE']};
+ await respond(take('/ai/chat'),reply('Giá tham khảo. Chưa kiểm tra lịch trống.',{intent:'SEARCH_VEHICLES',criteria:{budgetVndTotal:3000000,budgetPeriod:'TOTAL',askedField:'pickupDate'},missing:['pickupDate','returnDate','pickupBranchId'],cards:[catalog]}));
+ assert.match(c.textContent,/650.000.*\/ngày/);
+ assert.match(c.textContent,/Ngân sách đủ khoảng 4 ngày tiền thuê/);
+ assert.match(c.textContent,/Chưa kiểm tra lịch trống · chưa gồm phí tuyến/);
+ assert.equal(c.querySelector('.assistant-chat-cards article a').getAttribute('href'),'/vehicles/v1');
+ await send('Nhận và trả tại Đà Nẵng từ 22/12/2026 đến 26/12/2026');
+ const request=take('/ai/chat');assert.equal(JSON.parse(request.config.data).criteria.budgetPeriod,'TOTAL');
+ const reason='Có xe trống đủ chỗ nhưng vượt ngân sách; tiền thuê thấp nhất hiện có là 4.000.000 đ cho cả chuyến (chưa gồm phí tuyến).';
+ await respond(request,reply(reason,{intent:'SEARCH_VEHICLES',criteria:trip}));
+ assert.ok(bubbles().some(b=>b.includes(reason)));
+});
+
+test('TS7 daily catalog does not present daily budget as a total-day estimate',async()=>{
+ await mount();await open();await send('1 triệu mỗi ngày, gợi ý xe');
+ const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:1,reasonCodes:['CATALOG_PRICE']};
+ await respond(take('/ai/chat'),reply('Chưa kiểm tra lịch trống.',{intent:'SEARCH_VEHICLES',criteria:{budgetVndTotal:1000000,budgetPeriod:'DAILY'},cards:[catalog]}));
+ assert.match(c.textContent,/trong ngân sách mỗi ngày/);assert.doesNotMatch(c.textContent,/Ngân sách đủ khoảng/);
+});
+
+test('TS7 rejects malformed catalog facts and unknown budget units',async()=>{
+ await mount();await open();
+ const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:4,reasonCodes:['CATALOG_PRICE']};
+ for(const broken of [{...catalog,dailyPrice:0},{...catalog,affordableDays:1.5},{...catalog,dailyPrice:700000},{...catalog,oneWayFee:1}]){
+  await send('Gợi ý xe 3 triệu');await respond(take('/ai/chat'),found([broken],{budgetVndTotal:3000000,budgetPeriod:'TOTAL'}));
+  assert.equal(c.querySelectorAll('.assistant-chat-cards article').length,0);
+  assert.match(c.textContent,/Phản hồi của trợ lý không hợp lệ/);
+ }
+ await send('Gợi ý xe');await respond(take('/ai/chat'),found([catalog],{budgetVndTotal:3000000,budgetPeriod:'WEEKLY'}));
+ assert.equal(c.querySelectorAll('.assistant-chat-cards article').length,0);
+});
+
 test('C4.2 vehicle cards show backend totals, reasons and trip links; earlier cards survive later turns',async()=>{
  await mount();await open();
  await send('4 người, tổng 3 triệu');
@@ -167,7 +205,8 @@ test('C4.2 vehicle cards show backend totals, reasons and trip links; earlier ca
  assert.match(articles[0].textContent,/Tổng tiền thuê và phí tuyến · 4 ngày/);
  assert.match(articles[0].textContent,/Đủ chỗ cho 4 người · Trong tổng ngân sách · Khớp hộp số ưu tiên/);
  const link=articles[1].querySelector('a').getAttribute('href');
- assert.match(link,/^\/vehicles\/v1\?/);for(const part of ['start=2100-10-22','end=2100-10-26','pickupBranchId=dn','returnBranchId=hn','budget=3000000'])assert.match(link,new RegExp(part));
+ assert.match(link,/^\/vehicles\/v1\?/);for(const part of ['start=2100-10-22','end=2100-10-26','pickupBranchId=dn','returnBranchId=hn'])assert.match(link,new RegExp(part));
+ assert.equal(new URL(link,'http://localhost').searchParams.has('budget'),false,'chat rental budget is not the catalog total including fees');
  assert.match(c.querySelector('.assistant-all').getAttribute('href'),/^\/vehicles\?.*start=2100-10-22/);
  await send('Đổi sang trả tại Đà Nẵng');
  await respond(take('/ai/chat'),found([card('v9',1900000)],{...trip,returnBranchId:'dn'}));
@@ -185,7 +224,7 @@ test('C4.2 incomplete criteria give plain links; citations show their titles',as
  assert.equal(c.querySelector('.assistant-sources a'),null,'sources are text, not internal links');
  await send('Tìm xe');
  await respond(take('/ai/chat'),found([card('v2',2000000)],{...trip,budgetVndTotal:null}));
- assert.equal(c.querySelector('.assistant-chat-cards article a').getAttribute('href'),'/vehicles/v2');
+ assert.match(c.querySelector('.assistant-chat-cards article a').getAttribute('href'),/^\/vehicles\/v2\?start=2100-10-22/,'optional budget does not remove known dates');
 });
 
 test('C4.2 incoherent cards or unknown citation IDs are rejected, never shown',async()=>{

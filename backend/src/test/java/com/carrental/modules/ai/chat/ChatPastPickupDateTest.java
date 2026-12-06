@@ -49,7 +49,7 @@ class ChatPastPickupDateTest {
         var r = answer("11/10/2026", asked("pickupDate"));
         assertEquals("ASK_MISSING", r.intent());
         assertTrue(r.reply().startsWith("Ngày nhận 11/10/2026 đã qua; ngày nhận xe phải từ hôm nay (20/11/2026) trở đi. "), r.reply());
-        assertTrue(r.reply().endsWith(ChatVehicleSearch.question("pickupDate", active)), r.reply());
+        assertTrue(r.reply().endsWith(ChatVehicleSearch.question(List.of("pickupDate", "returnDate", "pickupBranchId"), active)), r.reply());
         assertNull(r.criteria().pickupDate());
         assertEquals("pickupDate", r.criteria().askedField());
         assertEquals("pickupDate", r.missing().get(0));
@@ -68,7 +68,7 @@ class ChatPastPickupDateTest {
         for (String day : List.of("20/11/2026", "25/12/2026")) {
             var r = answer(day, asked("pickupDate"));
             assertEquals("ASK_MISSING", r.intent());
-            assertEquals(ChatVehicleSearch.question("returnDate", active), r.reply(), day);
+            assertEquals(ChatVehicleSearch.question(List.of("returnDate", "pickupBranchId"), active), r.reply(), day);
             assertNotNull(r.criteria().pickupDate(), day);
             assertEquals("returnDate", r.criteria().askedField());
         }

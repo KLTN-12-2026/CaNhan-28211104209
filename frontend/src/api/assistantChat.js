@@ -5,8 +5,8 @@ import { chatRequestBody, validChatFollowUps, validChatOptions } from '../utils/
 const INTENTS = ['ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY'];
 const KNOWLEDGE_ID = /^K-[A-H]\d{2}$/;
 const count = value => Number.isSafeInteger(value) && value >= 0;
-const FIELDS = ['pickupDate', 'returnDate', 'pickupBranchId', 'returnBranchId', 'passengers', 'budgetVndTotal', 'transmission'];
-const REQUIRED = FIELDS.filter(f => f !== 'transmission');
+const FIELDS = ['pickupDate', 'returnDate', 'pickupBranchId', 'returnBranchId', 'passengers', 'budgetVndTotal', 'transmission', 'budgetPeriod'];
+const REQUIRED = ['pickupDate', 'returnDate', 'pickupBranchId'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Search criteria the client will store and send back: known fields only, each null or of the right shape. */
@@ -20,6 +20,7 @@ export function validCriteria(c) {
     && nullOr(c.returnBranchId, v => typeof v === 'string' && v.length > 0 && v.length <= 36)
     && nullOr(c.passengers, v => Number.isInteger(v) && v >= 1 && v <= 9)
     && nullOr(c.budgetVndTotal, count)
+    && nullOr(c.budgetPeriod, v => v === 'TOTAL' || v === 'DAILY')
     && nullOr(c.transmission, v => v === 'AUTO' || v === 'MANUAL')
     && nullOr(c.askedField, v => REQUIRED.includes(v));
 }
@@ -38,7 +39,11 @@ export function validCard(card) {
     && typeof card.vehicleName === 'string' && card.vehicleName.trim().length > 0
     && Number.isSafeInteger(card.seats) && card.seats > 0 && Number.isSafeInteger(card.rentalDays) && card.rentalDays > 0
     && count(card.rentalTotal) && count(card.oneWayFee) && count(card.total) && card.total === card.rentalTotal + card.oneWayFee
-    && Array.isArray(card.reasonCodes) && card.reasonCodes.every(code => typeof code === 'string');
+    && Array.isArray(card.reasonCodes) && card.reasonCodes.every(code => typeof code === 'string')
+    && (card.reasonCodes.includes('CATALOG_PRICE')
+      ? count(card.dailyPrice) && card.dailyPrice > 0 && count(card.affordableDays) && card.affordableDays > 0
+        && card.rentalDays === 1 && card.total === card.dailyPrice && card.oneWayFee === 0
+      : card.dailyPrice == null && card.affordableDays == null);
 }
 
 export function validChatResponse(data) {

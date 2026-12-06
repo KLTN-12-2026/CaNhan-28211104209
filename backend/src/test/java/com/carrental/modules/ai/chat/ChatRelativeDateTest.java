@@ -135,7 +135,7 @@ class ChatRelativeDateTest {
         assertEquals("ASK_MISSING", a.intent(), a.reply());
         assertEquals("2026-11-21", a.criteria().pickupDate());
         assertNull(a.criteria().returnDate());
-        assertEquals(ChatVehicleSearch.question("returnDate", active), a.reply());
+        assertEquals(ChatVehicleSearch.question(List.of("returnDate", "pickupBranchId"), active), a.reply());
         assertTrue(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), a.guards().toString());
         assertTrue(lastRequest.get().contains("21/11/2026"), "the model is given the date, not \"ngày mai\"");
         verifyNoInteractions(recommendations);

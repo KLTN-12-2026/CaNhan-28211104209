@@ -32,6 +32,12 @@ public class VehicleSearchService {
     public record Result(Instant checkedAt, Instant startAt, Instant endAt, String pickupBranchId, String returnBranchId,
                          int rentalDays, List<Item> items) {}
 
+    /** Catalog prices only: this does not assert availability for any dates or branch. */
+    @Transactional(readOnly = true)
+    public List<VehicleService.View> activeCatalog() {
+        return vehicles.list().stream().filter(v -> "ACTIVE".equals(v.status()) && v.dailyPrice() > 0).toList();
+    }
+
     @Transactional(readOnly = true)
     public Result search(Input input) {
         Instant now = clock.instant();

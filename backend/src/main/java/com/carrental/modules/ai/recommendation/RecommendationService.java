@@ -56,6 +56,106 @@ public class RecommendationService {
         return new Response(r.requestId(),status,VERSION,r.criteria(),List.copyOf(missing),items,at,
                 List.of("Kết quả theo quy tắc, không giữ chỗ. Giá và lịch được kiểm tra lại khi đặt xe."));
     }
+
+    /** Chat has optional people/budget; the standalone recommendation contract stays unchanged. */
+    public Response recommendChat(Actor actor, Request request, boolean dailyBudget) {
+        requireChat(actor);
+        var c = request.criteria();
+        VehicleSearchService.Result available;
+        try {
+            available = chatSearch(c, c.pickupBranchId(), c.returnBranchId(), 0);
+        } catch (DomainException e) {
+            if (!e.getMessage().startsWith("Tuyến nhận/trả")) throw e;
+            return chatResponse(request, List.of(), "Tuyến nhận → trả chưa mở."
+                + alternative(c), clock.instant());
+        }
+        var seats = available.items().stream().filter(i -> c.passengers() == null || i.vehicle().seats() >= c.passengers()).toList();
+        var matching = seats.stream().filter(i -> c.budgetVndTotal() == null
+            || (dailyBudget ? i.vehicle().dailyPrice() : i.rentalTotal()) <= c.budgetVndTotal())
+            .sorted(Comparator.<VehicleSearchService.Item>comparingLong(i -> c.budgetVndTotal() == null
+                ? i.rentalTotal() : -(dailyBudget ? i.vehicle().dailyPrice() : i.rentalTotal()))
+                .thenComparing(i -> c.preferences() != null && c.preferences().transmission() != null
+                    && !c.preferences().transmission().equals(i.vehicle().transmission()))
+                .thenComparing(i -> i.vehicle().id())).toList();
+        String reason = "";
+        if (available.items().isEmpty()) reason = "Không có xe trống trong khoảng ngày tại chi nhánh nhận.";
+        else if (seats.isEmpty()) reason = "Xe trống không đủ chỗ cho " + c.passengers() + " người.";
+        else if (matching.isEmpty()) {
+            long minimum = seats.stream().mapToLong(i -> dailyBudget ? i.vehicle().dailyPrice() : i.rentalTotal()).min().orElseThrow();
+            reason = "Có xe trống đủ chỗ nhưng vượt ngân sách; tiền thuê thấp nhất hiện có là "
+                + money(minimum) + (dailyBudget ? "/ngày." : " cho cả chuyến (chưa gồm phí tuyến).");
+        }
+        var items = matching.stream().limit(20).map(i -> {
+            var v = i.vehicle();
+            var codes = new ArrayList<String>();
+            if (c.passengers() != null) codes.add("ENOUGH_SEATS");
+            if (c.budgetVndTotal() != null) codes.add(dailyBudget ? "WITHIN_DAILY_BUDGET" : "WITHIN_TOTAL_BUDGET");
+            if (c.preferences() != null && v.transmission().equals(c.preferences().transmission())) codes.add("TRANSMISSION_MATCH");
+            return new Item(v.id(), v.name(), v.seats(), v.transmission(), i.rentalDays(), i.rentalTotal(),
+                i.oneWayFee(), i.total(), 0, List.copyOf(codes));
+        }).toList();
+        return chatResponse(request, items, items.isEmpty() ? reason + alternative(c) : "", available.checkedAt());
+    }
+
+    public record CatalogPrice(String vehicleId, String vehicleName, int seats, String transmission,
+                               long dailyPrice, long affordableDays) {}
+
+    public List<CatalogPrice> chatCatalog(Actor actor, long budget, boolean daily, Integer people) {
+        requireChat(actor);
+        // A model with several physical vehicles is shown once at each actual price.
+        var distinct = new LinkedHashMap<String, CatalogPrice>();
+        search.activeCatalog().stream().filter(v -> (people == null || v.seats() >= people) && v.dailyPrice() <= budget)
+            .sorted(Comparator.comparingLong(com.carrental.modules.vehicle.service.VehicleService.View::dailyPrice).reversed()
+                .thenComparing(com.carrental.modules.vehicle.service.VehicleService.View::id))
+            .forEach(v -> distinct.putIfAbsent(v.name() + "\u0000" + v.dailyPrice(),
+                new CatalogPrice(v.id(), v.name(), v.seats(), v.transmission(), v.dailyPrice(), daily ? 1 : budget / v.dailyPrice())));
+        return distinct.values().stream().limit(3).toList();
+    }
+
+    private void requireChat(Actor actor) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
+        actor.require("USER");
+        if (!enabled) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Gợi ý xe chưa được bật.");
+    }
+
+    private VehicleSearchService.Result chatSearch(Criteria c, String pickup, String destination, int shift) {
+        return search.search(new VehicleSearchService.Input(null, null, pickup, destination, null, null,
+            null, null, null, null, c.pickupDate().plusDays(shift), c.returnDate().plusDays(shift)));
+    }
+
+    /** At most three subsequent days, same route; never claims an unchecked alternative. */
+    private String alternative(Criteria c) {
+        for (int shift = 1; shift <= 3; shift++) {
+            try {
+                var next = chatSearch(c, c.pickupBranchId(), c.returnBranchId(), shift);
+                var item = next.items().stream().filter(i -> c.passengers() == null || i.vehicle().seats() >= c.passengers()).findFirst();
+                if (item.isPresent()) return " Gợi ý đã kiểm lịch: " + item.get().vehicle().name() + ", nhận "
+                    + c.pickupDate().plusDays(shift) + ", trả " + c.returnDate().plusDays(shift)
+                    + ", tiền thuê " + money(item.get().rentalTotal()) + "; chưa gồm phí tuyến, chưa giữ chỗ.";
+            } catch (DomainException e) {
+                if (!e.getMessage().startsWith("Tuyến nhận/trả")) throw e;
+                // Closed route: a same-branch route is an explicitly labelled alternative.
+                try {
+                    var same = chatSearch(c, c.pickupBranchId(), c.pickupBranchId(), 0);
+                    var item = same.items().stream().filter(i -> c.passengers() == null || i.vehicle().seats() >= c.passengers()).findFirst();
+                    if (item.isPresent()) return " Có xe đủ chỗ trong cùng ngày nếu nhận và trả tại chi nhánh nhận; "
+                        + item.get().vehicle().name() + ", tiền thuê " + money(item.get().rentalTotal())
+                        + "; chưa gồm phí tuyến, chưa giữ chỗ.";
+                } catch (DomainException sameRoute) {
+                    if (!sameRoute.getMessage().startsWith("Tuyến nhận/trả")) throw sameRoute;
+                }
+                return " Chưa tìm được phương án thay thế tại chi nhánh nhận.";
+            }
+        }
+        return " Chưa tìm được xe đủ chỗ trên cùng tuyến trong 3 ngày tiếp theo.";
+    }
+
+    private Response chatResponse(Request r, List<Item> items, String reason, java.time.Instant at) {
+        return new Response(r.requestId(), items.isEmpty() ? "NO_MATCH" : "OK", VERSION, r.criteria(),
+            List.of(), items, at, reason.isEmpty() ? List.of() : List.of(reason));
+    }
+
+    public static String money(long value) { return String.format(Locale.forLanguageTag("vi-VN"), "%,d đ", value); }
     static Item rank(Criteria c,VehicleSearchService.Item item){
         var v=item.vehicle();var p=c.preferences();List<String> reasons=new ArrayList<>();
         reasons.add("WITHIN_TOTAL_BUDGET"); reasons.add("ENOUGH_SEATS");

@@ -547,10 +547,12 @@ public class ChatService {
         // L13 (live): the model also gives the on-behalf refusal to "Đổi ngày nhận sang 02/12/2026 nhé"; the backend's own
         // on-behalf rule ran before the model and did not match, so for a plain revision that refusal does not stand.
         boolean onBehalf = checked.citations().isEmpty() && checked.reply().equals(refusal("K-G02"));
-        if (actor != null && search != null && !injection && (unanswered || onBehalf)) {
+        boolean mislabeledSearch = !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(drafted.intent())
+            && !onBehalf && search != null && search.plainSearchRequest(message, active);
+        if (actor != null && search != null && !injection && (unanswered || onBehalf || mislabeledSearch)) {
             // P4-M4.4-F3: "tôi muốn nhận xe ngày 11 tháng 10 năm 2026" labelled off-topic by the model is a search.
             // CHAT-ROUTING L13: so is "Đổi ngày nhận sang 02/12/2026 nhé" inside a search, with the values read from the text.
-            var rescued = unanswered && search.plainSearchRequest(message, active)
+            var rescued = (unanswered || mislabeledSearch) && search.plainSearchRequest(message, active)
                 ? ChatVehicleSearch.withTextDates(drafted.criteria(), message)
                 : search.revisionInSearch(message, session, active);
             if (rescued != null) {

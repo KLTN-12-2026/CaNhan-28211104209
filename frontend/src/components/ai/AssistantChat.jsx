@@ -4,7 +4,7 @@ import { Minus, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { DEMO_MODE } from '../../demo/config';
 import { useApiData } from '../../hooks/useApiData';
 import { sendChat } from '../../api/assistantChat';
-import { assistantQuota, assistantQuotaExhausted, assistantSearch } from '../../utils/assistant';
+import { assistantQuota, assistantQuotaExhausted } from '../../utils/assistant';
 import { money } from '../common/PageKit';
 import { CHAT_CUT_NOTICE, CHAT_MAX_MESSAGE, CHAT_SUGGESTIONS, chatHistory, limitChatInput, nextCriteria } from '../../utils/assistantChat';
 import { getErrorMessage } from '../../utils/roles';
@@ -13,13 +13,17 @@ import RouteExplorer from './RouteExplorer';
 /** Trip parameters for vehicle links, only when the turn's criteria are complete. */
 function tripSuffix(criteria) {
   const c = criteria || {};
-  return c.pickupDate && c.returnDate && c.pickupBranchId && c.returnBranchId && Number.isSafeInteger(c.budgetVndTotal) ? assistantSearch(c) : '';
+  if (!c.pickupDate || !c.returnDate || !c.pickupBranchId || !c.returnBranchId) return '';
+  // The catalog filter uses total including fees; chat budgets cover rental only.
+  const params = new URLSearchParams({ start: c.pickupDate, end: c.returnDate, pickupBranchId: c.pickupBranchId, returnBranchId: c.returnBranchId });
+  return `?${params}`;
 }
 
 function cardReasons(card, criteria) {
   const reasons = [];
   if (Number.isInteger(criteria?.passengers)) reasons.push(`Đủ chỗ cho ${criteria.passengers} người`);
   if (card.reasonCodes.includes('WITHIN_TOTAL_BUDGET')) reasons.push('Trong tổng ngân sách');
+  if (card.reasonCodes.includes('WITHIN_DAILY_BUDGET')) reasons.push('Trong ngân sách mỗi ngày');
   if (card.reasonCodes.includes('TRANSMISSION_MATCH')) reasons.push('Khớp hộp số ưu tiên');
   return reasons.join(' · ');
 }
@@ -31,8 +35,12 @@ function ChatCards({ cards, criteria }) {
     {cards.map((card, index) => <article key={card.vehicleId}>
       {index === 0 && <span className="assistant-best">Gợi ý đầu tiên</span>}
       <h4>{card.vehicleName}</h4>
-      <strong>{money(card.total)}</strong>
-      <span className="assistant-total">Tổng tiền thuê và phí tuyến · {card.rentalDays} ngày</span>
+      <strong>{money(card.dailyPrice ?? card.total)}{card.dailyPrice != null ? '/ngày' : ''}</strong>
+      <span className="assistant-total">{card.dailyPrice != null
+        ? criteria?.budgetPeriod === 'DAILY' ? 'Giá tham khảo · trong ngân sách mỗi ngày'
+          : `Ngân sách đủ khoảng ${card.affordableDays} ngày tiền thuê`
+        : `Tổng tiền thuê và phí tuyến · ${card.rentalDays} ngày`}</span>
+      {card.dailyPrice != null && <p>Chưa kiểm tra lịch trống · chưa gồm phí tuyến</p>}
       {cardReasons(card, criteria) && <p>{cardReasons(card, criteria)}</p>}
       <Link to={`/vehicles/${encodeURIComponent(card.vehicleId)}${suffix}`}>Xem xe <span aria-hidden="true">↗</span></Link>
     </article>)}
