@@ -107,6 +107,13 @@ public class ChatVehicleSearch {
     public static QwenChatModel.Criteria withTextDates(QwenChatModel.Criteria drafted, String message) {
         var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
         var dates = CriteriaResolver.fullDates(message);
+        if (dates.size() == 1 && !dates.get(0).equals(c.pickupDate()) && CriteriaResolver.speaksOfPickup(message)
+            && !CriteriaResolver.speaksOfReturn(message)) {
+            // FT1: one written day said for the pickup ("nhận ở Đà Nẵng ngày 01/03/2027") is the pickup day, whatever
+            // the model made of it; a return day the text does not write is dropped later anyway.
+            return new QwenChatModel.Criteria(dates.get(0), null, c.pickupBranchName(), c.returnBranchName(),
+                c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
+        }
         if (c.pickupDate() != null || c.returnDate() != null) {
             // N2: the smaller model reads 06/12/2026 as 2026-06-12; two written days replace days that are not written.
             if (dates.size() != 2 || dates.contains(c.pickupDate()) || dates.contains(c.returnDate())
@@ -145,6 +152,11 @@ public class ChatVehicleSearch {
 
     /** "Xe tôi đặt hôm qua…": a question about the customer's own booking, which the assistant cannot read. */
     public boolean asksAboutOwnBooking(String message) { return CriteriaResolver.asksAboutOwnBooking(message); }
+
+    /** FT1: the message asks whether a one-way route is allowed (see CriteriaResolver#asksAboutRoute). */
+    public boolean asksAboutRoute(String message, List<RentalBranchCatalog.Item> active) {
+        return resolver.asksAboutRoute(message, active);
+    }
 
     /**
      * D2 (REVIEW #8): when the backend asked for one field and the message answers it in a way the backend reads

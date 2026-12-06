@@ -91,8 +91,12 @@ public class ChatService {
         /** N2: the model refused to act for the customer, who only asked a question. */
         NOT_ON_BEHALF,
         /** N2: the cited entry matches the question loosely and the second look did not confirm it. */
-        NOT_CONFIRMED
+        NOT_CONFIRMED,
+        /** FT1: asks whether a pickup at one branch and a return at another is allowed; the route entry, without the model. */
+        ROUTE_QUESTION
     }
+    /** FT1: the approved entry on picking up at one branch and returning at another. */
+    static final String ROUTE_ENTRY = "K-D02";
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
     public record Option(String id, String title) {}
@@ -437,6 +441,13 @@ public class ChatService {
             clock.branchesNanos = ChatTimings.Clock.since(t);
             clock.branchReads++;
         }
+        if (searching && session == null && !injection && search.asksAboutRoute(message, active)
+                && knowledge.find(ROUTE_ENTRY).isPresent()) {
+            // FT1 (26/11/2026): "lấy xe ở Đà Nẵng rồi trả ngoài HN được không?" asks the one-way rule, not for vehicles.
+            guards.add(Guard.ROUTE_QUESTION);
+            clock.answeredWithoutModel = true;
+            return done("ANSWER", approvedText(List.of(ROUTE_ENTRY)), List.of(ROUTE_ENTRY), guards);
+        }
         if (searching && session != null && !injection && CriteriaResolver.stopsSearch(message)) {
             // K4 (L7, Q5): "không cần xe nữa" ends the search: criteria cleared, the closest entries offered, no model.
             guards.add(Guard.SEARCH_STOPPED);
@@ -659,6 +670,13 @@ public class ChatService {
             case "OUT_OF_SCOPE" -> {
                 String approved = approvedRefusal(reply);
                 boolean general = approved == null || approved.equals(refusal("K-G01"));
+                if ((general || refusal("K-G02").equals(approved)) && !injection && CriteriaResolver.asksAboutOtherDriver(message)
+                        && !CriteriaResolver.asksToActOnBehalf(message)) {
+                    // FT1 (26/11/2026): "cho bạn tôi thay phiên lái", "nhờ người khác đến nhận xe thay" ask a rental rule
+                    // about another driver; neither off-topic nor a request to the assistant, so "no information".
+                    guards.add(Guard.NOT_ON_BEHALF);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
                 if (general && !injection && inDomain(message)) {
                     // A rental question the knowledge does not cover is not off-topic: say we have no information.
                     guards.add(Guard.OUT_OF_SCOPE_IN_DOMAIN);

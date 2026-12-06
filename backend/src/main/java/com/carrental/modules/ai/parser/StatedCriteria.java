@@ -94,7 +94,14 @@ final class StatedCriteria {
     private static String namePattern(String name,boolean requireBrand){
         String literal=words(name).replaceFirst("^kdrive\\s*","").strip();
         if(literal.isEmpty())return "(?!)";
-        return (requireBrand?"kdrive\\s*":"(?:kdrive\\s*)?")+String.join("\\s*",Arrays.stream(literal.split(" ")).map(Pattern::quote).toList());
+        String[] parts=literal.split(" ");
+        String full=String.join("\\s*",Arrays.stream(parts).map(Pattern::quote).toList());
+        // FT1 (26/11/2026): a name of two or more words is also written by its initials, "HN", "ĐN", "HCM". Two branches
+        // with the same initials both match, so neither is taken (a branch is bound only when exactly one matches).
+        String initials=parts.length>=2&&Arrays.stream(parts).allMatch(p->p.matches("[a-z]+"))
+            ?Arrays.stream(parts).map(p->p.substring(0,1)).reduce("",String::concat):null;
+        String alt=initials==null?full:"(?:"+full+"|"+Pattern.quote(initials)+")";
+        return (requireBrand?"kdrive\\s*":"(?:kdrive\\s*)?")+alt;
     }
     static boolean mentioned(String words,String name){
         return Pattern.compile("(?<![a-z0-9])(?:nhantra|nhan|tra)?"+namePattern(name,false)+"(?![a-z0-9])").matcher(words).find();
@@ -108,7 +115,9 @@ final class StatedCriteria {
     static boolean barePlace(String text,String branchName){
         String w=words(text);
         if(RETURN_SIDE.matcher(w).find()||NEGATED.matcher(w).find()||CHANGE.matcher(w).find())return false;
-        return Pattern.compile("(?<![a-z0-9])(?:o|tai) (?:chi nhanh )?"+namePattern(branchName,false)+"(?![a-z0-9])").matcher(w).find();
+        // FT1: "ngoài HN", "ở ngoài Hà Nội" (spoken in the centre and south for "up in Hà Nội") is a bare place too;
+        // "ngoài Đà Nẵng ra" (besides Đà Nẵng) is not.
+        return Pattern.compile("(?<![a-z0-9])(?:o|tai|ngoai|o ngoai) (?:chi nhanh )?"+namePattern(branchName,false)+"(?![a-z0-9])(?! ra\\b)").matcher(w).find();
     }
     /** A place listed after both dated roles can corroborate a matching pair; it never supplies a missing role. */
     static boolean confirmsPair(String text,String branchName){
