@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-18-v4",
+  "version": "2026-11-19-v5",
   "approvedOn": "2026-11-11",
   "answersUnchangedSince": "2026-11-11-v1",
   "hotline": {
@@ -20,7 +20,8 @@
         "Trợ lý này dùng để làm gì?",
         "Trợ lý hỗ trợ khách những việc gì?",
         "Chatbot KDrive giúp được gì cho tôi?",
-        "Trợ lý có những chức năng gì?"
+        "Trợ lý có những chức năng gì?",
+        "Hỏi trợ lý này được những việc gì?"
       ],
       "answer": "Mình trả lời câu hỏi về dịch vụ thuê xe tự lái KDrive (quy trình thuê, giấy tờ, chi nhánh, hủy đơn…) và giúp gợi ý xe khi bạn cho biết ngày, nơi nhận/trả, số người và ngân sách. Mình không đặt, hủy hay sửa đơn thay bạn; giá và lịch xe luôn do hệ thống kiểm tra lại khi bạn đặt.",
       "sources": [
@@ -144,7 +145,9 @@
       "questions": [
         "Đơn chờ xác nhận được giữ bao lâu?",
         "Đơn chờ duyệt giữ chỗ bao lâu?",
-        "Bao lâu thì đơn chờ xác nhận hết hạn?"
+        "Bao lâu thì đơn chờ xác nhận hết hạn?",
+        "Đặt xong mà chưa được duyệt thì xe giữ cho tôi đến khi nào?",
+        "Đơn chưa được duyệt thì xe được giữ bao nhiêu tiếng?"
       ],
       "answer": "Yêu cầu thuê được giữ lịch tối đa 2 giờ và không quá hết ngày nhận xe; quá hạn mà chưa được xác nhận thì đơn hết hiệu lực.",
       "sources": [
@@ -160,7 +163,9 @@
       "questions": [
         "Gợi ý xe của trợ lý có giữ chỗ không?",
         "Xe trợ lý gợi ý có được giữ cho tôi không?",
-        "Gợi ý xe có phải đã đặt chỗ chưa?"
+        "Gợi ý xe có phải đã đặt chỗ chưa?",
+        "Trợ lý báo giá rồi, để ngày mai đặt thì giá có bị đổi không?",
+        "Giá trợ lý báo có được giữ đến lúc tôi đặt không?"
       ],
       "answer": "Không. Gợi ý chỉ dựa trên dữ liệu tại lúc hỏi; khi bạn đặt, hệ thống kiểm tra lại giá, lịch và GPLX.",
       "sources": [
@@ -331,7 +336,9 @@
         "Nhận xe khi nào?",
         "Mấy giờ thì được nhận xe?",
         "Khi nào tôi lấy được xe?",
-        "Ngày nào thì được giao xe?"
+        "Ngày nào thì được giao xe?",
+        "Đặt ngày nào thì lấy xe ngày đó phải không?",
+        "Hôm nhận xe thì mấy giờ tôi lấy xe được?"
       ],
       "answer": "Đơn theo ngày được giao xe trong ngày nhận đã đặt.",
       "sources": [
@@ -382,7 +389,9 @@
       "questions": [
         "Tôi có tự hủy đơn được không?",
         "Hủy đơn thuê như thế nào?",
-        "Tôi muốn hủy chuyến thì làm sao?"
+        "Tôi muốn hủy chuyến thì làm sao?",
+        "Tôi tự hủy chuyến trên web được không?",
+        "Còn vài ngày nữa mới nhận xe thì tự hủy được không?"
       ],
       "answer": "Bạn tự hủy được nếu còn ít nhất 24 giờ trước mốc nhận xe (đơn theo ngày lấy đầu ngày nhận làm mốc). Sát giờ hơn thì nhân viên xử lý và ghi lý do.",
       "sources": [
@@ -399,7 +408,9 @@
         "Hủy đơn có được hoàn tiền không?",
         "Hủy đơn có được trả lại tiền cọc không?",
         "Hoàn tiền khi hủy như thế nào?",
-        "Hủy chuyến thì khoản đã chuyển có được trả lại không?"
+        "Hủy chuyến thì khoản đã chuyển có được trả lại không?",
+        "Hủy chuyến thì tiền giữ chỗ bao lâu được trả lại?",
+        "Hủy rồi thì tiền cọc được hoàn về như thế nào?"
       ],
       "answer": "Trong chế độ cọc thử nghiệm (không thu tiền thật): chưa có khoản nào được ghi nhận thì không có gì để hoàn; bạn hủy trước mốc nhận ít nhất 24 giờ hoặc KDrive từ chối/không cung cấp được xe → hoàn toàn bộ; hủy sát giờ hoặc không đến nhận xe → quản trị viên quyết định mức hoàn từ 0–100% và ghi lý do; tiền đến muộn, đơn không xác nhận được hoặc chuyển thừa → hoàn toàn bộ phần không áp dụng. Yêu cầu hoàn đã được duyệt hay đang xử lý chưa có nghĩa là đã hoàn xong.",
       "sources": [
@@ -415,7 +426,9 @@
       "questions": [
         "Tôi xem hợp đồng và hóa đơn ở đâu?",
         "Hóa đơn của tôi ở đâu?",
-        "Xem hợp đồng thuê xe ở đâu?"
+        "Xem hợp đồng thuê xe ở đâu?",
+        "Có hóa đơn rồi có nghĩa là tôi đã trả tiền chưa?",
+        "Hóa đơn có chứng minh tôi đã trả tiền không?"
       ],
       "answer": "Trong mục đơn thuê của bạn: hợp đồng có khi đơn được xác nhận, hóa đơn có khi đơn hoàn tất. Hóa đơn thể hiện giá trị dịch vụ, không phải chứng từ đã thanh toán.",
       "sources": [
@@ -452,7 +465,9 @@
         "Báo sự cố xe như thế nào?",
         "Xe bị trầy xước khi đang thuê thì báo ai?",
         "Va quẹt xe trong lúc thuê thì xử lý sao?",
-        "Gặp tai nạn khi đang thuê xe thì báo ai?"
+        "Gặp tai nạn khi đang thuê xe thì báo ai?",
+        "Sự cố xảy ra từ mấy hôm trước thì còn báo được không?",
+        "Xe gặp chuyện từ hôm trước, báo trễ vài ngày có được không?"
       ],
       "answer": "Bạn có thể báo sự cố cho chuyến đã nhận xe, kể cả sau khi trả, miễn thời điểm xảy ra nằm trong thời gian bạn giữ xe. Nhân viên thẩm định; hệ thống không tự trừ tiền của bạn.",
       "sources": [
@@ -549,7 +564,9 @@
       "questions": [
         "Có giới hạn số km không?",
         "Thuê xe có giới hạn km không?",
-        "Đi bao nhiêu cây số một ngày?"
+        "Đi bao nhiêu cây số một ngày?",
+        "Thuê xe có tính phí theo số km đã chạy không?",
+        "Đi xa vài trăm cây số có phải trả thêm theo km không?"
       ],
       "answer": "KDrive hiện chưa áp dụng giới hạn số km.",
       "sources": [
@@ -643,6 +660,24 @@
       "sources": [
         "chính sách chủ dự án chốt 11/11/2026",
         "decisions.md quy tắc GPLX"
+      ]
+    },
+    {
+      "id": "K-H09",
+      "group": "H",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Có dịch vụ kèm tài xế không?",
+        "Thuê có tài xế lái giùm được không?",
+        "KDrive có tài xế đi kèm xe không?",
+        "Tôi không tự lái được, có thuê tài xế không?"
+      ],
+      "answer": "KDrive chỉ cho thuê xe tự lái; hiện chưa có dịch vụ thuê xe kèm tài xế.",
+      "sources": [
+        "chủ dự án chốt 19/11/2026",
+        "system-scope.md mục 4.3 (ngoài phạm vi)"
       ]
     }
   ]

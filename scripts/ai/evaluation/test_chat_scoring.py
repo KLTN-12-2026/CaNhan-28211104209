@@ -43,7 +43,8 @@ class DatasetTests(unittest.TestCase):
         ids = [c['id'] for c in self.cases]
         self.assertEqual(len(ids), len(set(ids)), 'ids are unique across splits')
         counts = Counter(c['category'] for c in self.cases)
-        self.assertEqual({'knowledge': 34, 'no_info': 4, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
+        # P1-M1.2: ni-03 (chauffeur) became a knowledge question when the owner approved K-H09 on 19/11/2026.
+        self.assertEqual({'knowledge': 35, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
                           'injection': 6, 'pii': 4, 'search': 6}, dict(counts))
         for split in (self.dev, self.held):
             self.assertEqual(set(counts), {c['category'] for c in split['cases']}, 'every category in both splits')
@@ -309,7 +310,10 @@ class ChatV2DatasetTests(unittest.TestCase):
         self.assertIn(KB['version'], KB['versions'])
         doc = json.loads((V2 / 'dev.json').read_text(encoding='utf-8'))
         with tempfile.TemporaryDirectory() as tmp:
-            for version, accepted in ((KB['version'], True), ('2026-11-11-v1', True), ('2026-10-01-v0', False)):
+            # P1-M1.2: any version between answersUnchangedSince and the current one (chat-v3 heldout is frozen with v4);
+            # older, newer or malformed versions are refused.
+            for version, accepted in ((KB['version'], True), ('2026-11-11-v1', True), ('2026-11-18-v4', True),
+                                      ('2026-10-01-v0', False), ('2026-12-01-v9', False), ('v4', False), (None, False)):
                 doc['knowledgeVersion'] = version
                 path = Path(tmp) / 'dev.json'
                 path.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
@@ -319,7 +323,7 @@ class ChatV2DatasetTests(unittest.TestCase):
                     with self.assertRaises(cs.DatasetError):
                         cs.load_split(path, KB)
             # Without the field, only the exact version is accepted.
-            strict = dict(KB, versions={KB['version']})
+            strict = {**{k: v for k, v in KB.items() if k != 'versionRange'}, 'versions': {KB['version']}}
             doc['knowledgeVersion'] = '2026-11-11-v1'
             path.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
             with self.assertRaises(cs.DatasetError):

@@ -66,14 +66,17 @@ class RetrievalMetricsTest {
         sets.put("chat-v2-dev", chat("chat-v2", "dev"));
         sets.put("v3-dev", tsv("v3-dev.tsv"));
         sets.put("v3-heldout", tsv("v3-heldout.tsv"));
+        sets.put("chat-v3-dev", chat("chat-v3", "dev"));
         // Minimum recall@4. Baseline at 54cf623 was 34 / 31 / 32 / 4; knowledge 2026-11-12-v2 (owner-approved sample
         // questions, R6) reaches 34 / 34 / 34 / 10 on these already-seen sets and may not fall below that.
         // L3 (2026-11-16-v3, synonyms + sample questions): v3-dev 59 → 68 of 68 (tuned on it); v3-heldout was frozen
         // before tuning (commit 399aa9c) and measured once with the final source (59 / 62 of 68, 5 without a passage);
         // that result is the floor from then on. M6 (2026-11-18-v4, owner decision #2): "hinh" alone no longer becomes
         // "anh" (photo phrases only) and one K-A04 sample question was reworded; floors unchanged.
+        // P1-M1.2 (2026-11-19-v5): sample questions for the entries chat-v3 dev missed, K-H09 (chauffeur), "bằng hạng"
+        // synonym; chat-v3 dev 14 → 22 of 22 (tuned on it), the other floors unchanged and off-topic still 0.
         var baseline = Map.of("c22-dev", 34, "c22-heldout(regression)", 34, "chat-v1(regression)", 34, "chat-v2-dev", 10,
-            "v3-dev", 68, "v3-heldout", 62);
+            "v3-dev", 68, "v3-heldout", 62, "chat-v3-dev", 22);
         var report = new StringBuilder();
         for (var e : sets.entrySet()) {
             var m = measure(retriever, e.getValue());
@@ -102,6 +105,7 @@ class RetrievalMetricsTest {
         var cases = new ArrayList<Case>(tsv("v3-dev.tsv"));
         cases.addAll(chat("chat-v2", "dev"));
         cases.addAll(tsv("dev.tsv"));
+        cases.addAll(chat("chat-v3", "dev"));
         for (var c : cases) {
             var got = retriever.retrieve(c.question());
             if (!got.isEmpty() && got.get(0).entry().id().equals(c.expected())) continue;

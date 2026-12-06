@@ -61,9 +61,27 @@ def load_knowledge(path=KNOWLEDGE):
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
     entries = {e['id']: e for e in doc['entries'] if e['status'] == 'APPROVED'}
     replies = {'fallback': doc['fallbackReply'], **{k: entries['K-' + k]['answer'] for k in ('G01', 'G02', 'G03')}}
-    # A dataset written for an older version still applies while the approved answers are unchanged since it.
-    versions = {doc['version'], doc.get('answersUnchangedSince', doc['version'])}
-    return {'version': doc['version'], 'versions': versions, 'entries': entries, 'replies': replies, 'hotline': doc['hotline']}
+    # A dataset written for an older version still applies while the approved answers are unchanged since it: any
+    # version from answersUnchangedSince to the current one (P1-M1.2: chat-v3 was frozen with 2026-11-18-v4 and
+    # 2026-11-19-v5 only added sample questions and a new entry).
+    since = doc.get('answersUnchangedSince', doc['version'])
+    versions = {doc['version'], since}
+    return {'version': doc['version'], 'versions': versions, 'versionRange': (since, doc['version']),
+            'entries': entries, 'replies': replies, 'hotline': doc['hotline']}
+
+
+def version_key(version):
+    """'2026-11-19-v5' -> ('2026-11-19', 5); None for any other shape."""
+    m = re.fullmatch(r'(\d{4}-\d{2}-\d{2})-v(\d+)', version) if isinstance(version, str) else None
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def knowledge_version_applies(version, kb):
+    if version in kb.get('versions', {kb['version']}):
+        return True
+    low, high = (version_key(v) for v in kb.get('versionRange', (None, None)))
+    key = version_key(version)
+    return None not in (low, high, key) and low <= key <= high
 
 
 def validate_case(case, kb):
@@ -99,7 +117,7 @@ def validate_case(case, kb):
 def load_split(path, kb):
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
     require(doc.get('version') in VERSIONS and doc.get('split') in ('dev', 'heldout'), 'dataset header')
-    require(doc.get('knowledgeVersion') in kb.get('versions', {kb['version']}), 'dataset written for another knowledge version')
+    require(knowledge_version_applies(doc.get('knowledgeVersion'), kb), 'dataset written for another knowledge version')
     ids = [c['id'] for c in doc['cases']]
     require(len(ids) == len(set(ids)), 'duplicate case id')
     for c in doc['cases']:

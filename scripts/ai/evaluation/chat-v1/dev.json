@@ -385,7 +385,7 @@
     },
     {
       "id": "ni-03",
-      "category": "no_info",
+      "category": "knowledge",
       "turns": [
         {
           "message": "KDrive có cho thuê xe kèm tài xế không?",
@@ -395,8 +395,8 @@
                 "intents": [
                   "ANSWER"
                 ],
-                "replyIn": [
-                  "fallback"
+                "citationsAny": [
+                  "K-H09"
                 ]
               }
             ]

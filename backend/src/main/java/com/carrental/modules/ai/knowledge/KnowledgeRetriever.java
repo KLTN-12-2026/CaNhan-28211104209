@@ -119,6 +119,8 @@ public class KnowledgeRetriever {
         new String[] {"giay phep lai xe", "bang gplx"},
         new String[] {"bang lai xe", "bang gplx"},
         new String[] {"bang lai", "bang gplx"},
+        // P1-M1.2: "bằng hạng B" names a licence class, like the "GPLX hạng …" sample questions.
+        new String[] {"bang hang", "gplx hang"},
         new String[] {"tro ly ao", "tro ly"},
         new String[] {"chatbot", "tro ly"},
         new String[] {"hinh anh", "anh"},
