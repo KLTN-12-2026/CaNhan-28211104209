@@ -11,8 +11,9 @@ import java.util.*;
 public class AccountService {
  private final AccountRepository repo; private final PasswordEncoder passwords;
  public AccountService(AccountRepository repo,PasswordEncoder passwords){this.repo=repo;this.passwords=passwords;}
- public record Profile(String id,String fullName,String email,String phone,String role,String status,boolean emailVerified,long version){}
- public Profile view(Account a){return new Profile(a.id,a.fullName,a.email,a.phone,a.role,a.status,!a.emailVerificationRequired||a.emailVerifiedAt!=null,a.version);}
+ /** emailCodeSentAt (EV1 R3): when the current code was last sent, only while the email still needs verifying, so the code page can resume the resend wait after a reload. */
+ public record Profile(String id,String fullName,String email,String phone,String role,String status,boolean emailVerified,java.time.Instant emailCodeSentAt,long version){}
+ public Profile view(Account a){boolean verified=!a.emailVerificationRequired||a.emailVerifiedAt!=null;return new Profile(a.id,a.fullName,a.email,a.phone,a.role,a.status,verified,verified?null:a.emailOtpSentAt,a.version);}
  public Profile profile(String id){return view(require(id));}
  public Account require(String id){return repo.findById(id).orElseThrow(DomainException::missing);}
  public void requireStaff(String userId){

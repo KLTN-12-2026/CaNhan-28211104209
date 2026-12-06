@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { homePathForRole, getErrorMessage } from "../../utils/roles";
-
-const COOLDOWN_SECONDS = 60;
+import { fetchCurrentUser } from "../../api/auth";
+import { COOLDOWN_SECONDS, resendSecondsLeft } from "../../utils/emailCooldown";
 
 export default function VerifyEmailPage() {
   const { user, isAuthenticated, loading, verifyEmail, resendEmail } = useAuth();
@@ -12,10 +12,20 @@ export default function VerifyEmailPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [remaining, setRemaining] = useState(COOLDOWN_SECONDS);
+  // R3: null until the server says when the code was sent; the button stays off meanwhile.
+  const [remaining, setRemaining] = useState(null);
 
   useEffect(() => {
-    if (remaining <= 0) return undefined;
+    if (!isAuthenticated || user?.emailVerified) return undefined;
+    let active = true;
+    fetchCurrentUser()
+      .then(profile => { if (active) setRemaining(resendSecondsLeft(profile?.emailCodeSentAt)); })
+      .catch(() => { if (active) setRemaining(0); });
+    return () => { active = false; };
+  }, [isAuthenticated, user?.emailVerified]);
+
+  useEffect(() => {
+    if (remaining === null || remaining <= 0) return undefined;
     const timer = window.setInterval(() => setRemaining(value => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(timer);
   }, [remaining]);
@@ -45,7 +55,7 @@ export default function VerifyEmailPage() {
         <input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-lg tracking-[0.4em]" />
       </label>
       <button className="btn w-full" disabled={busy || code.length !== 6}>{busy ? "Đang xác thực..." : "Xác thực email"}</button>
-      <button type="button" className="btn-secondary w-full" disabled={busy || remaining > 0} onClick={resend}>{remaining > 0 ? `Gửi lại sau ${remaining}s` : "Gửi lại mã"}</button>
+      <button type="button" className="btn-secondary w-full" disabled={busy || remaining === null || remaining > 0} onClick={resend}>{remaining > 0 ? `Gửi lại sau ${remaining}s` : "Gửi lại mã"}</button>
     </form>
   </div>;
 }

@@ -19,7 +19,10 @@ test("API session preserves email verification and has authenticated verificatio
 test("verification page exposes six-digit entry and resend cooldown", async () => {
   const page = await source("pages/user/VerifyEmailPage.jsx");
   assert.match(page, /pattern="\[0-9\]\{6\}"/);
-  assert.match(page, /COOLDOWN_SECONDS = 60/);
+  // R3: the wait resumes from the server send time on every visit, instead of restarting at 60 s.
+  assert.match(page, /resendSecondsLeft\(profile\?\.emailCodeSentAt\)/);
+  assert.match(page, /useState\(null\)/);
+  assert.doesNotMatch(page, /useState\(COOLDOWN_SECONDS\)/);
   assert.match(page, /verifyEmail\(code\)/);
   assert.match(page, /resendEmail\(\)/);
 });

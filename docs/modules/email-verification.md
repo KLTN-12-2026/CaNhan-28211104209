@@ -1,6 +1,6 @@
 # Xác thực email khi đăng ký
 
-`POST /api/v1/auth/register` tạo `USER` cần xác thực, phát OTP 6 chữ số và vẫn trả JWT để khách vào `/verify-email`. Hai API cần Bearer là `POST /api/v1/auth/email/verify` với `{code}` và `POST /api/v1/auth/email/resend`; verify trả profile mới có `emailVerified`.
+`POST /api/v1/auth/register` tạo `USER` cần xác thực, phát OTP 6 chữ số và vẫn trả JWT để khách vào `/verify-email`. Hai API cần Bearer là `POST /api/v1/auth/email/verify` với `{code}` và `POST /api/v1/auth/email/resend`; verify trả profile mới có `emailVerified`. Profile (đăng ký, `/auth/me`, verify) có thêm `emailCodeSentAt` (ISO UTC) — thời điểm gửi mã gần nhất, chỉ khi email còn chờ xác thực, ngược lại là `null`; trang `/verify-email` dùng giá trị này để tiếp tục thời gian chờ gửi lại khi mở lại trang thay vì đếm lại từ 60 giây.
 
 Mã có hiệu lực 10 phút, sai tối đa 5 lần và gửi lại tối thiểu sau 60 giây. Hash OTP là HMAC-SHA-256 có domain separation dùng `EMAIL_OTP_SECRET` tối thiểu 32 byte; mã không nằm trong JWT hay response. Mã mới thay mã cũ, còn mã sau khi verify bị xóa. Resend có fixed-window limiter 15 phút: tối đa 5 theo tài khoản và 10 theo `getRemoteAddr()`; địa chỉ này không được coi là IP client đáng tin cậy sau proxy.
 

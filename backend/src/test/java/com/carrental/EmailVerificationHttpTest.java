@@ -118,6 +118,34 @@ class EmailVerificationHttpTest {
         assertFalse(register("delivery-failure@example.test").path("user").path("emailVerified").asBoolean());
     }
 
+    // R3: the profile carries when the current code was sent, only while verification is pending, so the code page
+    // resumes the resend wait after a reload instead of restarting it.
+    @Test void profileShowsWhenTheCodeWasSentOnlyWhilePending() throws Exception {
+        JsonNode registered = register("sent-at@example.test");
+        String token = registered.path("token").asText(), id = registered.path("user").path("id").asText();
+        Instant sentAt = accounts.findById(id).orElseThrow().emailOtpSentAt;
+        assertNotNull(sentAt);
+        assertSameInstant(sentAt, registered.path("user").path("emailCodeSentAt").asText(), "register response");
+        var me = json.readTree(mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token)).andReturn().getResponse().getContentAsString());
+        assertSameInstant(sentAt, me.path("emailCodeSentAt").asText(), "profile after reload");
+        Instant earlier = Instant.now().minusSeconds(61).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        jdbc.update("update users set email_otp_sent_at=? where id=?", java.sql.Timestamp.from(earlier), id);
+        me = json.readTree(mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token)).andReturn().getResponse().getContentAsString());
+        assertSameInstant(earlier, me.path("emailCodeSentAt").asText(), "the stored time, not the request time");
+        var verified = json.readTree(verify(token, sender.lastCode()).getContentAsString());
+        assertTrue(verified.path("emailVerified").asBoolean());
+        assertTrue(verified.path("emailCodeSentAt").isNull(), "hidden once verified");
+        Account seed = accounts.findById("demo-user").orElseThrow();
+        var seedMe = json.readTree(mvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + tokens.issue(seed))).andReturn().getResponse().getContentAsString());
+        assertTrue(seedMe.path("emailVerified").asBoolean());
+        assertTrue(seedMe.path("emailCodeSentAt").isNull(), "accounts that never had to verify show no send time");
+    }
+
+    /** The database keeps microseconds; the page needs whole seconds. */
+    private static void assertSameInstant(Instant expected, String actual, String message) {
+        assertTrue(java.time.Duration.between(expected, Instant.parse(actual)).abs().toMillis() < 1, message + ": " + expected + " vs " + actual);
+    }
+
     @Test void correctOtpMarksProfileVerifiedAndOldCodeCannotBeReusedAfterResend() throws Exception {
         JsonNode registered = register("verified@example.test");
         String token = registered.path("token").asText();
