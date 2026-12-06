@@ -387,6 +387,58 @@ test("ApiItineraryPlannerPage: network interruption or timeout on save displays 
   await unmountAll();
 });
 
+test("P2-M2.3 (G7.4): a lost save response is never re-sent by the UI; only the customer's own click sends again", async () => {
+  for (const [code, message] of [["ERR_NETWORK", "Network Error"], ["ECONNABORTED", "timeout of 65000ms exceeded"]]) {
+    resetRequests();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.add(root);
+    await act(async () => {
+      root.render(createElement(AuthContext.Provider,
+        { value: { user: { id: "u1", role: "USER", fullName: "Khách test" }, token: "mock-token" } },
+        createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage))));
+    });
+    await act(async () => resolve(take("/ai/locations"), [
+      { id: "loc-1", name: "Bảo tàng Chăm", categoryId: "cat-1", categoryName: "Văn hóa", metadata: { durationMinutes: 60 } },
+      { id: "loc-2", name: "Ngũ Hành Sơn", categoryId: "cat-2", categoryName: "Thắng cảnh", metadata: { durationMinutes: 90 } },
+    ]));
+    await act(async () => container.querySelector("button[type='submit']").click());
+    await act(async () => resolve(take("/ai/itineraries/preview", "post"), {
+      status: "VALIDATED",
+      fingerprint: "fp-lost-response",
+      criteria: { tripDate: "2026-10-25", startTime: "08:00", endTime: "17:00", startLocationId: "loc-1" },
+      items: [
+        { sortOrder: 1, locationId: "loc-1", locationName: "Bảo tàng Chăm", arrival: "08:00", departure: "09:00", dwellMinutes: 60 },
+        { sortOrder: 2, locationId: "loc-2", locationName: "Ngũ Hành Sơn", arrival: "09:30", departure: "11:00", dwellMinutes: 90 },
+      ],
+      totals: { totalDwellMinutes: 150, totalWaitMinutes: 0, totalTravelMinutes: 30, totalDistanceMeters: 15000, locationCount: 2 },
+      orderedLocationIds: ["loc-1", "loc-2"],
+    }));
+    const posts = () => requests.filter((r) => r.config.url === "/itineraries" && r.config.method === "post");
+    const saveBtn = container.querySelectorAll("form")[1].querySelector("button[type='submit']");
+    await act(async () => saveBtn.click());
+    const first = take("/itineraries", "post");
+    assert.equal(first.config.timeout, 65000, `${code}: the page's save uses the long timeout`);
+
+    // The response is lost: the request never reached a verdict the UI can see.
+    await act(async () => first.reject(new AxiosError(message, code, first.config, {}, undefined)));
+    await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+    assert.equal(posts().length, 1, `${code}: no automatic second POST after a lost response`);
+    assert.ok(container.textContent.includes("Trạng thái lưu có thể chưa rõ"), `${code}: outcome reported as unknown`);
+    assert.ok(container.textContent.includes("kiểm tra danh sách 'Hành trình đã lưu'"), `${code}: check the saved list first`);
+    assert.ok(!container.textContent.includes("đã được lưu thành công"), `${code}: never claims success`);
+
+    // Regression: the customer may still choose to send again, and that is the only way a second POST happens.
+    await act(async () => saveBtn.click());
+    assert.equal(posts().length, 2, `${code}: a second POST only after the customer's click`);
+    await act(async () => resolve(take("/itineraries", "post"), { id: "trip-2" }, 201));
+    assert.ok(container.textContent.includes("đã được lưu thành công"));
+    await unmountAll();
+    document.body.replaceChildren();
+  }
+});
+
 test("G6.4: preview shows plan source, candidate set and a distinct explanation per status", async () => {
   const outcomes = [
     { status: "VALIDATED", planSource: "BACKEND_SEARCH", expect: ["HÀNH TRÌNH KHẢ THI", "hệ thống đã tự xét", "Đã xét 2 địa điểm", "Không dùng Test C: thiếu thời lượng"] },

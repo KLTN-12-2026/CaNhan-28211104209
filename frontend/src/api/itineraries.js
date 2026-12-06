@@ -10,8 +10,10 @@ export async function previewItinerary(payload, signal) {
   return data;
 }
 
+// P2-M2.3 (G7.4): the server may spend its 60 s budget re-verifying every leg, so the default 20 s timeout would
+// report a lost response for a save that still succeeds. Never retried here: a lost response may already be saved.
 export async function saveItinerary(payload, signal) {
-  const { data } = await apiClient.post("/itineraries", payload, { signal });
+  const { data } = await apiClient.post("/itineraries", payload, { signal, timeout: 65000 });
   return data;
 }
 
