@@ -173,10 +173,18 @@ class ChatServiceTest {
         assertEquals(answer("K-G01"), a.reply());
         assertEquals(List.of(Guard.REFUSAL_REWORDED), a.guards());
 
+        // A message the backend does not refuse by itself, so the model's refusal wording is what gets normalised.
         model("OUT_OF_SCOPE", answer("K-G03").replace(".", ""));
-        var own = ask("Đơn của tôi tới đâu rồi?");
+        var own = ask("Chiếc xe tôi đặt hôm qua đang ở trạng thái nào?");
         assertEquals(answer("K-G03"), own.reply(), "an approved refusal is normalised to its exact wording");
         assertEquals(List.of(), own.guards());
+
+        // P1-M1.6: "Đơn của tôi tới đâu rồi?" (the K-G03 sample) is now refused by the backend before the model.
+        int calls = requests.size();
+        var lookup = ask("Đơn của tôi tới đâu rồi?");
+        assertEquals(List.of("OUT_OF_SCOPE", answer("K-G03")), List.of(lookup.intent(), lookup.reply()));
+        assertEquals(List.of(Guard.OWN_BOOKING_REFUSED), lookup.guards());
+        assertEquals(calls, requests.size(), "no model call");
     }
 
     /** C2.3-F1: a rental question the knowledge does not cover is answered "no information", not "off-topic". */

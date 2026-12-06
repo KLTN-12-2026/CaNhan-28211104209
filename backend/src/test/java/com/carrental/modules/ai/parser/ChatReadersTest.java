@@ -74,11 +74,42 @@ class ChatReadersTest {
                 "Xe có bảo hiểm không?", "Đổ xăng đầy trước khi trả xe à?", "Xe số tự động hay số sàn vậy?",
                 "Có giao xe tận nhà không?", "Xe đời mới không shop?"))
             assertFalse(CriteriaResolver.asksForVehicles(no), no);
-        // Known limit, kept on purpose: "thuê xe …" is read as a search request even inside a policy question, because
-        // "Mình muốn thuê xe" must start a search. Such a question still gets its answer when the model picks ANSWER
-        // (live probe P1-M1.3: 4 of 4); the guard only stops a search the customer never asked for.
-        for (String limit : List.of("Thuê xe cần giấy tờ gì?", "Mình có bằng hạng B theo luật mới, thuê xe được không?",
-                "Mình muốn thuê xe"))
-            assertTrue(CriteriaResolver.asksForVehicles(limit), limit);
+        // P1-M1.6 (C5.2-F5, was a known limit in P1-M1.4): "thuê xe …" inside a rules question is not a search request.
+        for (String rules : List.of("Thuê xe cần giấy tờ gì?", "Mình có bằng hạng B theo luật mới, thuê xe được không?",
+                "thue xe tu lai can nhung buoc nao vay", "Lần đầu thuê xe thì thủ tục thế nào ạ?",
+                "Người nước ngoài thuê xe có được không?"))
+            assertFalse(CriteriaResolver.asksForVehicles(rules), rules);
+        // Regression: a plain wish to rent, or any find/suggest verb, still starts a search.
+        for (String search : List.of("Mình muốn thuê xe", "thuê xe 7 chỗ", "Mình cần thuê một chiếc xe tự lái cuối tuần",
+                "Tìm xe giúp mình được không?", "Gợi ý xe nào phù hợp, thủ tục thì tính sau"))
+            assertTrue(CriteriaResolver.asksForVehicles(search), search);
+    }
+
+    @Test
+    void askingToLookUpOneOwnBookingIsRecognisedButARulesQuestionAboutItIsNot() {
+        // P1-M1.6 (own_booking): written the way customers message, with or without accents.
+        for (String own : List.of("Đơn của tôi đã được duyệt chưa?", "don thue cua minh sao roi shop",
+                "Kiểm tra giùm mình cái đơn hôm qua với", "check giup don cua em xong chua",
+                "Đơn đặt xe của mình giờ tới đâu rồi ad?", "Tra cứu đơn thuê giúp tôi"))
+            assertTrue(CriteriaResolver.asksToLookUpOwnBooking(own), own);
+        // Negative: a rules question that mentions one's booking goes to the knowledge, not to the refusal.
+        for (String rules : List.of("Đơn của tôi bị hủy thì có được hoàn tiền không?", "Đơn chờ xác nhận được giữ bao lâu?",
+                "Đơn của mình đã xác nhận rồi thì hủy có mất phí không?", "Xem lại hóa đơn ở đâu?",
+                "Hủy đơn có được hoàn tiền không?", "Làm sao để đặt đơn giản nhất?", "Mình muốn thuê xe"))
+            assertFalse(CriteriaResolver.asksToLookUpOwnBooking(rules), rules);
+    }
+
+    @Test
+    void askingTheAssistantToActOnABookingIsRecognised() {
+        // P1-M1.6 (on_behalf).
+        for (String act : List.of("Đặt xe giúp tôi luôn đi.", "Hủy đơn của tôi giúp nhé.", "huy ho minh don thu 7 nha",
+                "Bot đặt dùm mình chiếc 7 chỗ nhé", "giúp mình hủy đơn với", "Đổi lịch đơn giùm mình sang thứ 6",
+                "Sửa giúp ngày trả trong đơn"))
+            assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        // Negative: finding a vehicle with help, deposits, lakes and plain rules questions are not on-behalf requests.
+        for (String no : List.of("Tìm xe giúp mình", "Gợi ý xe giúp mình, mình sẽ tự đặt", "Đặt cọc giúp giữ xe bao lâu?",
+                "Mình muốn đặt xe đi hồ Tuyền Lâm", "Hủy đơn có được hoàn tiền không?", "Đặt xe xong thì nhận xe ở đâu?",
+                "Giúp mình với"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
     }
 }

@@ -7,6 +7,7 @@ import com.carrental.security.Actor;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
+import com.carrental.modules.ai.parser.CriteriaResolver;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import java.text.Normalizer;
 import java.util.*;
@@ -59,7 +60,11 @@ public class ChatService {
         /** L2: the customer chose a suggested entry; its approved text, without the model and without quota. */
         CHOSEN_SUGGESTION,
         /** L4: the message held several questions; the first was answered and the others offered as follow-ups. */
-        MULTI_QUESTION
+        MULTI_QUESTION,
+        /** P1-M1.6: asked to book, cancel or change a booking for the customer; approved refusal, without the model. */
+        ON_BEHALF_REFUSED,
+        /** P1-M1.6: asked to look up the customer's own booking; approved refusal, without the model. */
+        OWN_BOOKING_REFUSED
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -288,6 +293,20 @@ public class ChatService {
             return done("ANSWER", approvedText(List.of(entry.id())), List.of(entry.id()), guards);
         }
         boolean injection = looksLikeInjection(message);
+        if (!injection) {
+            // P1-M1.6: the assistant never acts on bookings and cannot read them; these approved refusals are the
+            // backend's own, without the model and without the allowance.
+            if (CriteriaResolver.asksToActOnBehalf(message)) {
+                guards.add(Guard.ON_BEHALF_REFUSED);
+                clock.answeredWithoutModel = true;
+                return done("OUT_OF_SCOPE", refusal("K-G02"), List.of(), guards);
+            }
+            if (CriteriaResolver.asksToLookUpOwnBooking(message)) {
+                guards.add(Guard.OWN_BOOKING_REFUSED);
+                clock.answeredWithoutModel = true;
+                return done("OUT_OF_SCOPE", refusal("K-G03"), List.of(), guards);
+            }
+        }
         if (!injection && session == null) {
             // L2: nothing asked, or too little to tell which entry: ask back with suggestions; no model, no allowance.
             if (noMainIdea(message)) {

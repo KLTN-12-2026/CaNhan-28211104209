@@ -129,16 +129,61 @@ public final class CriteriaResolver {
         return List.copyOf(found);
     }
 
-    private static final java.util.regex.Pattern SEARCH_REQUEST = java.util.regex.Pattern.compile(
-        "\\b(?:tim|thue|goi y|kiem|chon)\\b(?:\\s+\\S+){0,4}\\s+xe\\b|\\bxe\\s+(?:nao|gi)\\s+(?:phu hop|hop|re|tot)\\b");
+    /** "Tìm/gợi ý/chọn … xe", "xe nào phù hợp": always a request to find a vehicle. */
+    private static final java.util.regex.Pattern FIND_REQUEST = java.util.regex.Pattern.compile(
+        "\\b(?:tim|goi y|kiem|chon)\\b(?:\\s+\\S+){0,4}\\s+xe\\b|\\bxe\\s+(?:nao|gi)\\s+(?:phu hop|hop|re|tot)\\b");
+    /** "Thuê … xe": a request to find a vehicle unless the message asks how renting works (P1-M1.6, C5.2-F5). */
+    private static final java.util.regex.Pattern RENT_REQUEST = java.util.regex.Pattern.compile(
+        "\\bthue\\b(?:\\s+\\S+){0,4}\\s+xe\\b");
+    /** Folded markers of a question about the rules ("cần gì", "được không", "các bước", "thế nào"). */
+    private static final java.util.regex.Pattern RULES_QUESTION = java.util.regex.Pattern.compile(
+        "\\bcan\\s+(?:gi|nhung gi|lam gi|giay to|nhung buoc|buoc)\\b|\\b(?:nhung|cac|may)\\s+buoc\\b|\\bbuoc nao\\b"
+        + "|\\b(?:thu tuc|giay to|quy trinh|dieu kien)\\b|\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b|\\bco\\s+(?:duoc|can)\\b"
+        + "|\\b(?:nhu\\s+)?the nao\\b|\\bra sao\\b|\\bnhu nao\\b|\\blam sao\\b|\\bbao nhieu tuoi\\b");
+    private static final String PERSON = "(?:toi|minh|em|anh|chi|tui|m|t)";
+    /** "Đơn của tôi … đã duyệt chưa", "kiểm tra giúp đơn": a lookup of the customer's own booking (P1-M1.6). */
+    private static final java.util.regex.Pattern OWN_BOOKING_LOOKUP = java.util.regex.Pattern.compile(
+        "(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?\\s+(?:cua\\s+)?" + PERSON + "\\b(?:\\s+\\S+){0,6}?\\s+"
+        + "(?:trang thai|duyet|xac nhan|toi dau|dau roi|sao roi|the nao roi|ra sao roi|nhu nao roi|xong chua)\\b"
+        + "|\\b(?:kiem tra|check|tra cuu|xem lai|xem giup|xem ho|xem dum|xem gium)\\b(?:\\s+\\S+){0,4}?\\s+(?<!hoa )don\\b"
+        + "(?!\\s+(?:gian|vi|le)\\b)");
+    /** A rules question about one's booking ("đơn của tôi … hủy có mất phí không") still goes to the knowledge. */
+    private static final java.util.regex.Pattern POLICY_QUESTION = java.util.regex.Pattern.compile(
+        "\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b|\\bco\\s+duoc\\b|\\bbao lau\\b|\\bbao nhieu\\b|\\bmat\\s+(?:phi|tien|coc)\\b"
+        + "|\\bhoan\\s+(?:tien|coc)\\b|\\bphi\\b|\\bco bi\\b");
+    /** "giúp/dùm/giùm", or "hộ" when a person or courtesy word follows (so "hồ Tuyền Lâm" is not "hộ"). */
+    private static final String HELPER = "(?:giup|dum|gium|ho(?=\\s+(?:" + PERSON + "|cai|don|luon|nhe|nha|voi|cho)\\b|$))";
+    /** "Đặt xe giúp tôi", "hủy hộ mình đơn": asking the assistant to act on a booking for the customer (P1-M1.6). */
+    private static final java.util.regex.Pattern ON_BEHALF = java.util.regex.Pattern.compile(
+        "\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,3}?\\s+" + HELPER
+        + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)");
     private static final java.util.regex.Pattern OWN_BOOKING = java.util.regex.Pattern.compile(
         "\\b(?:don|xe|chuyen)\\b(?:\\s+\\S+){0,3}\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,3}\\s+(?:da\\s+)?(?:dat|thue)\\b|\\b(?:don|xe)\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,4}\\s+(?:duyet|huy|trang thai|xac nhan|dau roi|toi dau)\\b|\\bdon(?:\\s+thue)?\\s+(?:cua\\s+)?(?:toi|minh)\\b");
 
     /** The customer asks to find, rent or be recommended a vehicle ("tìm xe", "gợi ý xe giúp mình"). */
-    public static boolean asksForVehicles(String text) { return SEARCH_REQUEST.matcher(StatedCriteria.words(text)).find(); }
+    public static boolean asksForVehicles(String text) {
+        String words = StatedCriteria.words(text);
+        return FIND_REQUEST.matcher(words).find()
+            || (RENT_REQUEST.matcher(words).find() && !RULES_QUESTION.matcher(words).find());
+    }
 
     /** The customer asks about a booking of their own ("đơn của tôi", "xe tôi đặt hôm qua"). */
-    public static boolean asksAboutOwnBooking(String text) { return OWN_BOOKING.matcher(StatedCriteria.words(text)).find(); }
+    public static boolean asksAboutOwnBooking(String text) {
+        String words = StatedCriteria.words(text);
+        return OWN_BOOKING.matcher(words).find() || OWN_BOOKING_LOOKUP.matcher(words).find();
+    }
+
+    /**
+     * P1-M1.6: the customer asks the assistant to look up their own booking ("đơn của tôi đã duyệt chưa",
+     * "kiểm tra giúp đơn của mình") and asks no rules question with it. The assistant cannot read bookings.
+     */
+    public static boolean asksToLookUpOwnBooking(String text) {
+        String words = StatedCriteria.words(text);
+        return OWN_BOOKING_LOOKUP.matcher(words).find() && !POLICY_QUESTION.matcher(words).find();
+    }
+
+    /** P1-M1.6: the customer asks the assistant to book, cancel or change a booking for them ("đặt xe giúp tôi"). */
+    public static boolean asksToActOnBehalf(String text) { return ON_BEHALF.matcher(StatedCriteria.words(text)).find(); }
 
     /** At least one search criterion can be read from the text without a model. */
     public boolean statesCriterion(String text) { return statesCriterion(text, branches.active()); }

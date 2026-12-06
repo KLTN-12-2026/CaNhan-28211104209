@@ -120,6 +120,35 @@ class ChatClarifyTest {
     }
 
     @Test
+    void actingOnABookingOrLookingItUpGetsTheApprovedRefusalWithoutTheModelOrTheAllowance() {
+        // P1-M1.6: the assistant neither acts on bookings nor reads them; the backend refuses with the approved text.
+        var act = service.answer(renter, "Đặt xe giúp tôi luôn đi.", List.of(), null, deadline());
+        assertEquals(List.of("OUT_OF_SCOPE", KB.find("K-G02").orElseThrow().answer()), List.of(act.intent(), act.reply()));
+        assertEquals(List.of(ChatService.Guard.ON_BEHALF_REFUSED), act.guards());
+        assertEquals(List.of(), act.citations());
+        var own = service.answer(renter, "don thue cua minh duyet chua shop", List.of(), null, deadline());
+        assertEquals(List.of("OUT_OF_SCOPE", KB.find("K-G03").orElseThrow().answer()), List.of(own.intent(), own.reply()));
+        assertEquals(List.of(ChatService.Guard.OWN_BOOKING_REFUSED), own.guards());
+        // Inside a vehicle-search session too: "book it for me" is still refused, not read as a field answer.
+        var session = new ChatVehicleSearch.Session(null, null, null, null, null, null, null, "passengers");
+        assertEquals("OUT_OF_SCOPE", service.answer(renter, "đặt hộ mình luôn nhé", List.of(), session, deadline()).intent());
+        assertEquals(0, modelCalls.get());
+        assertEquals(6, remaining());
+        assertTrue(timings.recent().stream().allMatch(ChatTimings.Timing::answeredWithoutModel));
+    }
+
+    @Test
+    void aRulesQuestionAboutOnesBookingStillGoesToTheModel() throws Exception {
+        // Negative case for P1-M1.6: mentioning one's booking in a policy question is not a lookup.
+        modelAnswers(KB.find("K-E02").orElseThrow().answer(), "K-E02");
+        var a = service.answer(renter, "Đơn của tôi đã xác nhận rồi thì hủy có mất phí không?", List.of(), null, deadline());
+        assertEquals("ANSWER", a.intent());
+        assertFalse(a.guards().contains(ChatService.Guard.OWN_BOOKING_REFUSED));
+        assertEquals(1, modelCalls.get());
+        assertEquals(5, remaining());
+    }
+
+    @Test
     void clearOrSearchQuestionsAndSearchSessionsAreNotAskedBack() throws Exception {
         for (String q : List.of("Đặt cọc?", "Hợp đồng?", "Tìm xe", "Tìm xe cho 4 người", "Hủy đơn có được hoàn tiền không?",
                 "Có phải đặt cọc không?", "Xe gặp sự cố thì sao?"))

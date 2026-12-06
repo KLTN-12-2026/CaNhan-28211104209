@@ -1,6 +1,6 @@
 # Hỏi đáp Trợ lý KDrive — API
 
-POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ, bật cùng cờ `QWEN_PARSER_ENABLED`. Các nhánh cần model phụ thuộc provider: khi cờ tắt hoặc chưa có model thì trả 503 và không trừ lượt. Backend vẫn tự trả lời, không cần model, trong các trường hợp: bấm gợi ý (`choice`), câu không có ý chính hoặc mơ hồ (`CLARIFY`), tin nhắn có dấu hiệu chèn lệnh mà không có mục liên quan (`OUT_OF_SCOPE`), câu trả lời đúng trường đang hỏi trong phiên tìm xe, và tin nhắn nhiều câu mà câu đầu thuộc một trong các trường hợp trên (xem các mục dưới). Tin nhắn bị từ chối 400 vẫn là 400.
+POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ, bật cùng cờ `QWEN_PARSER_ENABLED`. Các nhánh cần model phụ thuộc provider: khi cờ tắt hoặc chưa có model thì trả 503 và không trừ lượt. Backend vẫn tự trả lời, không cần model, trong các trường hợp: bấm gợi ý (`choice`), câu không có ý chính hoặc mơ hồ (`CLARIFY`), tin nhắn có dấu hiệu chèn lệnh mà không có mục liên quan (`OUT_OF_SCOPE`), nhờ đặt/hủy/sửa đơn hộ hoặc nhờ xem tình trạng đơn của chính mình (`OUT_OF_SCOPE`, xem [Đơn của khách](#đơn-của-khách-và-nhờ-làm-hộ)), câu trả lời đúng trường đang hỏi trong phiên tìm xe, và tin nhắn nhiều câu mà câu đầu thuộc một trong các trường hợp trên (xem các mục dưới). Tin nhắn bị từ chối 400 vẫn là 400.
 
 ## Yêu cầu
 
@@ -25,6 +25,13 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
 
 `intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt), `CLARIFY` (hỏi lại kèm gợi ý). `citations` là các mục kiến thức đã dùng. `options` là tối đa 3 mục gợi ý `{id, title}` (tiêu đề là câu hỏi đầu của mục); chỉ có ở `CLARIFY` và ở câu “chưa có thông tin”, các phản hồi khác là mảng rỗng. `followUps` là tối đa 3 mục `{id, title}` cho các câu hỏi còn lại khi tin nhắn có nhiều câu (xem dưới); không trùng mục trong `citations`/`options`, các phản hồi khác là mảng rỗng.
 
+## Đơn của khách và nhờ làm hộ
+
+Trợ lý không đọc và không thao tác đơn thuê. Khi không có dấu hiệu chèn lệnh, backend xét trước khi gọi model, kể cả trong phiên tìm xe:
+- **Nhờ làm hộ**: “đặt/hủy/sửa/đổi … giúp/dùm/giùm/hộ” (ví dụ “Đặt xe giúp tôi luôn đi”, “hủy hộ mình đơn”) → `OUT_OF_SCOPE` với câu từ chối đã duyệt K-G02. “Tìm/gợi ý xe giúp mình” và “đặt cọc” không thuộc trường hợp này.
+- **Nhờ xem đơn của mình**: “đơn (thuê/đặt) của tôi/mình … duyệt/xác nhận/trạng thái/tới đâu rồi/sao rồi” hoặc “kiểm tra/check/tra cứu … đơn” → `OUT_OF_SCOPE` với K-G03. Nếu cùng câu hỏi về thể lệ (“được không”, “bao lâu”, “mất phí”, “hoàn tiền”…), câu vẫn đi qua model để trả lời từ kho.
+- Hai trường hợp này **không gọi model và không trừ lượt**.
+
 ## Câu thiếu ý chính, mơ hồ và “chưa có thông tin”
 
 Ngoài phiên tìm xe (không gửi `criteria`) và khi không có dấu hiệu chèn lệnh, backend xét trước khi gọi model:
@@ -42,7 +49,7 @@ Ngoài phiên tìm xe, khi không có `choice` và không có dấu hiệu chèn
 
 ## Tìm xe trong trò chuyện
 
-Model chỉ được bắt đầu hoặc tiếp tục tìm xe khi khách yêu cầu tìm/thuê/gợi ý xe, nêu ít nhất một tiêu chí backend tự đọc được (ngày đủ năm, tên chi nhánh, “4 người”, số tiền), hoặc đang có phiên tìm xe; nếu không, câu hỏi về đơn của khách nhận câu “không xem được đơn”, câu khác nhận câu “chưa có thông tin”. Backend chỉ giữ giá trị câu của khách hỗ trợ: ngày phải ghi đủ năm, chi nhánh phải được nhắc tên và đang hoạt động, số người cần có số kèm “người/khách” và ngân sách là số tiền khách nêu (không phải giá theo ngày, không phải nhiều lựa chọn); số người hoặc ngân sách model tự điền bị bỏ và được hỏi lại. “Loại số nào cũng được” hoặc “không cần số tự động” bỏ ưu tiên hộp số trước đó. Giá trị mới thay giá trị trong `criteria` gửi lên; trường khách vừa để ngỏ được hỏi lại.
+Model chỉ được bắt đầu hoặc tiếp tục tìm xe khi khách yêu cầu tìm/thuê/gợi ý xe (“thuê xe” trong câu hỏi thể lệ như “thuê xe cần giấy tờ gì”, “… thuê xe được không”, “các bước thuê xe” không tính là yêu cầu tìm xe), nêu ít nhất một tiêu chí backend tự đọc được (ngày đủ năm, tên chi nhánh, “4 người”, số tiền), hoặc đang có phiên tìm xe; nếu không, câu hỏi về đơn của khách nhận câu “không xem được đơn”, câu khác nhận câu “chưa có thông tin”. Backend chỉ giữ giá trị câu của khách hỗ trợ: ngày phải ghi đủ năm, chi nhánh phải được nhắc tên và đang hoạt động, số người cần có số kèm “người/khách” và ngân sách là số tiền khách nêu (không phải giá theo ngày, không phải nhiều lựa chọn); số người hoặc ngân sách model tự điền bị bỏ và được hỏi lại. “Loại số nào cũng được” hoặc “không cần số tự động” bỏ ưu tiên hộp số trước đó. Giá trị mới thay giá trị trong `criteria` gửi lên; trường khách vừa để ngỏ được hỏi lại.
 
 Thiếu thông tin thì `intent` là `ASK_MISSING`, `missing` liệt kê các trường còn thiếu theo thứ tự, `reply` hỏi một trường bằng câu do backend soạn và `criteria.askedField` ghi trường đang hỏi. Khi tin nhắn tiếp theo trả lời đúng trường đó ở dạng backend tự đọc được (một ngày đủ năm, một tên chi nhánh, “4”, “3 triệu”…), backend xử lý **không gọi model và không trừ lượt**; nếu không đọc được thì đi qua model như thường. Đủ thông tin thì backend tìm bằng [gợi ý xe](ai-recommendation.md) (cần bật `AI_RECOMMENDATION_ENABLED`) và trả tối đa 3 thẻ `cards`: `{vehicleId, vehicleName, seats, transmission, rentalDays, rentalTotal, oneWayFee, total, reasonCodes}`; tổng tiền gồm phí tuyến do backend tính. Không có xe phù hợp thì không có thẻ và `reply` gợi ý sửa tiêu chí. Câu trả lời ở lượt tìm xe không dùng chữ của model. Không giữ chỗ hay tạo đơn; giá và lịch được kiểm tra lại khi đặt.
 
