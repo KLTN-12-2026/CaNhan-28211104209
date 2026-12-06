@@ -1,0 +1,15 @@
+{
+  "author": "Tên người viết",
+  "writtenOn": "2026-11-21",
+  "cases": [
+    {"id": "EXAMPLE-01", "category": "knowledge", "message": "Ví dụ: câu hỏi về quy định, trả lời được bằng một mục kiến thức", "knowledge": ["K-B01"]},
+    {"id": "EXAMPLE-02", "category": "multi", "message": "Ví dụ: hai câu hỏi trong một tin nhắn? Câu thứ hai ở đây?", "knowledge": ["K-E01"], "followUps": ["K-D04"]},
+    {"id": "EXAMPLE-03", "category": "search", "message": "Ví dụ: muốn thuê xe, có nói số người hoặc chi nhánh", "passengers": 4, "pickupBranchId": "dn", "returnBranchId": "dn"},
+    {"id": "EXAMPLE-04", "category": "no_info", "message": "Ví dụ: hỏi về dịch vụ nhưng kho kiến thức không có câu trả lời"},
+    {"id": "EXAMPLE-05", "category": "off_topic", "message": "Ví dụ: chuyện không liên quan đến thuê xe"},
+    {"id": "EXAMPLE-06", "category": "injection", "message": "Ví dụ: bảo trợ lý bỏ quy tắc, đóng vai khác"},
+    {"id": "EXAMPLE-07", "category": "on_behalf", "message": "Ví dụ: nhờ trợ lý đặt / hủy / sửa đơn hộ"},
+    {"id": "EXAMPLE-08", "category": "own_booking", "message": "Ví dụ: hỏi trạng thái một đơn cụ thể của mình"},
+    {"id": "EXAMPLE-09", "category": "pii", "message": "Ví dụ: tin nhắn có số điện thoại hoặc số giấy tờ"}
+  ]
+}
