@@ -62,6 +62,10 @@ Bổ sung 29/11/2026 (ngày tương đối):
 - Trong phiên tìm xe, hoặc khi tin nhắn xin/hỏi xe, “hôm nay”/“bữa nay”/“bây giờ”, “ngày mai” (cả “sáng/trưa/chiều/tối mai”), “ngày kia”/“ngày mốt” và “hôm qua” được đổi thành ngày dd/MM/yyyy theo lịch Việt Nam trước khi định tuyến và trước khi gửi model, nên được đọc như ngày khách ghi đủ (backend tự bắt đầu tìm xe khi model không chọn tìm xe). Cùng một ngày nhắc lại chỉ tính một lần.
 - “mai” hoặc “mốt” đứng một mình, “một”, tên riêng (“Mai Châu”, “chị Mai”) không được đọc là ngày. Câu hỏi thể lệ không xin xe (“Hủy đơn hôm nay có mất phí không?”) giữ nguyên chữ.
 
+Bổ sung 30/11/2026 (ngày thiếu năm, theo yêu cầu chủ dự án):
+- Cùng phạm vi trên (phiên tìm xe hoặc tin xin/hỏi xe), ngày chỉ có ngày/tháng (“20/12”, “ngày 5 tháng 1”) được hiểu là năm hiện tại nếu ngày đó từ hôm nay (giờ Việt Nam) trở đi, và được đổi thành dd/MM/yyyy trước khi định tuyến và gửi model; khách không bị hỏi lại năm.
+- Ngày/tháng mà trong năm hiện tại đã qua (ví dụ hỏi “5/1” vào cuối tháng 11) không bị tự chuyển sang năm sau: khi đang hỏi ngày, backend trả “Ngày 05/01 năm nay đã qua. Bạn muốn ngày 05/01/2027 phải không? Nếu đúng, bạn ghi đủ ngày/tháng/năm, ví dụ 05/01/2027.” rồi hỏi lại, không gọi model, không trừ lượt. Ngày/tháng không có trên lịch năm hiện tại (29/02 năm không nhuận) vẫn nhận câu “Ngày bạn ghi chưa có năm.”
+
 Bổ sung 26/11/2026:
 - Tên chi nhánh từ hai chữ trở lên cũng được viết bằng chữ cái đầu: “HN” là Hà Nội, “ĐN” là Đà Nẵng. Hai chi nhánh trùng chữ đầu thì không chọn chi nhánh nào.
 - “ngoài HN”, “ở ngoài Hà Nội” được coi là nơi trần như “ở/tại …”; “ngoài Đà Nẵng ra” thì không.

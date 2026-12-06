@@ -314,7 +314,7 @@ public class ChatVehicleSearch {
         if (!missing.isEmpty()) {
             var asking = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission, missing.get(0));
             String ask = question(missing.get(0), active);
-            String problem = missing.get(0).endsWith("Date") ? dateProblem(message) : null;
+            String problem = missing.get(0).endsWith("Date") ? dateProblem(message, today) : null;
             if (problem != null) ask = problem + ask;
             else if (pastPickup != null)
                 ask = "Ngày nhận " + LocalDate.parse(pastPickup).format(VN_DATE) + " đã qua; ngày nhận xe phải từ hôm nay ("
@@ -349,11 +349,18 @@ public class ChatVehicleSearch {
     }
 
     /**
-     * P4-M4.4-F2: why a date the customer wrote could not be read, or null. The year is never guessed and a day that
-     * is not on the calendar is never moved to a nearby one.
+     * P4-M4.4-F2: why a date the customer wrote could not be read, or null. A day that is not on the calendar is never
+     * moved to a nearby one. TS1-CHATYEAR: a coming day without a year was already read as this year; one that has
+     * passed this year is not moved to next year without the customer confirming it.
      */
-    static String dateProblem(String message) {
+    static String dateProblem(String message, LocalDate today) {
         if (CriteriaResolver.hasInvalidFullDate(message)) return "Ngày bạn ghi không có trên lịch. ";
+        var passed = CriteriaResolver.pastDayWithoutYear(message, today);
+        if (passed != null) {
+            String next = passed.plusYears(1).format(VN_DATE);
+            return "Ngày " + passed.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM")) + " năm nay đã qua. Bạn muốn ngày "
+                + next + " phải không? Nếu đúng, bạn ghi đủ ngày/tháng/năm, ví dụ " + next + ". ";
+        }
         if (CriteriaResolver.hasDateWithoutYear(message)) return "Ngày bạn ghi chưa có năm. ";
         return null;
     }
@@ -365,7 +372,7 @@ public class ChatVehicleSearch {
     public boolean unreadDateAnswer(String message, Session session, List<RentalBranchCatalog.Item> active) {
         if (session == null) return false;
         String asked = sanitize(session, ids(active)).askedField();
-        return ("pickupDate".equals(asked) || "returnDate".equals(asked)) && dateProblem(message) != null;
+        return ("pickupDate".equals(asked) || "returnDate".equals(asked)) && dateProblem(message, today()) != null;
     }
 
     private static <T> T pick(T current, T earlier, boolean undecidedNow) {

@@ -544,7 +544,53 @@ public final class CriteriaResolver {
                 seen.add(day) ? part + day.format(DAY_MONTH_YEAR) : "hôm đó"));
         }
         m.appendTail(out);
+        return withYears(out.toString(), today);
+    }
+
+    /**
+     * TS1-CHATYEAR (owner request 30/11/2026): a day and month written without the year ("20/12", "ngày 5 tháng 1")
+     * is read as this year when that day is today or later, so the customer is not asked for the year of a coming
+     * day. A day of this year that has already passed is left as it is: the chat then asks the customer to confirm
+     * the same day next year ({@link #pastDayWithoutYear}). A day and month that is not on this year's calendar is
+     * also left as it is.
+     */
+    public static String withYears(String text, java.time.LocalDate today) {
+        if (text == null || today == null) return text;
+        String numeric = numericDates(text);
+        if (!DATE_WITHOUT_YEAR.matcher(numeric).find()) return text;
+        var m = DATE_WITHOUT_YEAR.matcher(numeric);
+        var out = new StringBuilder();
+        while (m.find()) {
+            var day = thisYear(m.group(), today);
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                day != null && !day.isBefore(today) ? day.format(DAY_MONTH_YEAR) : m.group()));
+        }
+        m.appendTail(out);
         return out.toString();
+    }
+
+    /**
+     * TS1-CHATYEAR: the first day and month without a year that, read as this year, has already passed; null if
+     * there is none. The chat asks whether the customer means that day next year instead of guessing.
+     */
+    public static java.time.LocalDate pastDayWithoutYear(String text, java.time.LocalDate today) {
+        if (text == null || today == null) return null;
+        var m = DATE_WITHOUT_YEAR.matcher(FULL_DATE.matcher(numericDates(text)).replaceAll(" "));
+        while (m.find()) {
+            var day = thisYear(m.group(), today);
+            if (day != null && day.isBefore(today)) return day;
+        }
+        return null;
+    }
+
+    private static final java.util.regex.Pattern DAY_AND_MONTH = java.util.regex.Pattern.compile("([0-9]{1,2})\\D+([0-9]{1,2})");
+
+    private static java.time.LocalDate thisYear(String dayAndMonth, java.time.LocalDate today) {
+        var m = DAY_AND_MONTH.matcher(dayAndMonth);
+        if (!m.find()) return null;
+        try {
+            return java.time.LocalDate.of(today.getYear(), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)));
+        } catch (java.time.DateTimeException notOnTheCalendar) { return null; }
     }
 
     /** A full date that is not on the calendar, such as 31/02/2026 or "31 tháng 2 năm 2026". */

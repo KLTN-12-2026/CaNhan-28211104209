@@ -183,9 +183,10 @@ class AiChatSearchHttpTest {
     }
 
     @Test void valuesTheTextDoesNotSupportAndForgedCarriedCriteriaAreDropped() throws Exception {
-        String noYear = "Nhận xe ngày 22/10, trả ngày 26/10, 4 người, 3 triệu.";
-        // The model invents years and a branch the text never names.
-        draft(noYear, "SEARCH_VEHICLES", "2026-10-22", "2026-10-26", DN, DN, 4, 3_000_000L, "MANUAL");
+        String noYear = "Nhận xe ngày 12/10, trả ngày 16/10, 4 người, 3 triệu.";
+        // TS1-CHATYEAR: days of this year that have passed (today is 20/10/2026) keep no year; a coming day would be read
+        // as this year. The model invents years and a branch the text never names.
+        draft(noYear, "SEARCH_VEHICLES", "2026-10-12", "2026-10-16", DN, DN, 4, 3_000_000L, "MANUAL");
         var r = chat(noYear, null).getBody();
         assertEquals("ASK_MISSING", r.path("intent").asText());
         assertTrue(r.path("criteria").path("pickupDate").isNull());
@@ -194,6 +195,7 @@ class AiChatSearchHttpTest {
         assertTrue(r.path("criteria").path("transmission").isNull(), "a gearbox the text does not state is not taken");
         assertEquals(List.of("pickupDate", "returnDate", "pickupBranchId", "returnBranchId"), texts(r.path("missing")));
         assertTrue(r.path("reply").asText().contains("ghi đủ ngày/tháng/năm"));
+        assertTrue(r.path("reply").asText().startsWith("Ngày 12/10 năm nay đã qua. Bạn muốn ngày 12/10/2027 phải không?"), r.path("reply").asText());
 
         var forged = (ObjectNode) JSON.readTree("{\"pickupDate\":\"2026-13-01\",\"returnDate\":\"2026-10-26\",\"pickupBranchId\":\"zz\","
             + "\"returnBranchId\":\"' or 1=1\",\"passengers\":99,\"budgetVndTotal\":-5,\"transmission\":\"ROCKET\"}");
