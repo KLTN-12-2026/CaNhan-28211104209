@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-16-v3",
+  "version": "2026-11-18-v4",
   "approvedOn": "2026-11-11",
   "answersUnchangedSince": "2026-11-11-v1",
   "hotline": {
@@ -74,7 +74,7 @@
         "Trợ lý có lưu nội dung trò chuyện không?",
         "Cuộc trò chuyện có bị lưu lại không?",
         "Trợ lý có giữ tin nhắn của tôi không?",
-        "Trợ lý có nhớ đoạn chat của tôi không?",
+        "Trợ lý có nhớ đoạn chat sau khi tôi tải lại trang không?",
         "Lịch sử chat có được lưu trên máy chủ không?"
       ],
       "answer": "Không. Nội dung chỉ được giữ trong lúc bạn đang mở trò chuyện; tải lại trang, đăng xuất hoặc đổi tài khoản sẽ xóa. Đừng nhập số điện thoại, email hay số giấy tờ vào ô chat.",

@@ -70,7 +70,8 @@ class RetrievalMetricsTest {
         // questions, R6) reaches 34 / 34 / 34 / 10 on these already-seen sets and may not fall below that.
         // L3 (2026-11-16-v3, synonyms + sample questions): v3-dev 59 → 68 of 68 (tuned on it); v3-heldout was frozen
         // before tuning (commit 399aa9c) and measured once with the final source (59 / 62 of 68, 5 without a passage);
-        // that result is the floor from then on.
+        // that result is the floor from then on. M6 (2026-11-18-v4, owner decision #2): "hinh" alone no longer becomes
+        // "anh" (photo phrases only) and one K-A04 sample question was reworded; floors unchanged.
         var baseline = Map.of("c22-dev", 34, "c22-heldout(regression)", 34, "chat-v1(regression)", 34, "chat-v2-dev", 10,
             "v3-dev", 68, "v3-heldout", 62);
         var report = new StringBuilder();

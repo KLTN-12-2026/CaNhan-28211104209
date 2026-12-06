@@ -122,7 +122,10 @@ public class KnowledgeRetriever {
         new String[] {"tro ly ao", "tro ly"},
         new String[] {"chatbot", "tro ly"},
         new String[] {"hinh anh", "anh"},
-        new String[] {"hinh", "anh"},
+        // M6 (#2): "hinh" alone also starts "hinh thuc", "dia hinh", "hinh phat"; only photo contexts become "anh".
+        new String[] {"hinh gplx", "anh gplx"},
+        new String[] {"hinh bang", "anh bang"},
+        new String[] {"chup hinh", "chup anh"},
         new String[] {"tro chuyen", "chat"},
         new String[] {"hoi thoai", "chat"},
         new String[] {"cay so", "km"},
