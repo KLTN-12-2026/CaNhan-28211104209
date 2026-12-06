@@ -27,6 +27,16 @@ public final class CriteriaResolver {
         return new Mentioned(candidates, candidates.stream().map(RentalBranchCatalog.Item::name).distinct().sorted().toList());
     }
 
+    /**
+     * L15: the ID of the one ACTIVE branch the text names as a bare place ("ở Đà Nẵng"), or null when the text names
+     * none or several, speaks of the return end, negates or offers an alternative.
+     */
+    public String barePlace(String text, List<RentalBranchCatalog.Item> active) {
+        var candidates = mentioned(text, active).candidates();
+        if (candidates.size() != 1) return null;
+        return StatedCriteria.barePlace(text, candidates.get(0).name()) ? candidates.get(0).id() : null;
+    }
+
     public CriteriaExtractionService.Result resolve(String text, CriteriaParser.Extraction extracted, Mentioned mentioned) {
         var candidates = mentioned.candidates();
         var names = mentioned.names();

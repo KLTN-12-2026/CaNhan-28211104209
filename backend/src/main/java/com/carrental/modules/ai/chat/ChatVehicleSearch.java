@@ -251,6 +251,10 @@ public class ChatVehicleSearch {
         String returnDate = pick(resolved.returnDate(), base.returnDate(), undecided.contains("returnDate"));
         String pickupBranch = pick(resolved.pickupBranchId(), base.pickupBranchId(), undecided.contains("pickupBranchName"));
         String returnBranch = pick(resolved.returnBranchId(), base.returnBranchId(), undecided.contains("returnBranchName"));
+        // L15: "thuê xe ở đà nẵng ngày 22/12/2026" names one branch with no end; the model may leave both ends empty.
+        // With no branch yet in the search, the backend takes it as the pickup branch and still asks for the return.
+        if (pickupBranch == null && returnBranch == null && base.pickupBranchId() == null && base.returnBranchId() == null)
+            pickupBranch = resolver.barePlace(message, active);
         Integer passengers = pick(resolved.passengers(), base.passengers(), undecided.contains("passengers"));
         Long budget = pick(resolved.budgetVndTotal(), base.budgetVndTotal(), undecided.contains("budgetVndTotal"));
         // REVIEW #7: "loại số nào cũng được" drops an earlier preference; not mentioning the gearbox keeps it.
