@@ -57,7 +57,9 @@ public class ChatService {
         /** L2: the approved "no information" reply came with the closest entries as suggestions. */
         SUGGESTIONS_OFFERED,
         /** L2: the customer chose a suggested entry; its approved text, without the model and without quota. */
-        CHOSEN_SUGGESTION
+        CHOSEN_SUGGESTION,
+        /** L4: the message held several questions; the first was answered and the others offered as follow-ups. */
+        MULTI_QUESTION
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -65,11 +67,18 @@ public class ChatService {
 
     /**
      * {@code criteria}, {@code missing} and {@code cards} are set only for a vehicle-search turn; {@code options}
-     * only for a CLARIFY turn or the approved "no information" reply.
+     * only for a CLARIFY turn or the approved "no information" reply; {@code followUps} (L4) only when the message
+     * held further questions than the one answered.
      */
     public record Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
                          ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
-                         List<Option> options) {
+                         List<Option> options, List<Option> followUps) {
+        public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
+                      ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
+                      List<Option> options) {
+            this(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, options, List.of());
+        }
+
         public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
                       ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards) {
             this(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.of());
@@ -80,7 +89,19 @@ public class ChatService {
         }
 
         Answer withOptions(List<Option> more) {
-            return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more));
+            return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more), followUps);
+        }
+
+        /** L4: the further questions, minus any entry this answer already cites or offers; adds MULTI_QUESTION. */
+        Answer withFollowUps(List<Option> more) {
+            var shown = new HashSet<String>(citations);
+            options.forEach(o -> shown.add(o.id()));
+            var kept = more.stream().filter(o -> !shown.contains(o.id())).limit(MAX_OPTIONS).toList();
+            if (kept.isEmpty()) return this;
+            var marked = new ArrayList<>(guards);
+            marked.add(Guard.MULTI_QUESTION);
+            return new Answer(intent, reply, citations, knowledgeVersion, List.copyOf(marked), criteria, missing, cards, options,
+                List.copyOf(kept));
         }
     }
 
@@ -205,7 +226,19 @@ public class ChatService {
         // R7: every question records where its time went, errors included; no content is recorded.
         var clock = new ChatTimings.Clock();
         try {
-            var answer = withSuggestions(message, respond(message, history, deadline, actor, session, choice, clock));
+            // L4: several questions in one message → the first is answered, the others become follow-up buttons.
+            String asked = message;
+            List<Option> followUps = List.of();
+            if (choice == null && session == null && message != null && !looksLikeInjection(message)) {
+                var parts = questions(message);
+                if (parts.size() >= 2) {
+                    builder.build(message, history, List.of()); // the whole message is checked (400) as before
+                    followUps = followUps(parts);
+                    if (!followUps.isEmpty()) asked = parts.get(0);
+                }
+            }
+            var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
+                .withFollowUps(followUps);
             timings.add(clock.finish(answer.intent(), 200));
             return answer;
         } catch (DomainException e) {
@@ -418,6 +451,42 @@ public class ChatService {
         if (SEARCH_VERB.matcher(fold(message)).find()) return false; // "Tìm xe" starts a search, it is not vague
         return passages.size() >= 2 && KnowledgeRetriever.contentSyllables(message) <= AMBIGUOUS_MAX_SYLLABLES
             && passages.get(1).score() >= AMBIGUOUS_RATIO * passages.get(0).score();
+    }
+
+    /**
+     * L4: the questions of a message, in order: split after each "?" (context before a question stays with it, as in
+     * "Mình đi 3 ngày. Cần giấy tờ gì?"); a part counts only when it says something (not just a greeting or filler)
+     * and has at least {@value #MIN_QUESTION_SYLLABLES} content syllables. "và", commas and line breaks are not split
+     * points: one sentence stays one question.
+     */
+    static List<String> questions(String message) {
+        var out = new ArrayList<String>();
+        var part = new StringBuilder();
+        for (int i = 0; i < message.length(); i++) {
+            char c = message.charAt(i);
+            part.append(c);
+            if (c == '?' || i == message.length() - 1) {
+                String p = part.toString().strip();
+                part.setLength(0);
+                if (!p.isEmpty() && !noMainIdea(p) && KnowledgeRetriever.contentSyllables(p) >= MIN_QUESTION_SYLLABLES) out.add(p);
+            }
+        }
+        return out;
+    }
+
+    static final int MIN_QUESTION_SYLLABLES = 2;
+
+    /**
+     * L4: the best entry for each question after the first, when retrieval finds one; distinct. The limit of
+     * {@link #MAX_OPTIONS} applies after the answer's own entries are left out ({@link Answer#withFollowUps}).
+     */
+    private List<Option> followUps(List<String> parts) {
+        var out = new LinkedHashMap<String, Option>();
+        for (String p : parts.subList(1, parts.size())) {
+            var found = retriever.retrieve(p);
+            if (!found.isEmpty()) out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
+        }
+        return List.copyOf(out.values());
     }
 
     private static List<Option> options(List<KnowledgeRetriever.Match> matches) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHAT_CUT_NOTICE, CHAT_MAX_ASSISTANT_TURN, CHAT_MAX_MESSAGE, chatHistory, chatRequestBody, limitChatInput, validChatOptions } from './assistantChat.js';
+import { CHAT_CUT_NOTICE, CHAT_MAX_ASSISTANT_TURN, CHAT_MAX_MESSAGE, chatHistory, chatRequestBody, limitChatInput, validChatFollowUps, validChatOptions } from './assistantChat.js';
 
 test('L1: a question is at most 500 characters, an earlier assistant turn at most 1000', () => {
   assert.equal(CHAT_MAX_MESSAGE, 500);
@@ -83,4 +83,18 @@ test('L2: a clicked suggestion sends its ID; a typed question does not', () => {
   assert.deepEqual(chatRequestBody({ message: 'Hủy đơn có được hoàn tiền không?', choice: 'K-E02', history: [{ role: 'user', text: 'Hủy đơn?' }] }),
     { message: 'Hủy đơn có được hoàn tiền không?', messages: [{ role: 'user', text: 'Hủy đơn?' }], choice: 'K-E02' });
   assert.deepEqual(chatRequestBody({ message: '4 người', criteria: { passengers: null } }), { message: '4 người', criteria: { passengers: null } });
+});
+
+test('L4: follow-ups are up to three distinct entries that the reply does not already cite or suggest', () => {
+  const o = id => ({ id, title: 'Câu ' + id });
+  assert.equal(validChatFollowUps([]), true);
+  assert.equal(validChatFollowUps([o('K-B07'), o('K-H07'), o('K-H05')], [o('K-C01')]), true);
+  assert.equal(validChatFollowUps([o('K-H05')], [], [o('K-E01'), o('K-E02')]), true);
+  assert.equal(validChatFollowUps(undefined), false);
+  assert.equal(validChatFollowUps([o('K-B07'), o('K-H07'), o('K-H05'), o('K-H03')]), false);
+  assert.equal(validChatFollowUps([o('K-B07'), o('K-B07')]), false);
+  assert.equal(validChatFollowUps([o('K-C01')], [o('K-C01')]), false);
+  assert.equal(validChatFollowUps([o('K-E01')], [], [o('K-E01')]), false);
+  for (const bad of [[{ id: 'B07', title: 'x' }], [{ id: 'K-B07', title: ' ' }], [{ id: 'K-B07' }], [null], [{ id: 'K-B07', title: 'x'.repeat(501) }]])
+    assert.equal(validChatFollowUps(bad), false, JSON.stringify(bad).slice(0, 60));
 });

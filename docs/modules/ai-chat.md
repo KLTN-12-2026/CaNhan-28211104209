@@ -9,7 +9,7 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
   "messages": [ { "role": "user", "text": "Xin chào" }, { "role": "assistant", "text": "Chào bạn…" } ] }
 ```
 
-`choice` (tùy chọn) là ID mục kiến thức (`K-…`) trong `options` của phản hồi trước mà khách bấm chọn: backend trả nguyên văn mục đó kèm nguồn, **không gọi model và không trừ lượt**; ID không phải mục trả lời (ví dụ câu từ chối) bị từ chối 400. `message` khi đó là tiêu đề mục và vẫn được kiểm như câu hỏi thường.
+`choice` (tùy chọn) là ID mục kiến thức (`K-…`) trong `options` hoặc `followUps` của phản hồi trước mà khách bấm chọn: backend trả nguyên văn mục đó kèm nguồn, **không gọi model và không trừ lượt**; ID không phải mục trả lời (ví dụ câu từ chối) bị từ chối 400. `message` khi đó là tiêu đề mục và vẫn được kiểm như câu hỏi thường.
 
 `criteria` (tùy chọn) là tiêu chí tìm xe mà phản hồi trước trả về, trình duyệt gửi lại nguyên dạng: `{pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, askedField}`. Backend kiểm lại từng giá trị và bỏ giá trị không hợp lệ hoặc chi nhánh không còn hoạt động.
 
@@ -19,11 +19,11 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
 
 ```json
 { "intent": "ANSWER", "reply": "…", "citations": [ { "id": "K-B04", "title": "Đơn chờ xác nhận được giữ bao lâu?" } ],
-  "knowledgeVersion": "2026-11-16-v3", "criteria": null, "missing": [], "cards": [], "options": [],
+  "knowledgeVersion": "2026-11-16-v3", "criteria": null, "missing": [], "cards": [], "options": [], "followUps": [],
   "quota": { "limit": 6, "used": 1, "remaining": 5, "resetAt": "2026-11-11T17:00:00Z", "hotline": { "number": "10008888", "sample": true } } }
 ```
 
-`intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt), `CLARIFY` (hỏi lại kèm gợi ý). `citations` là các mục kiến thức đã dùng. `options` là tối đa 3 mục gợi ý `{id, title}` (tiêu đề là câu hỏi đầu của mục); chỉ có ở `CLARIFY` và ở câu “chưa có thông tin”, các phản hồi khác là mảng rỗng.
+`intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt), `CLARIFY` (hỏi lại kèm gợi ý). `citations` là các mục kiến thức đã dùng. `options` là tối đa 3 mục gợi ý `{id, title}` (tiêu đề là câu hỏi đầu của mục); chỉ có ở `CLARIFY` và ở câu “chưa có thông tin”, các phản hồi khác là mảng rỗng. `followUps` là tối đa 3 mục `{id, title}` cho các câu hỏi còn lại khi tin nhắn có nhiều câu (xem dưới); không trùng mục trong `citations`/`options`, các phản hồi khác là mảng rỗng.
 
 ## Câu thiếu ý chính, mơ hồ và “chưa có thông tin”
 
@@ -32,6 +32,13 @@ Ngoài phiên tìm xe (không gửi `criteria`) và khi không có dấu hiệu 
 - **Mơ hồ**: câu rất ngắn (tối đa 2 từ nội dung) mà mục liên quan thứ hai đạt từ 80% điểm mục đầu, ví dụ “Hủy đơn?”, “Giấy tờ?” → `CLARIFY` với câu hỏi lại cố định và tối đa 3 mục liên quan. Câu có từ tìm/kiếm/gợi ý/lọc (“Tìm xe”) không bị hỏi lại.
 - Hai trường hợp trên **không gọi model và không trừ lượt**. Ngưỡng được chọn trước rồi kiểm trên bộ dev chat-v1, chat-v2 và counterexamples: không câu nào bị hỏi lại.
 - **“Chưa có thông tin”**: câu đã duyệt giữ nguyên; nếu có mục gần (điểm từ 0,1, không dùng làm căn cứ trả lời) thì kèm tối đa 3 gợi ý “Có phải bạn muốn hỏi”. Lượt này vẫn tính như trước vì model đã trả lời.
+
+## Tin nhắn có nhiều câu hỏi
+
+Ngoài phiên tìm xe, khi không có `choice` và không có dấu hiệu chèn lệnh, tin nhắn được tách sau mỗi dấu `?` (câu bối cảnh trước dấu `?` đi cùng câu hỏi đó; “và”, dấu phẩy, xuống dòng không tách). Một phần chỉ tính là câu hỏi khi không chỉ là lời chào/từ đệm và có ít nhất 2 từ nội dung. Có từ 2 câu hỏi trở lên:
+- Cả tin nhắn vẫn được kiểm như trước (rỗng, quá 500 ký tự, có email/số điện thoại/số giấy tờ ở bất kỳ câu nào → 400).
+- Mỗi câu sau câu đầu lấy mục kiến thức phù hợp nhất (nếu có) làm `followUps`. Không câu nào có mục → xử lý cả tin nhắn như trước.
+- Có `followUps`: chỉ câu đầu được xử lý (hỏi lại, truy xuất, model — vẫn một lời gọi model và tính một lượt như câu thường). Bấm một nút gửi `choice` như gợi ý: nguyên văn mục, không gọi model, không trừ lượt.
 
 ## Tìm xe trong trò chuyện
 

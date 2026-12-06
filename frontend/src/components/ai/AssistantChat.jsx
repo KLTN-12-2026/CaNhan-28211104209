@@ -113,7 +113,7 @@ export default function AssistantChat({ visible }) {
       if (generation.current !== run) return;
       // Cards keep the criteria of their own turn, so their links stay right after later turns.
       setMessages(old => [...old.map(m => m.id === id ? { ...m, pending: false } : m),
-        { id: nextId.current++, role: 'assistant', text: data.reply, intent: data.intent, citations: data.citations, cards: data.cards, criteria: data.criteria, options: data.options }]);
+        { id: nextId.current++, role: 'assistant', text: data.reply, intent: data.intent, citations: data.citations, cards: data.cards, criteria: data.criteria, options: data.options, followUps: data.followUps }]);
       if (data.criteria) setCriteria(data.criteria);
       setResponseQuota(data.quota);
       reloadQuota();
@@ -166,6 +166,10 @@ export default function AssistantChat({ visible }) {
                 {m.options?.length > 0 && <div className="assistant-options" role="group" aria-label={m.intent === 'CLARIFY' ? 'Chọn câu hỏi' : 'Có phải bạn muốn hỏi'}>
                   {m.intent !== 'CLARIFY' && <p>Có phải bạn muốn hỏi:</p>}
                   {m.options.map(o => <button key={o.id} type="button" disabled={busy || exhausted} onClick={() => send(o.title, false, o.id)}>{o.title}</button>)}
+                </div>}
+                {m.followUps?.length > 0 && <div className="assistant-options assistant-follow-ups" role="group" aria-label="Câu hỏi còn lại">
+                  <p>Bạn còn hỏi:</p>
+                  {m.followUps.map(o => <button key={o.id} type="button" disabled={busy || exhausted} onClick={() => send(o.title, false, o.id)}>{o.title}</button>)}
                 </div>}
                 {m.intent === 'ANSWER' && !m.citations?.length && <p className="assistant-sources">Bạn có thể xem xe ở trang <Link to="/vehicles">Tìm xe</Link>.</p>}
               </div>)}

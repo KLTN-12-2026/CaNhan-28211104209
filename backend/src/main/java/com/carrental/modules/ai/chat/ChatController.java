@@ -27,7 +27,7 @@ public class ChatController {
 
     public record Response(String intent, String reply, List<Citation> citations, String knowledgeVersion,
                            ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
-                           List<Citation> options, Map<String, Object> quota) {}
+                           List<Citation> options, List<Citation> followUps, Map<String, Object> quota) {}
 
     private final ChatService chat;
     private final KnowledgeBase knowledge;
@@ -51,7 +51,8 @@ public class ChatController {
         var s = quota.status(actor);
         return new Response(answer.intent(), answer.reply(), citations, answer.knowledgeVersion(),
             answer.criteria(), answer.missing(), answer.cards(),
-            answer.options().stream().map(o -> new Citation(o.id(), o.title())).toList(), Map.of(
+            answer.options().stream().map(o -> new Citation(o.id(), o.title())).toList(),
+            answer.followUps().stream().map(o -> new Citation(o.id(), o.title())).toList(), Map.of(
             "limit", s.limit(), "used", s.used(), "remaining", s.remaining(), "resetAt", s.resetAt().toString(),
             "hotline", Map.of("number", s.hotline(), "sample", s.hotlineSample())));
     }

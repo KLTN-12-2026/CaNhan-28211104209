@@ -143,6 +143,14 @@ class AiChatHttpTest {
         assertEquals(0, chosen.getBody().path("options").size());
         assertEquals(400, chat("demo-user", Map.of("message", "x", "choice", "K-G01")).getStatusCode().value());
         assertEquals(400, chat("demo-user", Map.of("message", "x", "choice", "B07")).getStatusCode().value());
+        // L4: several questions — the first is handled (here asked back, free), the others come back as follow-ups;
+        // a phone number in any of them refuses the whole message.
+        var several = ask("demo-user", "Hủy đơn? Xe có bảo hiểm không?");
+        assertEquals("CLARIFY", several.getBody().path("intent").asText());
+        assertEquals(List.of("K-H05"), ids(several.getBody().path("followUps")));
+        assertEquals("Xe có bảo hiểm không?", several.getBody().path("followUps").get(0).path("title").asText());
+        assertEquals(0, chosen.getBody().path("followUps").size());
+        assertEquals(400, ask("demo-user", "Hủy đơn thế nào? Gọi mình 0901234567 nhé?").getStatusCode().value());
         assertEquals(0, PROVIDER_REQUESTS.size());
         assertEquals(6, chosen.getBody().path("quota").path("remaining").asInt());
 
@@ -161,7 +169,8 @@ class AiChatHttpTest {
         assertEquals("2026-11-11T17:00:00Z", body.path("quota").path("resetAt").asText());
         assertEquals("10008888", body.path("quota").path("hotline").path("number").asText());
         assertTrue(body.path("quota").path("hotline").path("sample").asBoolean());
-        assertEquals(Set.of("intent", "reply", "citations", "knowledgeVersion", "criteria", "missing", "cards", "options", "quota"), fields(body));
+        assertEquals(Set.of("intent", "reply", "citations", "knowledgeVersion", "criteria", "missing", "cards", "options", "followUps", "quota"), fields(body));
+        assertEquals(0, body.path("followUps").size(), "one question, no follow-ups");
         assertEquals(0, body.path("options").size(), "a grounded answer offers no suggestions");
         assertTrue(body.path("criteria").isNull(), "a knowledge answer carries no search criteria");
         assertEquals(0, body.path("missing").size());

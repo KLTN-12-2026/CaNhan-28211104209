@@ -33,7 +33,7 @@ async function type(value){await act(async()=>{Object.getOwnPropertyDescriptor(d
 async function send(value){await type(value);await act(async()=>c.querySelector('form[aria-label="Gửi câu hỏi"]').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})));}
 async function enter(shift=false){await act(async()=>area().dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',shiftKey:shift,bubbles:true,cancelable:true})));}
 const bubbles=()=>[...c.querySelectorAll('.assistant-bubble')].map(el=>el.textContent);
-function reply(text,extra={}){return {intent:'ANSWER',reply:text,citations:[],knowledgeVersion:'2026-11-11-v1',criteria:null,missing:[],cards:[],options:[],quota:quotaBody(1),...extra};}
+function reply(text,extra={}){return {intent:'ANSWER',reply:text,citations:[],knowledgeVersion:'2026-11-11-v1',criteria:null,missing:[],cards:[],options:[],followUps:[],quota:quotaBody(1),...extra};}
 const chatRequests=()=>requests.filter(r=>r.config.url==='/ai/chat');
 
 test('C4.1 greeting and three suggestions, no 8-field form; a suggestion is sent as the question',async()=>{
@@ -262,7 +262,7 @@ test('R4 malformed criteria, missing fields or quota in a reply are rejected and
  await mount();await open();
  for(const bad of [{criteria:{pickupDate:'22/10/2026'}},{criteria:{pickupBranchId:'dn',weather:'nắng'}},{criteria:{passengers:12}},
    {criteria:{budgetVndTotal:-1}},{criteria:{transmission:'ROCKET'}},{missing:['weather']},{quota:{remaining:'x'}},{quota:{...quotaBody(1),remaining:9}},
-   {options:undefined},{options:[{id:'K-D03',title:'Đổi điểm trả?'}]}]){
+   {options:undefined},{options:[{id:'K-D03',title:'Đổi điểm trả?'}]},{followUps:undefined},{followUps:[{id:'B07',title:'Cọc?'}]}]){
   await send('Tìm xe');await respond(take('/ai/chat'),reply('x',{intent:'ASK_MISSING',...bad}));
   assert.ok(c.querySelector('[role="alert"]'),JSON.stringify(bad));
   assert.equal(bubbles().some(b=>b.includes('Trợ lý: x')),false);
@@ -341,4 +341,35 @@ test('L2 suggestion buttons are locked while answering and when the allowance is
  await respond(take('/ai/chat'),reply('Có.',{citations:[{id:'K-H05',title:'Xe có bảo hiểm không?'}],quota:quotaBody(6)}));
  await respond(take('/ai/quota'),quotaBody(6));
  assert.ok([...c.querySelectorAll('.assistant-options button')].every(b=>b.disabled),'locked when the allowance is used up');
+});
+
+test('L4 the other questions of a message come back as "Bạn còn hỏi" buttons; one sends its title with the choice',async()=>{
+ await mount();await open();
+ await send('Thuê xe cần giấy tờ gì? Đặt cọc bao nhiêu? Có giao xe tận nhà không?');
+ await respond(take('/ai/chat'),reply('Bạn cần GPLX còn hạn.',{citations:[{id:'K-C01',title:'Thuê xe cần giấy tờ gì?'}],quota:quotaBody(1),
+  followUps:[{id:'K-B07',title:'Có phải đặt cọc không?'},{id:'K-H07',title:'Có giao xe tận nhà không?'}]}));
+ const turn=[...c.querySelectorAll('.assistant-turn')].at(-1);
+ const group=turn.querySelector('.assistant-follow-ups');
+ assert.ok(group);assert.equal(group.getAttribute('role'),'group');assert.equal(group.getAttribute('aria-label'),'Câu hỏi còn lại');
+ assert.match(group.textContent,/Bạn còn hỏi:/);
+ assert.deepEqual([...group.querySelectorAll('button')].map(b=>b.textContent),['Có phải đặt cọc không?','Có giao xe tận nhà không?']);
+ assert.match(turn.querySelector('.assistant-sources').textContent,/Nguồn: Thuê xe cần giấy tờ gì\?/,'the first question is answered with its source');
+ await click(button('Có giao xe tận nhà không?'));
+ const req=take('/ai/chat');const body=JSON.parse(req.config.data);
+ assert.equal(body.message,'Có giao xe tận nhà không?');assert.equal(body.choice,'K-H07');
+ assert.ok([...c.querySelectorAll('.assistant-follow-ups button')].every(b=>b.disabled),'locked while answering');
+ await respond(req,reply('Chưa hỗ trợ giao xe tận nhà.',{citations:[{id:'K-H07',title:'Có giao xe tận nhà không?'}],quota:quotaBody(1)}));
+ assert.deepEqual(bubbles().slice(-2),['Bạn: Có giao xe tận nhà không?','Trợ lý: Chưa hỗ trợ giao xe tận nhà.']);
+ assert.equal([...c.querySelectorAll('.assistant-turn')].at(-1).querySelector('.assistant-follow-ups'),null);
+});
+
+test('L4 follow-ups repeating a source or a suggestion are rejected',async()=>{
+ await mount();await open();
+ for(const bad of [{citations:[{id:'K-C01',title:'Giấy tờ?'}],followUps:[{id:'K-C01',title:'Giấy tờ?'}]},
+   {followUps:[{id:'K-B07',title:'Cọc?'},{id:'K-B07',title:'Cọc?'}]},
+   {followUps:[1,2,3,4].map(i=>({id:'K-H0'+i,title:'Câu '+i}))}]){
+  await send('Câu hỏi');await respond(take('/ai/chat'),reply('y',bad));
+  assert.ok(c.querySelector('[role="alert"]'),JSON.stringify(bad));
+  assert.equal(bubbles().some(b=>b.includes('Trợ lý: y')),false);
+ }
 });

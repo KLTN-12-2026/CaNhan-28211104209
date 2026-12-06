@@ -52,6 +52,21 @@ export function validChatOptions(intent, options) {
   return options.length === 0 || intent === 'ANSWER';
 }
 
+/**
+ * L4: the other questions of a message with several, offered as buttons under the answer to the first. Any intent
+ * may carry them; at most three, each a knowledge ID with a title, no duplicates, and none repeating an entry the
+ * reply already cites or suggests.
+ */
+export function validChatFollowUps(followUps, citations = [], options = []) {
+  if (!Array.isArray(followUps) || followUps.length > CHAT_MAX_OPTIONS) return false;
+  if (followUps.some(o => !o || typeof o.id !== 'string' || !KNOWLEDGE_ID.test(o.id) || typeof o.title !== 'string'
+    || !o.title.trim() || o.title.length > CHAT_MAX_MESSAGE)) return false;
+  const ids = followUps.map(o => o.id);
+  if (new Set(ids).size !== ids.length) return false;
+  const shown = new Set([...(citations || []), ...(options || [])].map(o => o?.id));
+  return ids.every(id => !shown.has(id));
+}
+
 /** Request body for one turn; {@code choice} is the ID of a suggestion the customer clicked. */
 export function chatRequestBody({ message, history = [], criteria = null, choice = null }) {
   const body = { message };

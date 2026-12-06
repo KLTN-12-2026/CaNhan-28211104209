@@ -1,6 +1,6 @@
 import apiClient from './client';
 import { assistantQuota } from '../utils/assistant';
-import { chatRequestBody, validChatOptions } from '../utils/assistantChat';
+import { chatRequestBody, validChatFollowUps, validChatOptions } from '../utils/assistantChat';
 
 const INTENTS = ['ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY'];
 const KNOWLEDGE_ID = /^K-[A-H]\d{2}$/;
@@ -53,5 +53,6 @@ export function validChatResponse(data) {
   if (!validCriteria(data.criteria)) return false;
   if (!validChatOptions(data.intent, data.options)) return false;
   if (data.options.length && data.citations.length) return false;
+  if (!validChatFollowUps(data.followUps, data.citations, data.options)) return false;
   return assistantQuota(data.quota) !== null;
 }
