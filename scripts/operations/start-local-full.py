@@ -40,7 +40,18 @@ BACKEND = REPO / 'backend'
 FRONTEND = REPO / 'frontend'
 JAR = BACKEND / 'target/kdrive-0.1.0-SNAPSHOT.jar'
 APPLICATION_YML = BACKEND / 'src/main/resources/application.yml'
-JAVA_HOME = Path(os.environ.get('KDRIVE_JAVA_HOME', 'E:/Tools/Java/jdk-21.0.12.1+1'))
+DEFAULT_JAVA_HOME = 'E:/Tools/Java/jdk-21.0.12.1+1'
+
+
+def java_home(environ):
+    """KDRIVE_JAVA_HOME, then the standard JAVA_HOME, then this machine's JDK 21 (KHOA-LAUNCHER, 05/12/2026)."""
+    for key in ('KDRIVE_JAVA_HOME', 'JAVA_HOME'):
+        value = (environ.get(key) or '').strip()
+        if value:
+            return Path(value)
+    return Path(DEFAULT_JAVA_HOME)
+
+
 REQUIRED = ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'EMAIL_OTP_SECRET')
 OSRM_PORT = 5000
 # TS1-QRIMG: an owner's bank QR picture for illustration on the DEMO deposit page, kept outside Git.
@@ -278,7 +289,7 @@ def build_backend(env):
     mvnw = BACKEND / ('mvnw.cmd' if os.name == 'nt' else 'mvnw')
     print('Backend JAR is missing or older than sources; building (tests skipped) ...')
     result = subprocess.run([str(mvnw), '-q', 'package', '-DskipTests'], cwd=BACKEND,
-                            env=dict(env, JAVA_HOME=str(JAVA_HOME)))
+                            env=dict(env, JAVA_HOME=str(java_home(os.environ))))
     if result.returncode != 0 or not JAR.exists():
         raise StartError('Backend build failed; fix it with ./mvnw verify before starting')
 
@@ -323,9 +334,10 @@ def main(argv=None):
     require_free((args.backend_port, args.frontend_port))
     env = routing_env(env, args.routing, args.routing and port_open(OSRM_PORT))
     env, qr_source = qr_image_env(env)
-    java = JAVA_HOME / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
+    jdk = java_home(os.environ)
+    java = jdk / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
     if not java.exists():
-        raise StartError(f'JDK 21 not found at {JAVA_HOME}; set KDRIVE_JAVA_HOME')
+        raise StartError(f'JDK 21 not found at {jdk}; set JAVA_HOME (or KDRIVE_JAVA_HOME) to a JDK 21')
     npm = find_npm()
     if not npm:
         raise StartError('npm was not found on PATH')
@@ -350,7 +362,7 @@ def main(argv=None):
     interrupted = False
     try:
         backend = launcher.spawn('backend', [str(java), '-jar', str(JAR), '--server.address=127.0.0.1'],
-                                 BACKEND, dict(env, JAVA_HOME=str(JAVA_HOME)))
+                                 BACKEND, dict(env, JAVA_HOME=str(java_home(os.environ))))
         print(f'Starting backend (PID {backend.pid}) on 127.0.0.1:{args.backend_port} ...')
         health_url = f'http://127.0.0.1:{args.backend_port}/api/v1/health'
         wait_for(health_url, lambda body: body.get('status') == 'UP', args.timeout, 'Backend',

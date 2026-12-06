@@ -89,6 +89,24 @@ class EnvLoading(unittest.TestCase):
         self.assertEqual((env['MAIL_MODE'], sources['MAIL_MODE']), ('smtp', 'env file'))
 
 
+class JdkSelection(unittest.TestCase):
+    # KHOA-LAUNCHER (05/12/2026): a clone on another machine follows README and sets only JAVA_HOME.
+    def test_kdrive_java_home_wins_over_java_home(self):
+        self.assertEqual(launcher.java_home({'KDRIVE_JAVA_HOME': 'C:/jdk-k', 'JAVA_HOME': 'C:/jdk-j'}), Path('C:/jdk-k'))
+
+    def test_standard_java_home_is_used_when_kdrive_is_unset_or_blank(self):
+        for env in ({'JAVA_HOME': 'C:/jdk-j'}, {'KDRIVE_JAVA_HOME': '  ', 'JAVA_HOME': 'C:/jdk-j'}):
+            with self.subTest(env=env):
+                self.assertEqual(launcher.java_home(env), Path('C:/jdk-j'))
+
+    def test_machine_default_only_when_neither_is_set(self):
+        self.assertEqual(launcher.java_home({}), Path(launcher.DEFAULT_JAVA_HOME))
+        self.assertEqual(launcher.java_home({'JAVA_HOME': ''}), Path(launcher.DEFAULT_JAVA_HOME))
+
+    def test_no_module_level_jdk_is_frozen_at_import(self):
+        self.assertFalse(hasattr(launcher, 'JAVA_HOME'))
+
+
 class ProviderSelection(unittest.TestCase):
     def test_only_gemini_or_none_providers_are_accepted(self):
         # RM-QWEN (05/12/2026): the backend refuses any other provider, so the launcher stops first.
