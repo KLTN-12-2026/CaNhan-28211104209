@@ -5,11 +5,11 @@ import { createServer } from 'vite';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-let server, Result, Editor, hoursText, coordinatesBody, tripRouteBody, validateTripPlan;
+let server, Result, Editor, hoursText, arrivalText, coordinatesBody, tripRouteBody, validateTripPlan;
 before(async () => {
   const root = fileURLToPath(new URL('../../..', import.meta.url));
   server = await createServer({ root, configFile: `${root}/vite.config.js`, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true } });
-  ({ TripRouteResult: Result, hoursText } = await server.ssrLoadModule('/src/components/ai/TripRoutePanel.jsx'));
+  ({ TripRouteResult: Result, hoursText, arrivalText } = await server.ssrLoadModule('/src/components/ai/TripRoutePanel.jsx'));
   ({ default: Editor } = await server.ssrLoadModule('/src/components/branch/BranchCoordinatesEditor.jsx'));
   ({ coordinatesBody, tripRouteBody, validateTripPlan } = await server.ssrLoadModule('/src/api/tripRoutes.js'));
 });
@@ -105,4 +105,104 @@ test('admin coordinates are both or neither, in range and at most seven decimals
   const html = renderToStaticMarkup(React.createElement(Editor, { coordinates: { branchId: 'hn', name: 'Huế', status: 'ACTIVE', latitude: null, longitude: null, version: 2 } }));
   assert.match(html, /Chưa có tọa độ — chưa dùng được gợi ý lộ trình/);
   assert.match(html, /Lưu tọa độ/);
+});
+
+const KEY = 'AIzaTestOnlyEmbedKey_1234567890abcdefg';
+const SAT_SPLIT = { state: 'INTERVALS', intervals: [{ start: '07:00', end: '11:30', nextDay: false }, { start: '13:30', end: '17:00', nextDay: false }] };
+const UNKNOWN = { state: 'UNKNOWN', intervals: [] };
+const week = { MONDAY: UNKNOWN, TUESDAY: UNKNOWN, WEDNESDAY: UNKNOWN, THURSDAY: UNKNOWN, FRIDAY: UNKNOWN, SATURDAY: SAT_SPLIT, SUNDAY: { state: 'CLOSED', intervals: [] } };
+const timed = () => {
+  const p = plan();
+  p.departure = { date: '2026-12-19', time: '06:30' };
+  p.candidates[0] = { ...p.candidates[0], hoursOnDate: SAT_SPLIT, weeklyHours: week, visitMinutes: 60,
+    hoursEvidence: { url: 'https://example.test/hours', verifiedAt: '2026-11-01T00:00:00Z' },
+    arrival: { date: '2026-12-19', time: '07:30', availability: 'OPEN', opensAt: null } };
+  p.schedule = [{ locationId: 'p1', name: 'Đèo Hải Vân', arrival: { date: '2026-12-19', time: '07:30', availability: 'OPEN', opensAt: null }, visitMinutes: 60, leave: { date: '2026-12-19', time: '08:30' } }];
+  p.destinationArrival = { date: '2026-12-19', time: '10:30' };
+  p.scheduleNote = null;
+  return p;
+};
+const render = (p, extra = {}) => renderToStaticMarkup(React.createElement(Result, { plan: p, selected: new Set(p.stopIds), busy: false, onToggle() {}, onRecalculate() {}, ...extra }));
+
+test('departure time is optional and HH:mm when given, for a booking as well', () => {
+  assert.deepEqual(tripRouteBody({ pickupBranchId: 'dn', returnBranchId: 'hn', date: '2026-12-19', departureTime: '06:30' }),
+    { pickupBranchId: 'dn', returnBranchId: 'hn', date: '2026-12-19', departureTime: '06:30', stopIds: [] });
+  assert.throws(() => tripRouteBody({ pickupBranchId: 'dn', returnBranchId: 'hn', date: '2026-12-19', departureTime: '6:30' }), /HH:mm/);
+  assert.deepEqual(tripRouteBody({ bookingId: 'b1', departureTime: '06:30' }), { bookingId: 'b1', departureTime: '06:30', stopIds: [] }, 'a booking keeps a date only; the customer gives the time');
+  assert.deepEqual(tripRouteBody({ bookingId: 'b1', departureTime: '' }), { bookingId: 'b1', stopIds: [] });
+  assert.throws(() => tripRouteBody({ bookingId: 'b1', departureTime: '7h' }), /HH:mm/);
+});
+
+test('arrival, timetable and weekly hours with the weekend are shown; malformed times are refused', () => {
+  assert.equal(validateTripPlan(timed()).status, 'VERIFIED');
+  const html = render(timed());
+  assert.match(html, /Khởi hành 06:30 ngày 19\/12\/2026 từ Đà Nẵng/);
+  assert.match(html, /Nếu đi thẳng từ chi nhánh nhận: đến khoảng 07:30 — đang mở cửa/);
+  assert.match(html, /Giờ mở cửa cả tuần/);
+  assert.match(html, /Thứ 2: chưa xác minh/);
+  assert.match(html, /<li class="font-semibold">Thứ 7 \(cuối tuần\): Mở 07:00–11:30, 13:30–17:00<\/li>/);
+  assert.match(html, /<li class="font-semibold">Chủ nhật \(cuối tuần\): Đóng cửa<\/li>/);
+  assert.match(html, /Nguồn: <a href="https:\/\/example\.test\/hours"[^>]*>https:\/\/example\.test\/hours<\/a> · kiểm chứng ngày 01\/11\/2026/);
+  assert.match(html, /<strong>Đèo Hải Vân<\/strong>: đến khoảng 07:30 — đang mở cửa; tham quan ước tính 60 phút, rời đi khoảng 08:30/);
+  assert.match(html, /Tới Huế khoảng 10:30\./);
+  assert.match(html, /chưa tính chờ mở cửa, nghỉ hay giao thông/);
+  assert.ok((html.match(/<label[\s\S]*?<\/label>/g) || []).every((label) => !/<details|<a /.test(label)), 'the week and its source link sit outside the checkbox label');
+  assert.match(html, /<details/);
+  const bad = timed(); bad.candidates[0].arrival = { date: '2026-12-19', time: '7:30', availability: 'OPEN', opensAt: null };
+  assert.throws(() => validateTripPlan(bad), /Giờ đến/);
+  const stray = timed(); stray.schedule[0].locationId = 'not-chosen';
+  assert.throws(() => validateTripPlan(stray), /Lịch dự kiến/);
+  const unverified = timed(); unverified.candidates[1].arrival = { date: '2026-12-19', time: '08:00', availability: 'UNKNOWN', opensAt: null };
+  assert.throws(() => validateTripPlan(unverified), /Giờ đến/, 'no arrival time on a place without a verified route');
+});
+
+test('arrival wording covers opening later, closed, unknown and the next day', () => {
+  assert.equal(arrivalText({ date: '2026-12-19', time: '12:00', availability: 'OPENS_LATER', opensAt: '13:30' }, '2026-12-19'), 'đến khoảng 12:00 — chưa mở, mở lúc 13:30');
+  assert.equal(arrivalText({ date: '2026-12-19', time: '17:30', availability: 'CLOSED', opensAt: null }, '2026-12-19'), 'đến khoảng 17:30 — đã đóng cửa lúc đó');
+  assert.equal(arrivalText({ date: '2026-12-20', time: '00:30', availability: 'UNKNOWN', opensAt: null }, '2026-12-19'), 'đến khoảng 00:30 ngày 20/12/2026 — chưa xác minh giờ mở cửa');
+});
+
+test('a special date on the trip day is pointed out next to the weekly hours', () => {
+  const p = timed(); p.candidates[0].hoursOnDate = { state: 'CLOSED', intervals: [] };
+  assert.match(render(p), /Ngày 19\/12\/2026 có lịch riêng: Đóng cửa ngày này\./);
+  assert.doesNotMatch(render(timed()), /có lịch riêng/, 'no notice when the trip day follows the week');
+});
+
+test('the Google map is embedded only with a key, with the same ends and stops, and says Google routes on its own', () => {
+  assert.doesNotMatch(render(timed()), /<iframe/, 'no key → no embedded map, the sketch and link stay');
+  const html = render(timed(), { embedKey: KEY });
+  assert.match(html, /<iframe title="Bản đồ Google của tuyến gợi ý" src="https:\/\/www\.google\.com\/maps\/embed\/v1\/directions\?key=AIzaTestOnlyEmbedKey_1234567890abcdefg&amp;origin=16\.0544000%2C108\.2022000&amp;destination=16\.4637000%2C107\.5909000&amp;mode=driving&amp;waypoints=16\.1572000%2C108\.0485000"/);
+  assert.match(html, /referrerPolicy="no-referrer-when-downgrade"|referrerpolicy="no-referrer-when-downgrade"/);
+  assert.match(html, /có thể khác tuyến ước tính ở trên/);
+  assert.match(html, /Mở trên Google Maps/);
+  const failed = { ...plan(), status: 'UNAVAILABLE', candidates: [], stopIds: [], path: [], distanceMeters: null, durationSeconds: null, googleMapsUrl: null };
+  assert.doesNotMatch(render(failed, { embedKey: KEY }), /<iframe/);
+});
+
+test('more than three chosen stops warn that a phone browser link keeps only three', () => {
+  const many = plan();
+  many.candidates = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({ ...plan().candidates[0], locationId: id, latitude: 16.1 + i / 10 }));
+  many.stopIds = ['p1', 'p2', 'p3', 'p4'];
+  assert.match(render(many), /chỉ nhận tối đa 3 điểm ghé qua liên kết Google Maps; mở trên máy tính để xem đủ 4 điểm/);
+  assert.doesNotMatch(render(plan()), /tối đa 3 điểm ghé/);
+});
+
+test('moments past midnight carry their date and visit times show without a departure', () => {
+  const night = timed();
+  night.departure = { date: '2026-12-19', time: '23:00' };
+  night.schedule = [{ locationId: 'p1', name: 'Đèo Hải Vân', arrival: { date: '2026-12-19', time: '23:30', availability: 'OPEN', opensAt: null }, visitMinutes: 1440, leave: { date: '2026-12-20', time: '23:30' } }];
+  night.destinationArrival = { date: '2026-12-21', time: '01:00' };
+  const html = render(night);
+  assert.match(html, /tham quan ước tính 1440 phút, rời đi khoảng 23:30 ngày 20\/12\/2026/);
+  assert.match(html, /Tới Huế khoảng 01:00 ngày 21\/12\/2026\./);
+  const straight = { ...timed(), stopIds: [], schedule: [], destinationArrival: { date: '2026-12-20', time: '00:30' } };
+  straight.departure = { date: '2026-12-19', time: '23:30' };
+  assert.match(render(straight), /đi thẳng tới Huế khoảng 00:30 ngày 20\/12\/2026/);
+  const blocked = timed();
+  blocked.schedule = [{ locationId: 'p1', name: 'Đèo Hải Vân', arrival: null, visitMinutes: 45, leave: null }];
+  blocked.destinationArrival = null;
+  assert.match(render(blocked), /<strong>Đèo Hải Vân<\/strong>: chưa tính được giờ đến; tham quan ước tính 45 phút<\/li>/, 'the visit time shows even without times');
+  const cards = render({ ...plan(), stopIds: [] });
+  assert.match(cards, /Đóng cửa ngày này — cân nhắc trước khi chọn · thời lượng tham quan chưa xác minh/);
+  assert.match(render(timed()), /Mở 07:00–11:30, 13:30–17:00 · tham quan ước tính 60 phút/, 'a known visit time is on the card before any departure');
 });

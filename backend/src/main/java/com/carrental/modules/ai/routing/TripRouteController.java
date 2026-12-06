@@ -12,11 +12,12 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/ai/trip-routes/suggest")
 public class TripRouteController {
     public record Request(@Size(max = 36) String bookingId, @Size(max = 36) String pickupBranchId, @Size(max = 36) String returnBranchId,
-                          LocalDate date, @Size(max = TripRouteService.MAX_STOPS) List<@Size(max = 36) String> stopIds) {}
+                          LocalDate date, @Size(max = TripRouteService.MAX_STOPS) List<@Size(max = 36) String> stopIds,
+                          @Size(max = 5) String departureTime) {}
     private final TripRouteService service;
     public TripRouteController(TripRouteService service) { this.service = service; }
     @PostMapping public TripRouteService.Plan suggest(@AuthenticationPrincipal Actor actor, @Valid @RequestBody Request request) {
         return service.suggest(actor, new TripRouteService.Request(request.bookingId(), request.pickupBranchId(), request.returnBranchId(),
-            request.date(), request.stopIds()));
+            request.date(), request.stopIds(), request.departureTime()));
     }
 }

@@ -2,6 +2,7 @@
 import { useApiData } from '../../hooks/useApiData';
 import { MAX_TRIP_STOPS, suggestTripRoute } from '../../api/tripRoutes';
 import { getErrorMessage } from '../../utils/roles';
+import { MOBILE_LINK_WAYPOINTS, googleEmbedKey, googleEmbedUrl } from '../../utils/googleEmbed';
 
 const km = (meters) => (meters / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 });
 const minutes = (seconds) => Math.max(1, Math.ceil(seconds / 60));
@@ -11,6 +12,52 @@ export function hoursText(hours) {
   if (hours.state === 'CLOSED') return 'Đóng cửa ngày này';
   if (hours.state === 'OPEN_24H') return 'Mở cả ngày';
   return `Mở ${hours.intervals.map((i) => `${i.start}–${i.end}${i.nextDay ? ' (hôm sau)' : ''}`).join(', ')}`;
+}
+
+const DAYS = [['MONDAY', 'Thứ 2'], ['TUESDAY', 'Thứ 3'], ['WEDNESDAY', 'Thứ 4'], ['THURSDAY', 'Thứ 5'], ['FRIDAY', 'Thứ 6'], ['SATURDAY', 'Thứ 7'], ['SUNDAY', 'Chủ nhật']];
+const WEEKEND = new Set(['SATURDAY', 'SUNDAY']);
+const dayOf = (isoDate) => DAYS[(new Date(`${isoDate}T00:00:00Z`).getUTCDay() + 6) % 7][0];
+export const dateVn = (isoDate) => isoDate ? isoDate.split('-').reverse().join('/') : '';
+
+/** "07:30", or "00:30 ngày 20/12/2026" when the moment falls on another day than the trip date. */
+export const momentText = (moment, tripDate) => `${moment.time}${moment.date !== tripDate ? ` ngày ${dateVn(moment.date)}` : ''}`;
+export const visitText = (minutes) => minutes != null ? `tham quan ước tính ${minutes} phút` : 'thời lượng tham quan chưa xác minh';
+
+/** "đến khoảng 07:30 — đang mở cửa"; the date is added when the arrival falls on another day than the trip date. */
+export function arrivalText(arrival, tripDate) {
+  if (!arrival) return '';
+  const when = momentText(arrival, tripDate);
+  const state = { OPEN: 'đang mở cửa', OPENS_LATER: `chưa mở, mở lúc ${arrival.opensAt}`, CLOSED: 'đã đóng cửa lúc đó', UNKNOWN: 'chưa xác minh giờ mở cửa' }[arrival.availability];
+  return `đến khoảng ${when} — ${state}`;
+}
+
+/** Opening hours Monday → Sunday, weekend highlighted; a special date (exception) on the trip day is pointed out. */
+export function WeeklyHours({ candidate, tripDate }) {
+  if (!candidate.weeklyHours) return null;
+  const tripDay = dayOf(tripDate);
+  const special = candidate.hoursOnDate && JSON.stringify(candidate.hoursOnDate) !== JSON.stringify(candidate.weeklyHours[tripDay]);
+  const evidence = candidate.hoursEvidence;
+  return <details className="mt-1 text-xs">
+    <summary>Giờ mở cửa cả tuần</summary>
+    <ul className="mt-1 space-y-0.5">
+      {DAYS.map(([key, label]) => <li key={key} className={WEEKEND.has(key) ? 'font-semibold' : undefined}>
+        {label}{WEEKEND.has(key) ? ' (cuối tuần)' : ''}: {hoursText(candidate.weeklyHours[key]).replace('Giờ mở cửa: ', '').replace('Đóng cửa ngày này', 'Đóng cửa')}
+      </li>)}
+    </ul>
+    {special && <p>Ngày {dateVn(tripDate)} có lịch riêng: {hoursText(candidate.hoursOnDate)}.</p>}
+    {evidence?.url && <p>Nguồn: <a href={evidence.url} target="_blank" rel="noopener noreferrer">{evidence.url}</a>{evidence.verifiedAt ? ` · kiểm chứng ngày ${dateVn(String(evidence.verifiedAt).slice(0, 10))}` : ''}. Nên xem lại trước chuyến đi.</p>}
+  </details>;
+}
+
+/** Google map embedded with the same start, end and chosen stops; Google draws its own route. */
+export function GoogleRouteMap({ plan, embedKey }) {
+  const src = googleEmbedUrl(plan, embedKey);
+  if (!src) return null;
+  return <figure className="space-y-1">
+    <iframe title="Bản đồ Google của tuyến gợi ý" src={src} width="100%" height="360" loading="lazy" allowFullScreen
+      referrerPolicy="no-referrer-when-downgrade" className="w-full rounded border border-slate-200" />
+    <figcaption className="text-xs text-slate-500">Bản đồ Google tự tính đường đi (có thể theo giao thông lúc xem) nên có thể khác tuyến ước tính ở trên; số km, phút và điểm gợi ý của KDrive theo tuyến OSRM.</figcaption>
+  </figure>;
 }
 
 export function detourText(candidate, loop) {
@@ -41,7 +88,7 @@ export function RouteSketch({ plan, selected }) {
   </figure>;
 }
 
-export function TripRouteResult({ plan, selected, onToggle, onRecalculate, busy }) {
+export function TripRouteResult({ plan, selected, onToggle, onRecalculate, busy, embedKey = '' }) {
   const loop = plan.mode === 'LOOP';
   if (plan.status !== 'VERIFIED') return <div role="status" className="space-y-1">
     <p>{plan.status === 'NO_ROUTE' ? 'Chưa có tuyến ô tô kiểm chứng giữa hai chi nhánh.' : 'Dịch vụ tuyến đường đang không sẵn sàng. Hãy thử lại sau.'}</p>
@@ -51,20 +98,37 @@ export function TripRouteResult({ plan, selected, onToggle, onRecalculate, busy 
   return <div className="space-y-3">
     <p><strong>{loop ? `Nhận và trả tại ${plan.pickup.name}` : `${plan.pickup.name} → ${plan.destination.name}`}</strong>
       {!loop && <> · tuyến chính {km(plan.mainDistanceMeters)} km, khoảng {minutes(plan.mainDurationSeconds)} phút</>}</p>
+    {plan.departure && <p>Khởi hành {plan.departure.time} ngày {dateVn(plan.departure.date)} từ {plan.pickup.name}{!chosen && plan.destinationArrival ? `; đi thẳng tới ${plan.destination.name} khoảng ${momentText(plan.destinationArrival, plan.date)}` : ''}.</p>}
     {chosen && <p>Qua {plan.stopIds.length} điểm đã chọn: <strong>{km(plan.distanceMeters)} km · khoảng {minutes(plan.durationSeconds)} phút lái xe</strong></p>}
+    {chosen && (plan.schedule?.length > 0 || plan.scheduleNote) && <div>
+      {plan.schedule?.length > 0 && <ol className="list-decimal pl-5 text-sm" aria-label="Lịch dự kiến các điểm đã chọn">
+        {plan.schedule.map((s) => <li key={s.locationId}><strong>{s.name}</strong>: {s.arrival ? arrivalText(s.arrival, plan.date) : 'chưa tính được giờ đến'}
+          {`; ${visitText(s.visitMinutes)}`}{s.leave ? `, rời đi khoảng ${momentText(s.leave, plan.date)}` : ''}</li>)}
+      </ol>}
+      {plan.destinationArrival && <p className="text-sm">Tới {plan.destination.name} khoảng {momentText(plan.destinationArrival, plan.date)}.</p>}
+      {plan.scheduleNote && <p className="text-sm text-slate-600">{plan.scheduleNote}</p>}
+      <p className="text-xs text-slate-500">Giờ dự kiến = thời gian lái xe theo OSRM + thời lượng tham quan ước tính; chưa tính chờ mở cửa, nghỉ hay giao thông.</p>
+    </div>}
     <p className="text-sm text-slate-600">{plan.note} Chưa tính thời gian tham quan và giao thông thực tế. Đây chỉ là gợi ý, không phải lịch trình đã lưu.</p>
     {plan.candidates.length === 0 ? <p>Chưa có địa điểm trong danh mục nằm gần tuyến này.</p> :
       <fieldset className="space-y-2"><legend>Điểm ghé gợi ý (tối đa {MAX_TRIP_STOPS})</legend>
-        {plan.candidates.map((c) => <label key={c.locationId} className="flex items-start gap-2">
-          <input type="checkbox" checked={selected.has(c.locationId)} disabled={busy || c.detourStatus !== 'VERIFIED' || (!selected.has(c.locationId) && selected.size >= MAX_TRIP_STOPS)} onChange={() => onToggle(c.locationId)} />
-          <span><strong>{c.name}</strong>{c.categoryName ? ` · ${c.categoryName}` : ''}<br />
-            <small>{detourText(c, loop)} · {hoursText(c.hoursOnDate)}{c.hoursOnDate?.state === 'CLOSED' ? ' — cân nhắc trước khi chọn' : ''}</small></span>
-        </label>)}
+        {plan.candidates.map((c) => <div key={c.locationId} data-location-id={c.locationId}>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={selected.has(c.locationId)} disabled={busy || c.detourStatus !== 'VERIFIED' || (!selected.has(c.locationId) && selected.size >= MAX_TRIP_STOPS)} onChange={() => onToggle(c.locationId)} />
+            <span><strong>{c.name}</strong>{c.categoryName ? ` · ${c.categoryName}` : ''}<br />
+              <small>{detourText(c, loop)} · {hoursText(c.hoursOnDate)}{c.hoursOnDate?.state === 'CLOSED' ? ' — cân nhắc trước khi chọn' : ''} · {visitText(c.visitMinutes)}</small>
+              {c.arrival && <><br /><small>Nếu đi thẳng từ chi nhánh nhận: {arrivalText(c.arrival, plan.date)}</small></>}</span>
+          </label>
+          {/* Outside the label: opening the week or following the source never ticks the stop. */}
+          <div className="pl-6"><WeeklyHours candidate={c} tripDate={plan.date} /></div>
+        </div>)}
         <button type="button" className="btn-secondary" disabled={busy} onClick={onRecalculate}>{busy ? 'Đang tính…' : 'Tính lại tuyến qua điểm đã chọn'}</button>
       </fieldset>}
+    <GoogleRouteMap plan={plan} embedKey={embedKey} />
     {plan.path.length > 1 && <RouteSketch plan={plan} selected={selected} />}
     {plan.googleMapsUrl ? <p><a className="btn" href={plan.googleMapsUrl} target="_blank" rel="noopener noreferrer">Mở trên Google Maps</a></p>
       : loop && <p className="text-sm">Chọn ít nhất một điểm để mở tuyến vòng trên Google Maps.</p>}
+    {plan.googleMapsUrl && plan.stopIds.length > MOBILE_LINK_WAYPOINTS && <p className="text-sm text-amber-800">Trình duyệt trên điện thoại chỉ nhận tối đa {MOBILE_LINK_WAYPOINTS} điểm ghé qua liên kết Google Maps; mở trên máy tính để xem đủ {plan.stopIds.length} điểm.</p>}
     <small>{plan.attribution}</small>
   </div>;
 }
@@ -74,7 +138,7 @@ export default function TripRoutePanel({ bookingId = null }) {
   const manual = !bookingId;
   const branchesRequest = useApiData('/branches', manual);
   const branches = (Array.isArray(branchesRequest.data) ? branchesRequest.data : []).filter((b) => b.status === 'ACTIVE');
-  const [form, setForm] = useState({ pickupBranchId: '', returnBranchId: '', date: '' });
+  const [form, setForm] = useState({ pickupBranchId: '', returnBranchId: '', date: '', departureTime: '' });
   const [plan, setPlan] = useState(null), [selected, setSelected] = useState(new Set()), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const request = useRef(null), generation = useRef(0);
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);
@@ -84,7 +148,7 @@ export default function TripRoutePanel({ bookingId = null }) {
     const controller = new globalThis.AbortController(); request.current = controller;
     setBusy(true); setError('');
     try {
-      const next = await suggestTripRoute(manual ? { ...form, stopIds } : { bookingId, stopIds }, controller.signal);
+      const next = await suggestTripRoute(manual ? { ...form, stopIds } : { bookingId, departureTime: form.departureTime, stopIds }, controller.signal);
       if (current === generation.current) { setPlan(next); setSelected(new Set(next.stopIds)); }
     } catch (failure) {
       if (current === generation.current && !controller.signal.aborted) setError(getErrorMessage(failure, failure.message || 'Chưa gợi ý được lộ trình.'));
@@ -96,16 +160,20 @@ export default function TripRoutePanel({ bookingId = null }) {
 
   return <section className="panel space-y-3" aria-label="Gợi ý lộ trình">
     <h2 className="font-semibold">Gợi ý lộ trình</h2>
-    <p className="text-sm text-slate-600">Tuyến ô tô giữa chi nhánh nhận và trả, kèm điểm tham quan trong danh mục nằm gần tuyến. Phạm vi đồ thị hiện có: Đà Nẵng, Hội An, Huế.</p>
+    <p className="text-sm text-slate-600">Tuyến ô tô giữa chi nhánh nhận và trả, kèm điểm tham quan trong danh mục nằm gần tuyến, giờ mở cửa cả tuần và giờ đến dự kiến. Phạm vi đồ thị hiện có: Đà Nẵng, Hội An, Huế.</p>
     {manual && (branchesRequest.loading ? <p role="status">Đang tải chi nhánh…</p> : branchesRequest.error ? <p role="alert">{branchesRequest.error}</p> :
       <form className="grid gap-2 sm:grid-cols-3" aria-label="Chọn chuyến" onSubmit={(event) => { event.preventDefault(); run([]); }}>
         <label>Chi nhánh nhận<select required value={form.pickupBranchId} onChange={(e) => change('pickupBranchId', e.target.value)}><option value="">Chọn</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
         <label>Chi nhánh trả<select required value={form.returnBranchId} onChange={(e) => change('returnBranchId', e.target.value)}><option value="">Chọn</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
         <label>Ngày đi<input type="date" required value={form.date} onChange={(e) => change('date', e.target.value)} /></label>
+        <label className="sm:col-span-3">Giờ khởi hành (không bắt buộc, để xem giờ đến từng điểm)<input type="time" value={form.departureTime} onChange={(e) => change('departureTime', e.target.value)} /></label>
         <button type="submit" className="btn sm:col-span-3" disabled={busy}>{busy && !plan ? 'Đang gợi ý…' : 'Xem gợi ý lộ trình'}</button>
       </form>)}
-    {!manual && !plan && <button type="button" className="btn" disabled={busy} onClick={() => run([])}>{busy ? 'Đang gợi ý…' : 'Xem gợi ý lộ trình cho chuyến này'}</button>}
+    {!manual && <div className="grid gap-2">
+      <label>Giờ khởi hành ngày nhận xe (không bắt buộc, để xem giờ đến từng điểm)<input type="time" value={form.departureTime} onChange={(e) => change('departureTime', e.target.value)} /></label>
+      {!plan && <button type="button" className="btn" disabled={busy} onClick={() => run([])}>{busy ? 'Đang gợi ý…' : 'Xem gợi ý lộ trình cho chuyến này'}</button>}
+    </div>}
     {error && <p role="alert">{error}</p>}
-    <div aria-live="polite">{plan && <TripRouteResult plan={plan} selected={selected} busy={busy} onToggle={toggle} onRecalculate={() => run(ordered)} />}</div>
+    <div aria-live="polite">{plan && <TripRouteResult plan={plan} selected={selected} busy={busy} embedKey={googleEmbedKey()} onToggle={toggle} onRecalculate={() => run(ordered)} />}</div>
   </section>;
 }

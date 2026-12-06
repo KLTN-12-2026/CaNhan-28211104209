@@ -55,6 +55,35 @@ public record VisitMetadata(String timezone, Map<DayOfWeek, Hours> weekly,
         return exceptions.getOrDefault(date, weekly.getOrDefault(date.getDayOfWeek(), new Hours(State.UNKNOWN, List.of())));
     }
 
+    /** Whether the place is open at a local time; OPENS_LATER carries the next opening that same day. */
+    public enum Availability { OPEN, OPENS_LATER, CLOSED, UNKNOWN }
+    public record AvailabilityAt(Availability availability, String opensAt) {}
+
+    /**
+     * RT-TRIPMAP: open or not at {@code date time}. An interval of the previous day that runs past midnight counts;
+     * a day still UNKNOWN stays UNKNOWN (never treated as open), unless such a carried-over interval covers the time.
+     */
+    public AvailabilityAt availabilityAt(LocalDate date, LocalTime time) {
+        int now = time.getHour() * 60 + time.getMinute();
+        Hours previous = hoursOn(date.minusDays(1));
+        if (previous.state() == State.INTERVALS)
+            for (Interval interval : previous.intervals())
+                if (interval.nextDay() && now < minute(interval.end())) return new AvailabilityAt(Availability.OPEN, null);
+        Hours today = hoursOn(date);
+        switch (today.state()) {
+            case OPEN_24H: return new AvailabilityAt(Availability.OPEN, null);
+            case CLOSED: return new AvailabilityAt(Availability.CLOSED, null);
+            case UNKNOWN: return new AvailabilityAt(Availability.UNKNOWN, null);
+            default: break;
+        }
+        for (Interval interval : today.intervals()) {
+            int start = minute(interval.start()), end = minute(interval.end()) + (interval.nextDay() ? 1440 : 0);
+            if (now >= start && now < end) return new AvailabilityAt(Availability.OPEN, null);
+            if (now < start) return new AvailabilityAt(Availability.OPENS_LATER, interval.start());
+        }
+        return new AvailabilityAt(Availability.CLOSED, null);
+    }
+
     private static Hours validateHours(Hours hours) {
         if (hours == null || hours.state() == null || hours.intervals() == null || hours.intervals().size() > 4)
             bad("Trạng thái hoặc khoảng giờ mở cửa không hợp lệ.");

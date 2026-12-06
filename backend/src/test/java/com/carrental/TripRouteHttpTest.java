@@ -244,6 +244,157 @@ class TripRouteHttpTest {
         assertEquals(16.0544, jdbc.queryForObject("select latitude from branches where id='dn'", Double.class), 1e-7, "refused writes change nothing");
     }
 
+    // ------------------------------------------------------------------ RT-TRIPMAP: weekly hours, arrival time, timetable
+
+    /** Like stubRouting, but every leg takes {@code legSeconds} and near2 is reachable; legs are returned per segment. */
+    void stubLegs(double legSeconds) {
+        when(osrm.routeWithPath(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            List<Point> points = call.getArgument(0);
+            var legs = new ArrayList<OsrmRoutingClient.Leg>();
+            for (int i = 0; i + 1 < points.size(); i++) legs.add(new OsrmRoutingClient.Leg(1000, legSeconds));
+            double meters = 100000 + 1000.0 * (points.size() - 2);
+            return new OsrmRoutingClient.Traced(new OsrmRoutingClient.Estimate(Status.VERIFIED, meters, legSeconds * legs.size(),
+                "© OpenStreetMap contributors; OSRM driving estimate", legs), new ArrayList<>(points));
+        });
+        when(osrm.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
+            List<Point> points = call.getArgument(0);
+            var legs = List.of(new OsrmRoutingClient.Leg(1000, legSeconds), new OsrmRoutingClient.Leg(1000, legSeconds));
+            return new OsrmRoutingClient.Estimate(Status.VERIFIED, 102000.0, 100000 / 14.0 + 200, "© OpenStreetMap contributors; OSRM driving estimate", legs);
+        });
+    }
+
+    private static final String SATURDAY_SPLIT = """
+        {"timezone":"Asia/Ho_Chi_Minh","weekly":{"SATURDAY":{"state":"INTERVALS","intervals":[{"start":"07:00","end":"11:30","nextDay":false},
+         {"start":"13:30","end":"17:00","nextDay":false}]},"SUNDAY":{"state":"CLOSED","intervals":[]}},"exceptions":{},
+         "durationMinutes":60,"hoursEvidence":{"url":"https://example.test/hours","verifiedAt":"2026-11-01T00:00:00Z"},
+         "durationEvidence":{"url":"https://example.test/duration","verifiedAt":"2026-11-01T00:00:00Z"}}""";
+
+    private Map<String, Object> at(String time, List<String> stops) {
+        var body = manual("dn", "hn", stops); body.put("departureTime", time); return body;
+    }
+
+    private static JsonNode candidate(JsonNode plan, String id) {
+        for (var c : plan.path("candidates")) if (id.equals(c.path("locationId").asText())) return c;
+        throw new AssertionError("missing candidate " + id);
+    }
+
+    @Test
+    void eachPlaceCarriesItsWeeklyHoursAndTheirSource() throws Exception {
+        jdbc.update("update locations set visit_metadata=? where id=?", SATURDAY_SPLIT, near1);
+        var c = candidate(ok(suggest(user, manual("dn", "hn", null))), near1);
+        var week = c.path("weeklyHours");
+        assertEquals(List.of("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"), fieldNames(week), "Monday to Sunday, in order");
+        assertEquals("UNKNOWN", week.path("MONDAY").path("state").asText(), "a day without facts stays unverified");
+        assertEquals("13:30", week.path("SATURDAY").path("intervals").get(1).path("start").asText());
+        assertEquals("CLOSED", week.path("SUNDAY").path("state").asText(), "weekend hours are part of the week");
+        assertEquals("https://example.test/hours", c.path("hoursEvidence").path("url").asText());
+        assertEquals(60, c.path("visitMinutes").asInt());
+        assertTrue(c.path("arrival").isNull(), "no arrival time without a departure time");
+        var plain = candidate(ok(suggest(user, manual("dn", "hn", null))), near2);
+        assertTrue(plain.path("weeklyHours").isNull() && plain.path("hoursEvidence").isNull(), "a place without facts gets no invented week");
+    }
+
+    @Test
+    void arrivalStraightFromThePickupBranchIsCheckedAgainstTheHours() throws Exception {
+        jdbc.update("update locations set visit_metadata=? where id=?", SATURDAY_SPLIT, near1);
+        stubLegs(3600); // one hour from the pickup branch to each place
+        var morning = ok(suggest(user, at("06:30", null)));
+        assertEquals("06:30", morning.path("departure").path("time").asText());
+        var a = candidate(morning, near1).path("arrival");
+        assertEquals("07:30", a.path("time").asText());
+        assertEquals("2026-12-19", a.path("date").asText());
+        assertEquals("OPEN", a.path("availability").asText());
+        var lunch = candidate(ok(suggest(user, at("11:00", null))), near1).path("arrival");
+        assertEquals("OPENS_LATER", lunch.path("availability").asText());
+        assertEquals("13:30", lunch.path("opensAt").asText(), "the afternoon opening is given, the customer is not told it is open");
+        assertEquals("CLOSED", candidate(ok(suggest(user, at("16:30", null))), near1).path("arrival").path("availability").asText());
+        assertEquals("UNKNOWN", candidate(morning, near2).path("arrival").path("availability").asText(), "no facts → unverified, never open");
+        assertEquals("07:30", morning.path("destinationArrival").path("time").asText(), "without stops: straight to the return branch");
+        assertEquals(400, suggest(user, at("25:00", null)).getStatus());
+        assertEquals(400, suggest(user, at("7:5", null)).getStatus());
+    }
+
+    @Test
+    void lateDeparturesArriveTheNextDayAndUseTheOvernightHours() throws Exception {
+        jdbc.update("update locations set visit_metadata=? where id=?", """
+            {"timezone":"Asia/Ho_Chi_Minh","weekly":{"SATURDAY":{"state":"INTERVALS","intervals":[{"start":"18:00","end":"02:00","nextDay":true}]},
+             "SUNDAY":{"state":"CLOSED","intervals":[]}},"exceptions":{},"durationMinutes":null,
+             "hoursEvidence":{"url":"https://example.test/night","verifiedAt":"2026-11-01T00:00:00Z"},"durationEvidence":null}""", near1);
+        stubLegs(3600);
+        var a = candidate(ok(suggest(user, at("23:30", null))), near1).path("arrival");
+        assertEquals("2026-12-20", a.path("date").asText(), "arrival crosses midnight");
+        assertEquals("00:30", a.path("time").asText());
+        assertEquals("OPEN", a.path("availability").asText(), "Saturday's night opening covers early Sunday");
+    }
+
+    @Test
+    void chosenStopsGetATimetableThatStopsWhereAVisitTimeIsMissing() throws Exception {
+        jdbc.update("update locations set visit_metadata=? where id=?", SATURDAY_SPLIT, near1);
+        stubLegs(1800); // half an hour per leg
+        var plan = ok(suggest(user, at("08:00", List.of(near2, near1))));
+        var stops = plan.path("schedule");
+        assertEquals(2, stops.size());
+        assertEquals(near1, stops.get(0).path("locationId").asText(), "route order");
+        assertEquals("08:30", stops.get(0).path("arrival").path("time").asText());
+        assertEquals("OPEN", stops.get(0).path("arrival").path("availability").asText());
+        assertEquals("09:30", stops.get(0).path("leave").path("time").asText(), "60 curated minutes of visit");
+        assertEquals("10:00", stops.get(1).path("arrival").path("time").asText());
+        assertTrue(stops.get(1).path("leave").isNull(), "no visit time → no leave time is guessed");
+        assertTrue(plan.path("destinationArrival").isNull());
+        assertTrue(plan.path("scheduleNote").asText().contains("Điểm gần cuối tuyến"), plan.path("scheduleNote").asText());
+
+        jdbc.update("update locations set visit_metadata=? where id=?", SATURDAY_SPLIT.replace("\"durationMinutes\":60", "\"durationMinutes\":30"), near2);
+        var full = ok(suggest(user, at("08:00", List.of(near1, near2))));
+        assertEquals("10:30", full.path("schedule").get(1).path("leave").path("time").asText());
+        assertEquals("11:00", full.path("destinationArrival").path("time").asText(), "last leg to the return branch");
+        assertTrue(full.path("scheduleNote").isNull());
+
+        var noTime = ok(suggest(user, manual("dn", "hn", List.of(near1))));
+        assertEquals(0, noTime.path("schedule").size());
+        assertTrue(noTime.path("scheduleNote").asText().contains("giờ khởi hành"));
+    }
+
+    @Test
+    void missingFirstVisitTimeLeavesAllLaterScheduleTimesUnknown() throws Exception {
+        var firstMetadata = json.readTree(SATURDAY_SPLIT);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) firstMetadata).putNull("durationMinutes").putNull("durationEvidence");
+        jdbc.update("update locations set visit_metadata=? where id=?", json.writeValueAsString(firstMetadata), near1);
+        jdbc.update("update locations set visit_metadata=? where id=?",
+            SATURDAY_SPLIT.replace("\"durationMinutes\":60", "\"durationMinutes\":30"), near2);
+        stubLegs(1800);
+
+        var plan = ok(suggest(user, at("08:00", List.of(near1, near2))));
+        var stops = plan.path("schedule");
+        assertEquals(List.of(near1, near2), ids(stops), "schedule follows route order");
+        assertEquals("08:30", stops.get(0).path("arrival").path("time").asText());
+        assertEquals("OPEN", stops.get(0).path("arrival").path("availability").asText());
+        assertTrue(stops.get(0).path("leave").isNull(), "missing visit duration leaves departure unknown");
+        assertTrue(stops.get(0).path("visitMinutes").isNull());
+        assertEquals(30, candidate(plan, near2).path("visitMinutes").asInt());
+        assertEquals(30, stops.get(1).path("visitMinutes").asInt(), "known duration remains available");
+        assertTrue(stops.get(1).path("arrival").isNull(), "the previous stop has no known departure time");
+        assertTrue(stops.get(1).path("leave").isNull(), "a known duration cannot recover an unknown arrival");
+        assertTrue(plan.path("destinationArrival").isNull());
+        assertTrue(plan.path("scheduleNote").asText().contains("Điểm gần đầu tuyến"), plan.path("scheduleNote").asText());
+    }
+
+    @Test
+    void bookingModeUsesTheBookedDateAndOnlyADepartureTimeTheCustomerGives() throws Exception {
+        stubLegs(600);
+        String mine = booking("trip-time-" + System.nanoTime(), "demo-user");
+        var body = new LinkedHashMap<String, Object>(); body.put("bookingId", mine);
+        var plain = ok(suggest(user, body));
+        assertTrue(plain.path("departure").isNull(), "a booking keeps a pickup date, not a clock time: none is assumed");
+        assertTrue(plain.path("candidates").get(0).path("arrival").isNull());
+        body.put("departureTime", "07:00");
+        var plan = ok(suggest(user, body));
+        assertEquals("2026-12-20", plan.path("departure").path("date").asText(), "the booked pickup date");
+        assertEquals("07:00", plan.path("departure").path("time").asText());
+        assertEquals("07:10", plan.path("candidates").get(0).path("arrival").path("time").asText());
+        body.put("departureTime", "7h");
+        assertEquals(400, suggest(user, body).getStatus());
+    }
+
     // ------------------------------------------------------------------ helpers
     private Map<String, Object> manual(String pickup, String ret, List<String> stops) {
         var body = new LinkedHashMap<String, Object>();
@@ -288,6 +439,7 @@ class TripRouteHttpTest {
         return json.readTree(r.getContentAsString()).path("token").asText();
     }
     private static List<String> ids(JsonNode candidates) { var out = new ArrayList<String>(); candidates.forEach(c -> out.add(c.path("locationId").asText())); return out; }
+    private static List<String> fieldNames(JsonNode node) { var out = new ArrayList<String>(); node.fieldNames().forEachRemaining(out::add); return out; }
     private static List<String> texts(JsonNode array) { var out = new ArrayList<String>(); array.forEach(c -> out.add(c.asText())); return out; }
     private static String param(String url, String name) {
         for (String part : url.substring(url.indexOf('?') + 1).split("&")) {
