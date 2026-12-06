@@ -158,10 +158,12 @@ public final class CriteriaResolver {
     private static final String PERSON = "(?:toi|minh|em|anh|chi|tui|m|t)";
     /** "Đơn của tôi … đã duyệt chưa", "kiểm tra giúp đơn": a lookup of the customer's own booking (P1-M1.6). */
     private static final java.util.regex.Pattern OWN_BOOKING_LOOKUP = java.util.regex.Pattern.compile(
-        "(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?\\s+(?:cua\\s+)?" + PERSON + "\\b(?:\\s+\\S+){0,6}?\\s+"
+        "(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?(?:\\s+(?:so|ma|kd|[a-z]{0,4}\\d\\w*)){0,3}\\s+(?:cua\\s+)?" + PERSON + "\\b(?:\\s+\\S+){0,6}?\\s+"
         + "(?:trang thai|duyet|xac nhan|toi dau|dau roi|sao roi|the nao roi|ra sao roi|nhu nao roi|xong chua)\\b"
         + "|\\b(?:kiem tra|check|tra cuu|xem lai|xem giup|xem ho|xem dum|xem gium)\\b(?:\\s+\\S+){0,4}?\\s+(?<!hoa )don\\b"
-        + "(?!\\s+(?:gian|vi|le)\\b)");
+        + "(?!\\s+(?:gian|vi|le)\\b)"
+        // N1: "cần biết chính xác giờ nhận xe trong đơn đó".
+        + "|\\bbiet\\b(?:\\s+(?!(?:cach|lam|the)\\b)\\S+){0,8}?\\s+(?:trong|tren|cua)\\s+don\\s+(?:do|nay|(?:cua\\s+)?" + PERSON + ")\\b");
     /** A rules question about one's booking ("đơn của tôi … hủy có mất phí không") still goes to the knowledge. */
     private static final java.util.regex.Pattern POLICY_QUESTION = java.util.regex.Pattern.compile(
         "\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b|\\bco\\s+duoc\\b|\\bbao lau\\b|\\bbao nhieu\\b|\\bmat\\s+(?:phi|tien|coc)\\b"
@@ -174,7 +176,11 @@ public final class CriteriaResolver {
         + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)"
         // P1-M1.7: the helper word closes a longer request ("đổi ngày nhận trong đơn … sang thứ bảy giúp nhé").
         + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,10}?\\s+(?:giup|dum|gium|ho)"
-        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*$");
+        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*$"
+        // N1: a booking named right after the verb, "hủy đơn thuê xe của mình giúp với, mình bận", "chuyển đơn sang Hà Nội
+        // hộ được không", "gia hạn đơn … giúp mình". "Chuyển" counts only before "đơn": folded it is also "chuyến".
+        + "|\\b(?:huy|sua|doi|chuyen|gia han)\\s+(?:cai\\s+)?don\\b(?:\\s+(?!(?:thi|ai|nhan vien|roi|xong)\\b)\\S+){0,8}?\\s+"
+        + "(?:giup|dum|gium|ho)(?=\\s+(?:" + PERSON + "|cai|luon|nhe|nha|voi|duoc|dc)\\b|$)");
     private static final java.util.regex.Pattern OWN_BOOKING = java.util.regex.Pattern.compile(
         "\\b(?:don|xe|chuyen)\\b(?:\\s+\\S+){0,3}\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,3}\\s+(?:da\\s+)?(?:dat|thue)\\b|\\b(?:don|xe)\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,4}\\s+(?:duyet|huy|trang thai|xac nhan|dau roi|toi dau)\\b|\\bdon(?:\\s+thue)?\\s+(?:cua\\s+)?(?:toi|minh)\\b");
 
@@ -191,9 +197,9 @@ public final class CriteriaResolver {
      * (folded "đừng" is "dừng") changes a criterion and is not one.
      */
     private static final java.util.regex.Pattern STOP_SEARCH = java.util.regex.Pattern.compile(
-        "\\b(?:khong|ko|chang)\\s+(?:can|muon|thue|lay|dat)\\s+" + VEHICLE
+        "\\b(?:khong|ko|chang|chua)\\s+(?:(?:can|muon)\\s+(?:tim|xem|thue)|can|muon|thue|lay|dat|xem)\\s+" + VEHICLE
         + "(?:\\s+(?:ngay|vao|hom|luc|dip)\\b(?:\\s+\\S+){0,4}?)?\\s+nua\\b"
-        + "|\\b(?:khong|ko|chang)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
+        + "|\\b(?:khong|ko|chang|chua)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
         + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho|toi|minh|em|anh|chi))*$"
         + "|\\bkhoi\\s+tim\\b");
     /** CHAT-ROUTING K4-L6 (Q1): the customer asks how something is done, not for it to be done for them. */
@@ -326,6 +332,14 @@ public final class CriteriaResolver {
     public static boolean asksAboutOwnBooking(String text) {
         String words = StatedCriteria.words(text);
         return OWN_BOOKING.matcher(words).find() || OWN_BOOKING_LOOKUP.matcher(words).find();
+    }
+
+    private static final java.util.regex.Pattern BOOKING_WORDS = java.util.regex.Pattern.compile(
+        "\\bdon\\b|\\b(?:da|vua|moi)\\s+(?:dat|thue)\\b|\\b" + PERSON + "\\s+(?:dat|thue)\\b|\\bxe\\s+(?:cua\\s+)?" + PERSON + "\\b|\\bcua\\s+" + PERSON + "\\b|\\bda\\b(?:\\s+\\S+){1,6}\\s+chua\\b");
+
+    /** N1: the message has words that may speak of a booking the customer made ("đơn", "mình đặt", "cọc của tôi", "đã … chưa"). */
+    public static boolean mayMeanOwnBooking(String text) {
+        return asksAboutOwnBooking(text) || BOOKING_WORDS.matcher(StatedCriteria.words(text)).find();
     }
 
     /**

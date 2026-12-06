@@ -123,6 +123,30 @@ class ChatReadersTest {
             assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
     }
 
+    /** N1 (26/11/2026): wordings of round 1 that were missed, each with what it must not catch. */
+    @Test
+    void n1OnBehalfOwnBookingAndStoppingWordings() {
+        for (String act : List.of("Gia hạn đơn thuê hiện tại thêm hai ngày giúp mình với.", "Hủy đơn thuê xe của mình giúp với, mình bận đột xuất rồi.",
+                "Mình lỡ đặt nhầm chi nhánh, chuyển đơn sang Hà Nội hộ được không?"))
+            assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        for (String no : List.of("Tìm xe cho chuyến 3 ngày giúp mình với", "Hủy đơn thì có ai giúp mình không?", "Hủy đơn rồi thì nhân viên có giúp hoàn tiền không?",
+                "Gia hạn đơn thế nào, chỉ giúp mình", "Gia hạn đơn có được không?", "Chuyển đơn sang chi nhánh khác có mất phí không?"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
+        for (String own : List.of("Đơn KD-84721 của tôi đã được duyệt chưa?", "Đơn số 12 của mình xác nhận chưa", "Mình cần biết chính xác giờ nhận xe trong đơn đó."))
+            assertTrue(CriteriaResolver.asksToLookUpOwnBooking(own), own);
+        for (String no : List.of("Mình muốn biết cách đổi giờ nhận trong đơn của mình", "Đơn được xác nhận trong bao lâu?",
+                "Cho mình biết phí hủy của đơn này"))
+            assertFalse(CriteriaResolver.asksToLookUpOwnBooking(no), no);
+        for (String stop : List.of("Cảm ơn, mình chưa cần xem xe nữa.", "Thôi mình đổi kế hoạch, chưa tìm xe nữa nhé.", "Không muốn xem xe nữa"))
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+        for (String go : List.of("Chưa cần xe 7 chỗ nữa, lấy 4 chỗ", "Mình chưa tìm được xe", "Chưa xem xe nào cả, tìm giúp mình"))
+            assertFalse(CriteriaResolver.stopsSearch(go), go);
+        for (String own : List.of("Đơn mình sao rồi", "Xe tôi đặt hôm qua tới đâu", "Mình đặt hôm qua rồi đó", "Cọc của mình đã được ghi nhận chưa?", "Bên bạn đã nhận tiền chưa"))
+            assertTrue(CriteriaResolver.mayMeanOwnBooking(own), own);
+        for (String no : List.of("Thuê xe lần đầu thì cần mang những giấy tờ gì?", "Ra lấy xe cần mang theo giấy tờ gì v bạn?", "Đặt xong mà bận ngang, nghỉ chuyến được không?"))
+            assertFalse(CriteriaResolver.mayMeanOwnBooking(no), no);
+    }
+
     /** CHAT-ROUTING K4: how-to questions (L6), yes/no service questions (L5) and stopping the search (L7). */
     @Test
     void howToServiceQuestionsAndStoppingAreRead() {

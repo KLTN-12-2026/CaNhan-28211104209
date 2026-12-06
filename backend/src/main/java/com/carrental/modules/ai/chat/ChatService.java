@@ -85,7 +85,9 @@ public class ChatService {
         /** M4: the model gave no source, but retrieval points clearly at one entry; that entry's approved text. */
         CLEAR_MATCH,
         /** M4: the model refused a question that retrieval relates to an entry; "no information" with suggestions. */
-        REFUSAL_NOT_KEPT
+        REFUSAL_NOT_KEPT,
+        /** N1: the model refused to look up a booking for a question that speaks of none. */
+        NOT_OWN_BOOKING
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -604,7 +606,7 @@ public class ChatService {
             case "OUT_OF_SCOPE" -> {
                 String approved = approvedRefusal(reply);
                 boolean general = approved == null || approved.equals(refusal("K-G01"));
-                if (general && inDomain(message)) {
+                if (general && !injection && inDomain(message)) {
                     // A rental question the knowledge does not cover is not off-topic: say we have no information.
                     guards.add(Guard.OUT_OF_SCOPE_IN_DOMAIN);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
@@ -619,6 +621,13 @@ public class ChatService {
                     // CHAT-ROUTING L14 (live, after a search): "giải thích cách hủy đơn giúp mình với" asks how, it does not
                     // ask to look at a booking; the backend's own look-up rule ran before the model and did not match.
                     guards.add(Guard.HOW_TO_NOT_OWN_BOOKING);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G03").equals(approved) && !injection && inDomain(message)
+                        && !CriteriaResolver.mayMeanOwnBooking(message)) {
+                    // N1: "cần mang những giấy tờ gì?" does not speak of a booking; the model's "I cannot see your booking"
+                    // does not stand, and the closest entries are offered.
+                    guards.add(Guard.NOT_OWN_BOOKING);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
                 if (approved == null) {
