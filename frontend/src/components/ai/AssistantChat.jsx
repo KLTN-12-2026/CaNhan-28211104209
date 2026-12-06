@@ -21,7 +21,9 @@ function tripSuffix(criteria) {
 
 function cardReasons(card, criteria) {
   const reasons = [];
-  if (Number.isInteger(criteria?.passengers)) reasons.push(`Đủ chỗ cho ${criteria.passengers} người`);
+  if (card.reasonCodes.includes('MODEL_MATCH')) reasons.push('Đúng mẫu bạn hỏi');
+  if (card.reasonCodes.includes('GROUP_OPTION')) reasons.push(`Một xe trong phương án thuê nhiều xe · ${card.seats} chỗ`);
+  else if (Number.isInteger(criteria?.passengers) && card.seats >= criteria.passengers) reasons.push(`Đủ chỗ cho ${criteria.passengers} người`);
   if (card.reasonCodes.includes('WITHIN_TOTAL_BUDGET')) reasons.push('Trong tổng ngân sách');
   if (card.reasonCodes.includes('WITHIN_DAILY_BUDGET')) reasons.push('Trong ngân sách mỗi ngày');
   if (card.reasonCodes.includes('TRANSMISSION_MATCH')) reasons.push('Khớp hộp số ưu tiên');

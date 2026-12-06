@@ -6,13 +6,15 @@ const INTENTS = ['ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CL
 const KNOWLEDGE_ID = /^K-[A-H]\d{2}$/;
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const FIELDS = ['pickupDate', 'returnDate', 'pickupBranchId', 'returnBranchId', 'passengers', 'budgetVndTotal', 'transmission', 'budgetPeriod'];
+/** The vehicle model asked for, named by the backend; carried back like the other criteria, never a missing field. */
+const MODEL = /^[\p{L}\p{N} .-]{2,60}$/u;
 const REQUIRED = ['pickupDate', 'returnDate', 'pickupBranchId'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Search criteria the client will store and send back: known fields only, each null or of the right shape. */
 export function validCriteria(c) {
   if (c === null) return true;
-  if (typeof c !== 'object' || Array.isArray(c) || Object.keys(c).some(k => !FIELDS.includes(k) && k !== 'askedField')) return false;
+  if (typeof c !== 'object' || Array.isArray(c) || Object.keys(c).some(k => !FIELDS.includes(k) && k !== 'askedField' && k !== 'vehicleModel')) return false;
   const nullOr = (v, ok) => v === null || v === undefined || ok(v);
   return nullOr(c.pickupDate, v => typeof v === 'string' && ISO_DATE.test(v))
     && nullOr(c.returnDate, v => typeof v === 'string' && ISO_DATE.test(v))
@@ -22,7 +24,8 @@ export function validCriteria(c) {
     && nullOr(c.budgetVndTotal, count)
     && nullOr(c.budgetPeriod, v => v === 'TOTAL' || v === 'DAILY')
     && nullOr(c.transmission, v => v === 'AUTO' || v === 'MANUAL')
-    && nullOr(c.askedField, v => REQUIRED.includes(v));
+    && nullOr(c.askedField, v => REQUIRED.includes(v))
+    && nullOr(c.vehicleModel, v => typeof v === 'string' && MODEL.test(v));
 }
 
 /** One chat turn. The history and search criteria live only in the browser and are sent back each turn. */

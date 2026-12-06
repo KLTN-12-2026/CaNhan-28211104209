@@ -143,7 +143,28 @@ public final class CriteriaResolver {
         }
         return found.size() == 1 ? found.iterator().next() : null;
     }
-    private static final java.util.regex.Pattern COUPLE = java.util.regex.Pattern.compile(
+    /**
+     * RT-CHAT-MODEL-SEATS: a party or seat count above what one search may hold (10–60, "nhóm 12 người", "xe 16 chỗ"),
+     * read only to tell the customer how many cars it takes; it is never a search criterion. Null when there is none,
+     * several, or a smaller one.
+     */
+    public static Integer statedLargeGroup(String text) {
+        String words = StatedCriteria.words(text);
+        String t = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC).toLowerCase(java.util.Locale.ROOT);
+        var found = new java.util.LinkedHashSet<Integer>();
+        var people = LARGE_PEOPLE.matcher(words);
+        while (people.find()) found.add(Integer.parseInt(people.group(1)));
+        var seats = LARGE_SEATS.matcher(t);
+        while (seats.find()) if (!NO_SEATS_BEFORE.matcher(t.substring(0, seats.start())).find()) found.add(Integer.parseInt(seats.group(1)));
+        if (found.size() != 1) return null;
+        int n = found.iterator().next();
+        return n >= 10 && n <= 60 ? n : null;
+    }
+    private static final java.util.regex.Pattern LARGE_PEOPLE = java.util.regex.Pattern.compile(
+        "(?<![0-9])([0-9]{2})\\s*(?:nguoi|khach|thanh vien)\\b(?!\\s+(?:ban|khac|nua|lai|quen|than)\\b)");
+    private static final java.util.regex.Pattern LARGE_SEATS = java.util.regex.Pattern.compile(
+        "(?<![\\p{L}\\p{N}])([0-9]{2})\\s*chỗ(?![\\p{L}])(?!\\s+(?:đậu|đỗ|để|nghỉ))");
+    private static final java.util.regex.Pattern COUPLE =java.util.regex.Pattern.compile(
         "\\b(?:2|hai)\\s+vo chong\\b(?!(?:\\s+\\S+){0,3}?\\s+(?:va|voi|them|kem|con|be|chau|cung\\s+(?:bo|me|ong|ba|ban|con|be|chau|gia|anh|chi|em|[0-9]+|hai|bon))\\b)");
     private static final java.util.regex.Pattern ALONE = java.util.regex.Pattern.compile(
         "\\b(?:mot|1)\\s+minh\\b");

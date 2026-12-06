@@ -59,6 +59,14 @@ public class RecommendationService {
 
     /** Chat has optional people/budget; the standalone recommendation contract stays unchanged. */
     public Response recommendChat(Actor actor, Request request, boolean dailyBudget) {
+        return recommendChat(actor, request, dailyBudget, null);
+    }
+
+    /**
+     * RT-CHAT-MODEL-SEATS: as above, with the catalog model the customer asked for placed first before the results are
+     * cut to twenty, so a free car of that model is never dropped for cheaper ones.
+     */
+    public Response recommendChat(Actor actor, Request request, boolean dailyBudget, String preferredModel) {
         requireChat(actor);
         var c = request.criteria();
         VehicleSearchService.Result available;
@@ -72,7 +80,8 @@ public class RecommendationService {
         var seats = available.items().stream().filter(i -> c.passengers() == null || i.vehicle().seats() >= c.passengers()).toList();
         var matching = seats.stream().filter(i -> c.budgetVndTotal() == null
             || (dailyBudget ? i.vehicle().dailyPrice() : i.rentalTotal()) <= c.budgetVndTotal())
-            .sorted(Comparator.<VehicleSearchService.Item>comparingLong(i -> c.budgetVndTotal() == null
+            .sorted(Comparator.<VehicleSearchService.Item>comparingInt(i -> i.vehicle().name().equals(preferredModel) ? 0 : 1)
+                .thenComparingLong(i -> c.budgetVndTotal() == null
                 ? i.rentalTotal() : -(dailyBudget ? i.vehicle().dailyPrice() : i.rentalTotal()))
                 .thenComparing(i -> c.preferences() != null && c.preferences().transmission() != null
                     && !c.preferences().transmission().equals(i.vehicle().transmission()))
@@ -110,6 +119,37 @@ public class RecommendationService {
             .forEach(v -> distinct.putIfAbsent(v.name() + "\u0000" + v.dailyPrice(),
                 new CatalogPrice(v.id(), v.name(), v.seats(), v.transmission(), v.dailyPrice(), daily ? 1 : budget / v.dailyPrice())));
         return distinct.values().stream().limit(3).toList();
+    }
+
+    /** RT-CHAT-MODEL-SEATS: an active catalog vehicle as the chat may name it (public facts only). */
+    public record CatalogModel(String vehicleId, String name, String categoryId, int seats, String transmission,
+                               long dailyPrice) {}
+
+    /** The active catalog as chat models, for reading a model name in a message; no calendar is checked. */
+    public static List<CatalogModel> catalogModels(List<com.carrental.modules.vehicle.service.VehicleService.View> active) {
+        return active.stream()
+            .map(v -> new CatalogModel(v.id(), v.name(), v.categoryId(), v.seats(), v.transmission(), v.dailyPrice()))
+            .sorted(Comparator.comparing(CatalogModel::vehicleId)).toList();
+    }
+
+    /**
+     * RT-CHAT-MODEL-SEATS: every vehicle free for the trip, whatever the party size and budget, most seats first, then the
+     * lowest rental. Used to say which cars a group larger than one car could take. A closed route gives none.
+     */
+    public List<Item> chatAvailable(Actor actor, Request request) {
+        requireChat(actor);
+        var c = request.criteria();
+        try {
+            return chatSearch(c, c.pickupBranchId(), c.returnBranchId(), 0).items().stream()
+                .sorted(Comparator.<VehicleSearchService.Item>comparingInt(i -> -i.vehicle().seats())
+                    .thenComparingLong(VehicleSearchService.Item::rentalTotal).thenComparing(i -> i.vehicle().id()))
+                .map(i -> new Item(i.vehicle().id(), i.vehicle().name(), i.vehicle().seats(), i.vehicle().transmission(),
+                    i.rentalDays(), i.rentalTotal(), i.oneWayFee(), i.total(), 0, List.of()))
+                .toList();
+        } catch (DomainException e) {
+            if (!e.getMessage().startsWith("Tuyến nhận/trả")) throw e;
+            return List.of();
+        }
     }
 
     private void requireChat(Actor actor) {

@@ -225,7 +225,36 @@ class AiChatSearchHttpTest {
         jdbc.update("update vehicles set current_branch_id='dn' where id='v1'");
         var small = searchWithWrongModelLabel(", 9 người");
         assertEquals(0, small.path("cards").size());
-        assertTrue(small.path("reply").asText().startsWith("Xe trống không đủ chỗ cho 9 người."));
+        // RT-CHAT-MODEL-SEATS (B): the free cars together seat fewer than the group, so no plan is offered.
+        assertTrue(small.path("reply").asText().startsWith("Không có xe nào đủ chỗ cho cả nhóm 9 người trong một xe. Các xe "
+            + "còn trống cho chuyến này có tổng 5 chỗ, chưa đủ cho cả nhóm."), small.toString());
+    }
+
+    /** RT-CHAT-MODEL-SEATS: grounded in the database, a group too large for one car is shown the free cars that seat it. */
+    @Test void aGroupLargerThanOneCarGetsATwoCarPlanFromFreeCars() throws Exception {
+        jdbc.update("update vehicles set current_branch_id='hn'");
+        jdbc.update("update vehicles set current_branch_id='dn' where id in ('v1','v2')");
+        var group = searchWithWrongModelLabel(", 9 người");
+        String reply = group.path("reply").asText();
+        assertTrue(reply.startsWith("Không có xe nào đủ chỗ cho cả nhóm 9 người trong một xe. Nhóm có thể thuê 2 xe còn trống: "
+            + "Mitsubishi Xpander (7 chỗ), Toyota Vios (5 chỗ). Mỗi xe do một người trong nhóm tự đặt bằng tài khoản"), group.toString());
+        assertEquals(2, group.path("cards").size());
+        assertEquals("v2", group.path("cards").get(0).path("vehicleId").asText());
+        for (var card : group.path("cards")) {
+            assertTrue(card.path("reasonCodes").toString().contains("GROUP_OPTION"), card.toString());
+            assertEquals(card.path("rentalTotal").asLong() + card.path("oneWayFee").asLong(), card.path("total").asLong());
+        }
+        assertEquals(9, group.path("criteria").path("passengers").asInt());
+    }
+
+    /** RT-CHAT-MODEL-SEATS (A): the model asked for comes first from the database search, and is carried in criteria. */
+    @Test void theModelAskedForComesFirstFromTheDatabaseSearch() throws Exception {
+        jdbc.update("update vehicles set current_branch_id='dn'");
+        var found = searchWithWrongModelLabel(", muốn thuê Xpander");
+        assertEquals("v2", found.path("cards").get(0).path("vehicleId").asText(), found.toString());
+        assertTrue(found.path("cards").get(0).path("reasonCodes").toString().contains("MODEL_MATCH"));
+        assertTrue(found.path("reply").asText().startsWith("Mẫu Mitsubishi Xpander còn trống cho chuyến này."), found.toString());
+        assertEquals("Mitsubishi Xpander", found.path("criteria").path("vehicleModel").asText());
     }
 
     @Test void ts7ClosedRouteProvidesCheckedSameBranchAlternative() throws Exception {
