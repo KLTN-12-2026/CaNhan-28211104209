@@ -86,6 +86,11 @@ class AiChatHttpTest {
 
     ResponseEntity<JsonNode> ask(String accountId, String message) { return chat(accountId, Map.of("message", message)); }
 
+    ResponseEntity<JsonNode> gaps(String accountId) {
+        var headers = new AssistantReviewQuoteFlowSupport(http, jdbc, tokens, accounts).headers(accountId);
+        return http.exchange("/api/v1/admin/ai/chat-gaps", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+    }
+
     int remaining() {
         var headers = new AssistantReviewQuoteFlowSupport(http, jdbc, tokens, accounts).headers("demo-user");
         return http.exchange("/api/v1/ai/quota", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class)
@@ -126,6 +131,9 @@ class AiChatHttpTest {
         assertEquals(0, PROVIDER_REQUESTS.size());
         assertEquals(6, injection.getBody().path("quota").path("remaining").asInt());
 
+        // L5: counts are read before and after the L2/L4 requests below; only the differences are asserted.
+        var gapsBefore = gaps("demo-admin");
+        assertEquals(200, gapsBefore.getStatusCode().value());
         // L2: a greeting is guided and a suggestion is answered from the approved entry; neither calls the model or costs.
         var hello = ask("demo-user", "Xin chào");
         assertEquals(200, hello.getStatusCode().value());
@@ -151,6 +159,24 @@ class AiChatHttpTest {
         assertEquals("Xe có bảo hiểm không?", several.getBody().path("followUps").get(0).path("title").asText());
         assertEquals(0, chosen.getBody().path("followUps").size());
         assertEquals(400, ask("demo-user", "Hủy đơn thế nào? Gọi mình 0901234567 nhé?").getStatusCode().value());
+        // L5: greeting, "Hủy đơn?", the chosen K-B07 and the two-question message; the refused (400) one is not counted.
+        var gapsAfter = gaps("demo-admin");
+        var today = gapsAfter.getBody().path("days").get(0);
+        assertEquals("2026-11-11", today.path("date").asText(), "Vietnam day of the fixed clock");
+        var before = gapsBefore.getBody().path("days").size() == 0 ? null : gapsBefore.getBody().path("days").get(0);
+        for (var expected : Map.of("questions", 4, "askedBack", 3, "askedBackNoMainIdea", 1, "askedBackAmbiguous", 2,
+                "chosen", 1, "multiQuestion", 1, "answered", 0, "noInformation", 0, "outOfScope", 0).entrySet())
+            assertEquals((before == null ? 0 : before.path(expected.getKey()).asInt()) + expected.getValue(),
+                today.path(expected.getKey()).asInt(), expected.getKey());
+        assertEquals(Set.of("date", "questions", "answered", "chosen", "noInformation", "outOfScope", "askedBack",
+            "askedBackNoMainIdea", "askedBackAmbiguous", "multiQuestion", "suggestedEntries"), fields(today));
+        assertEquals(Set.of("since", "days"), fields(gapsAfter.getBody()));
+        for (String content : List.of("Xin chào", "Hủy đơn", "demo-user", "0901234567", "Renter"))
+            assertFalse(gapsAfter.getBody().toString().contains(content), "no question text or account: " + content);
+        assertEquals(403, gaps("demo-user").getStatusCode().value());
+        assertEquals(403, gaps("demo-staff-dn").getStatusCode().value());
+        assertEquals(401, http.exchange("/api/v1/admin/ai/chat-gaps", HttpMethod.GET, HttpEntity.EMPTY, JsonNode.class)
+            .getStatusCode().value());
         assertEquals(0, PROVIDER_REQUESTS.size());
         assertEquals(6, chosen.getBody().path("quota").path("remaining").asInt());
 

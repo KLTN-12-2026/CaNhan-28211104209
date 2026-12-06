@@ -145,6 +145,8 @@ public class ChatService {
     private final AiDailyQuota quota;
     private final ChatVehicleSearch search;
     private final ChatTimings timings;
+    /** L5: per-day outcome counts, no content. */
+    private final ChatGaps gaps;
     /** Word runs of the system instructions that never occur in approved text: seeing one in a reply is a leak. */
     private final Set<String> instructionRuns;
     static final int LEAK_RUN = 8;
@@ -154,11 +156,18 @@ public class ChatService {
         this(knowledge, retriever, builder, model, quota, search, new ChatTimings());
     }
 
-    @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
                        ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings) {
+        this(knowledge, retriever, builder, model, quota, search, timings, new ChatGaps(java.time.Clock.systemUTC()));
+    }
+
+    @Autowired
+    public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
+                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ChatTimings timings, ChatGaps gaps) {
         this.timings = timings;
+        this.gaps = Objects.requireNonNull(gaps);
         this.knowledge = knowledge;
         this.retriever = retriever;
         this.builder = builder;
@@ -240,6 +249,7 @@ public class ChatService {
             var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
                 .withFollowUps(followUps);
             timings.add(clock.finish(answer.intent(), 200));
+            gaps.record(answer, knowledge.fallbackReply());
             return answer;
         } catch (DomainException e) {
             timings.add(clock.finish(null, e.status.value()));

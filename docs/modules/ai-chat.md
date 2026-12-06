@@ -65,3 +65,18 @@ Theo [hạn mức hằng ngày](ai-assistant.md#hạn-mức-câu-hỏi-ai-mỗi-
 ## Đo thời gian
 
 Mỗi câu chat ghi một dòng log `ai_chat_timing`: kết quả (`intent` hoặc mã lỗi), có gọi model hay backend tự trả lời, thời gian truy xuất, đọc danh mục chi nhánh (một lần mỗi câu), gọi model, tìm xe và tổng; kèm số liệu Ollama trả về nếu có (thời gian nạp model, số token và thời gian đọc prompt, sinh câu trả lời). Dòng log chỉ có thời lượng và số đếm, không có câu hỏi, câu trả lời, tiêu chí hay tài khoản. Bản chạy đánh giá live ghi các số này vào từng lượt và `scripts/ai/evaluation/chat_timing_summary.py` tóm tắt p50/p95 theo loại câu, tách lượt model đang nạp (cold).
+
+## Thống kê câu chưa trả lời được (Admin)
+
+`GET /api/v1/admin/ai/chat-gaps` (chỉ ADMIN; USER/STAFF 403, chưa đăng nhập 401) trả số đếm theo ngày Việt Nam, mới nhất trước:
+
+```json
+{ "since": "2026-11-16T01:00:00Z",
+  "days": [{ "date": "2026-11-16", "questions": 12, "answered": 7, "chosen": 1, "noInformation": 2, "outOfScope": 1,
+             "askedBack": 1, "askedBackNoMainIdea": 1, "askedBackAmbiguous": 0, "multiQuestion": 1,
+             "suggestedEntries": { "K-D03": 2, "K-D06": 1 } }] }
+```
+
+- Mỗi câu trả lời thành công (HTTP 200) tính vào `questions` và đúng một nhóm: `answered` (có nguồn, tìm xe, hỏi thiếu tiêu chí), `chosen` (bấm gợi ý/câu còn lại), `noInformation` (câu “chưa có thông tin”), `outOfScope` (câu từ chối), `askedBack` (hỏi lại; tách lời chào/không ý chính và câu mơ hồ). `multiQuestion` đếm tin nhắn có nhiều câu hỏi. `suggestedEntries` đếm số lần mỗi mục kiến thức được gợi ý kèm câu “chưa có thông tin” — gợi ý mục nào cần thêm câu hỏi mẫu.
+- Câu bị từ chối nhập (400), hết lượt, provider bận/lỗi, quá thời gian không được tính.
+- Chỉ lưu số đếm và ID mục kiến thức; **không lưu câu hỏi, câu trả lời, tài khoản hay thời điểm từng câu**. Giữ trong bộ nhớ 7 ngày gần nhất, không ghi DB; khởi động lại backend thì đếm lại từ 0 (`since` là thời điểm bắt đầu đếm). Chưa có màn hình Admin cho số liệu này.
