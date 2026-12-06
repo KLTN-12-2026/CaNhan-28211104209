@@ -1,8 +1,8 @@
 import { NavLink } from "react-router-dom";
 
-export default function Sidebar({ items, title }) {
+export default function Sidebar({ items, title, className = "" }) {
   return (
-    <aside className="w-full shrink-0 border-b border-slate-200 bg-slate-900 text-slate-200 lg:min-h-full lg:w-64 lg:border-b-0 lg:border-r lg:border-slate-800">
+    <aside className={`w-full shrink-0 border-b border-slate-200 bg-slate-900 text-slate-200 lg:min-h-full lg:w-64 lg:border-b-0 lg:border-r lg:border-slate-800 ${className}`.trim()}>
       <div className="px-4 py-4">
         <p className="text-xs font-semibold uppercase tracking-wider text-teal-300">
           {title}
