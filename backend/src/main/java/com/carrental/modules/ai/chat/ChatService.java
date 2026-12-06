@@ -79,7 +79,9 @@ public class ChatService {
         /** P1-M1.6: asked to look up the customer's own booking; approved refusal, without the model. */
         OWN_BOOKING_REFUSED,
         /** P4-M4.4-F3: the model refused or had no information, but the backend reads a vehicle search; searched. */
-        SEARCH_BY_BACKEND
+        SEARCH_BY_BACKEND,
+        /** M3: the message is an approved question word for word and the model did not cite its entry; that entry's text. */
+        APPROVED_QUESTION
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -177,6 +179,8 @@ public class ChatService {
     private final ChatGaps gaps;
     /** Word runs of the system instructions that never occur in approved text: seeing one in a reply is a leak. */
     private final Set<String> instructionRuns;
+    /** M3: approved question (folded words) → its entry ID, for questions that belong to exactly one ANSWER entry. */
+    private final Map<String, String> approvedQuestions;
     static final int LEAK_RUN = 8;
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
@@ -206,6 +210,27 @@ public class ChatService {
         runs.removeAll(runs(knowledge.fallbackReply()));
         for (var e : knowledge.entries()) runs.removeAll(runs(e.answer()));
         this.instructionRuns = Set.copyOf(runs);
+        this.approvedQuestions = approvedQuestions(knowledge.entries());
+    }
+
+    /** A question listed under two entries names neither, so it is left to the model. */
+    static Map<String, String> approvedQuestions(Collection<KnowledgeBase.Entry> entries) {
+        var owners = new HashMap<String, Set<String>>();
+        for (var e : entries) {
+            if (e.kind() != KnowledgeBase.Kind.ANSWER) continue;
+            for (String q : e.questions()) owners.computeIfAbsent(questionKey(q), k -> new HashSet<>()).add(e.id());
+        }
+        var out = new HashMap<String, String>();
+        owners.forEach((q, ids) -> {
+            if (!q.isEmpty() && ids.size() == 1) out.put(q, ids.iterator().next());
+        });
+        return Map.copyOf(out);
+    }
+
+    /** Words only, accents kept: "đừng" and "dùng" must not become the same question. */
+    static String questionKey(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC).toLowerCase(Locale.ROOT)
+            .replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
     }
 
     /** Consecutive {@link #LEAK_RUN}-word sequences of the folded text. */
@@ -460,6 +485,13 @@ public class ChatService {
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
                           List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
         var checked = check(drafted, prompt, message, injection, guards);
+        String approved = injection ? null : approvedQuestions.get(questionKey(message));
+        if (approved != null && !checked.citations().contains(approved)) {
+            // M3 (25/11/2026): "Có phải đặt cọc không?" is an approved question, so its entry is the answer whatever the
+            // smaller model made of it. The model call and the allowance are unchanged.
+            guards.add(Guard.APPROVED_QUESTION);
+            return done("ANSWER", approvedText(List.of(approved)), List.of(approved), guards);
+        }
         boolean unanswered = checked.citations().isEmpty()
             && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()));
         // L13 (live): the model also gives the on-behalf refusal to "Đổi ngày nhận sang 02/12/2026 nhé"; the backend's own

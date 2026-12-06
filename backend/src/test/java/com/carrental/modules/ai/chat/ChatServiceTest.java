@@ -153,14 +153,14 @@ class ChatServiceTest {
     @Test
     void anAnswerWithoutCitationIsReplacedUnlessItIsTheApprovedFallback() throws Exception {
         model("ANSWER", "KDrive cho thuê xe giá rẻ nhất thị trường.");
-        var a = ask("Có giao xe tận nhà không?");
+        var a = ask("Có giao xe tận nhà mình không?");
         assertEquals(KB.fallbackReply(), a.reply());
         // L2: "no information" now also offers the closest entries (K-H07 covers home delivery).
         assertEquals(List.of(Guard.UNGROUNDED_ANSWER, Guard.SUGGESTIONS_OFFERED), a.guards());
         assertEquals("K-H07", a.options().get(0).id());
 
         model("ANSWER", KB.fallbackReply());
-        var honest = ask("Có giao xe tận nhà không?");
+        var honest = ask("Có giao xe tận nhà mình không?");
         assertEquals(KB.fallbackReply(), honest.reply());
         assertEquals(List.of(Guard.SUGGESTIONS_OFFERED), honest.guards(), "the honest fallback gets suggestions too");
     }
