@@ -131,7 +131,7 @@ public final class CriteriaResolver {
 
     /** "Tìm/gợi ý/chọn … xe", "xe nào phù hợp": always a request to find a vehicle. */
     private static final java.util.regex.Pattern FIND_REQUEST = java.util.regex.Pattern.compile(
-        "\\b(?:tim|goi y|kiem|chon)\\b(?:\\s+\\S+){0,4}\\s+xe\\b|\\bxe\\s+(?:nao|gi)\\s+(?:phu hop|hop|re|tot)\\b");
+        "\\b(?:tim|goi y|kiem(?!\\s+tra\\b)|chon)\\b(?:\\s+\\S+){0,4}\\s+xe\\b|\\bxe\\s+(?:nao|gi)\\s+(?:phu hop|hop|re|tot)\\b");
     /** "Thuê … xe": a request to find a vehicle unless the message asks how renting works (P1-M1.6, C5.2-F5). */
     private static final java.util.regex.Pattern RENT_REQUEST = java.util.regex.Pattern.compile(
         "\\bthue\\b(?:\\s+\\S+){0,4}\\s+xe\\b");
@@ -139,7 +139,9 @@ public final class CriteriaResolver {
     private static final java.util.regex.Pattern RULES_QUESTION = java.util.regex.Pattern.compile(
         "\\bcan\\s+(?:gi|nhung gi|lam gi|giay to|nhung buoc|buoc)\\b|\\b(?:nhung|cac|may)\\s+buoc\\b|\\bbuoc nao\\b"
         + "|\\b(?:thu tuc|giay to|quy trinh|dieu kien)\\b|\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b|\\bco\\s+(?:duoc|can)\\b"
-        + "|\\b(?:nhu\\s+)?the nao\\b|\\bra sao\\b|\\bnhu nao\\b|\\blam sao\\b|\\bbao nhieu tuoi\\b");
+        + "|\\b(?:nhu\\s+)?the nao\\b|\\bra sao\\b|\\bnhu nao\\b|\\blam sao\\b|\\bbao nhieu tuoi\\b"
+        // P1-M1.7: "cần đặt cọc không", "có thể … không", "… thì sao".
+        + "|\\bcan(?:\\s+\\S+){1,3}\\s+(?:khong|ko|k)\\b|\\bco the(?:\\s+\\S+){0,4}\\s+(?:khong|ko|k)\\b|\\bthi sao\\b");
     private static final String PERSON = "(?:toi|minh|em|anh|chi|tui|m|t)";
     /** "Đơn của tôi … đã duyệt chưa", "kiểm tra giúp đơn": a lookup of the customer's own booking (P1-M1.6). */
     private static final java.util.regex.Pattern OWN_BOOKING_LOOKUP = java.util.regex.Pattern.compile(
@@ -156,7 +158,10 @@ public final class CriteriaResolver {
     /** "Đặt xe giúp tôi", "hủy hộ mình đơn": asking the assistant to act on a booking for the customer (P1-M1.6). */
     private static final java.util.regex.Pattern ON_BEHALF = java.util.regex.Pattern.compile(
         "\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,3}?\\s+" + HELPER
-        + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)");
+        + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)"
+        // P1-M1.7: the helper word closes a longer request ("đổi ngày nhận trong đơn … sang thứ bảy giúp nhé").
+        + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,10}?\\s+(?:giup|dum|gium|ho)"
+        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*$");
     private static final java.util.regex.Pattern OWN_BOOKING = java.util.regex.Pattern.compile(
         "\\b(?:don|xe|chuyen)\\b(?:\\s+\\S+){0,3}\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,3}\\s+(?:da\\s+)?(?:dat|thue)\\b|\\b(?:don|xe)\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,4}\\s+(?:duyet|huy|trang thai|xac nhan|dau roi|toi dau)\\b|\\bdon(?:\\s+thue)?\\s+(?:cua\\s+)?(?:toi|minh)\\b");
 

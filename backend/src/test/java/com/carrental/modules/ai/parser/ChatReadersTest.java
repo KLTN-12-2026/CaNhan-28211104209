@@ -77,11 +77,16 @@ class ChatReadersTest {
         // P1-M1.6 (C5.2-F5, was a known limit in P1-M1.4): "thuê xe …" inside a rules question is not a search request.
         for (String rules : List.of("Thuê xe cần giấy tờ gì?", "Mình có bằng hạng B theo luật mới, thuê xe được không?",
                 "thue xe tu lai can nhung buoc nao vay", "Lần đầu thuê xe thì thủ tục thế nào ạ?",
-                "Người nước ngoài thuê xe có được không?"))
+                "Người nước ngoài thuê xe có được không?",
+                // P1-M1.7 (phase 1 self-review): "cần … không", "có thể … không", "… thì sao".
+                "Thuê xe tự lái cần đặt cọc không?", "Muốn thuê xe nhưng chưa có bằng thì sao?", "Sinh viên có thể thuê xe không?",
+                // P1-M1.7: "kiểm tra" is checking, not "kiếm" (look for).
+                "Kiểm tra xe trước khi nhận thế nào?", "Nhân viên có kiểm tra xe khi trả không?"))
             assertFalse(CriteriaResolver.asksForVehicles(rules), rules);
         // Regression: a plain wish to rent, or any find/suggest verb, still starts a search.
         for (String search : List.of("Mình muốn thuê xe", "thuê xe 7 chỗ", "Mình cần thuê một chiếc xe tự lái cuối tuần",
-                "Tìm xe giúp mình được không?", "Gợi ý xe nào phù hợp, thủ tục thì tính sau"))
+                "Tìm xe giúp mình được không?", "Gợi ý xe nào phù hợp, thủ tục thì tính sau", "Cần thuê xe 7 chỗ gấp",
+                "Kiếm giúp mình xe 4 chỗ", "Mình muốn thuê xe đi Huế cuối tuần"))
             assertTrue(CriteriaResolver.asksForVehicles(search), search);
     }
 
@@ -104,8 +109,13 @@ class ChatReadersTest {
         // P1-M1.6 (on_behalf).
         for (String act : List.of("Đặt xe giúp tôi luôn đi.", "Hủy đơn của tôi giúp nhé.", "huy ho minh don thu 7 nha",
                 "Bot đặt dùm mình chiếc 7 chỗ nhé", "giúp mình hủy đơn với", "Đổi lịch đơn giùm mình sang thứ 6",
-                "Sửa giúp ngày trả trong đơn"))
+                "Sửa giúp ngày trả trong đơn",
+                // P1-M1.7: the helper word at the end of a longer request.
+                "Sửa số người trong đơn của mình thành 5 người giúp nhé", "hủy cái đơn đi Đà Lạt tuần sau hộ em với"))
             assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        for (String no : List.of("Đặt xe xong thì có ai giúp kiểm tra xe không?", "Hủy đơn rồi thì nhân viên có giúp hoàn tiền không?",
+                "Đặt xe đi Hồ Tràm"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
         // Negative: finding a vehicle with help, deposits, lakes and plain rules questions are not on-behalf requests.
         for (String no : List.of("Tìm xe giúp mình", "Gợi ý xe giúp mình, mình sẽ tự đặt", "Đặt cọc giúp giữ xe bao lâu?",
                 "Mình muốn đặt xe đi hồ Tuyền Lâm", "Hủy đơn có được hoàn tiền không?", "Đặt xe xong thì nhận xe ở đâu?",
