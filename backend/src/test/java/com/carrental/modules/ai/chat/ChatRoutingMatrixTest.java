@@ -293,6 +293,40 @@ class ChatRoutingMatrixTest {
         assertFalse(none.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH), none.row());
     }
 
+    /**
+     * RT-CHAT-PURPOSE: a question about leaving or parking the customer's own car at a branch names a branch but asks
+     * for no rental; whatever the model labels it, no search starts, and a search under way is kept as it was.
+     */
+    @Test
+    void parkingOnesOwnCarIsNoSearchTurn() throws Exception {
+        var messages = List.of("Chi nhánh Hà Nội có chỗ gửi xe riêng qua đêm không?",
+            "Mình muốn gửi ô tô của mình ở KDrive Đà Nẵng mấy hôm được không?",
+            "Bãi đỗ ở chi nhánh Đà Nẵng có mất phí không?");
+        for (String message : messages) {
+            assertTrue(CriteriaResolver.aboutParkingOwnCar(message), message);
+            for (String label : List.of("ASK_MISSING", "SEARCH_VEHICLES", "ANSWER-fallback"))
+                for (var session : java.util.Arrays.asList(null, ASKING)) {
+                    var cell = say("park", message, label, session);
+                    assertFalse(SEARCH_LABELS.contains(cell.answer().intent()), message + " " + cell.row());
+                    assertTrue(cell.answer().cards().isEmpty(), cell.row());
+                    assertEquals(session, cell.answer().criteria(), "no search starts and none is changed: " + cell.row());
+                }
+        }
+        verifyNoInteractions(recommendations);
+        // A rental that names a branch and a date is still a search, and "gửi đồ" is not parking a car.
+        for (String rent : List.of("Mình muốn nhận xe ở Hà Nội ngày 10/01/2027", "Thuê xe 7 chỗ ở Đà Nẵng ngày 10/01/2027 để đi gửi đồ")) {
+            assertFalse(CriteriaResolver.aboutParkingOwnCar(rent), rent);
+            for (String label : List.of("ASK_MISSING", "ANSWER-fallback")) {
+                var cell = say("rent", rent, label, null);
+                assertEquals("ASK_MISSING", cell.answer().intent(), rent + " " + cell.row());
+            }
+        }
+        for (String other : List.of("Xe của mình riêng thì có gửi được không", "chỗ đậu xe ở chi nhánh"))
+            assertTrue(CriteriaResolver.aboutParkingOwnCar(other), other);
+        for (String rental : List.of("Mình cần xe 7 chỗ", "đổi ý, lấy xe ở chỗ đó", "Tôi muốn nhận xe ngày 05/01/2027"))
+            assertFalse(CriteriaResolver.aboutParkingOwnCar(rental), rental);
+    }
+
     /** Q4: an answer, a refusal or a chosen suggestion during a search returns the criteria; without a search none. */
     @Test
     void q4RepliesOutsideTheSearchKeepTheCriteria() throws Exception {

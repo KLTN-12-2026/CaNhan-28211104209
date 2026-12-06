@@ -98,8 +98,10 @@ public class ChatVehicleSearch {
         // CHAT-ROUTING K4: a yes/no question about a service (L5) or stopping the search (L7) is never a search turn,
         // whatever date it carries or search is under way.
         // L10: nor is a question about the weather ("Thời tiết Đà Nẵng ngày 25/12/2026 thế nào?").
+        // RT-CHAT-PURPOSE: nor is a question about parking one's own car ("có chỗ gửi ô tô riêng ở chi nhánh
+        // Hà Nội không?"), even when the model labels it a search and it names a branch.
         if (CriteriaResolver.asksAboutService(message) || CriteriaResolver.stopsSearch(message)
-            || CriteriaResolver.offTopic(message)) return false;
+            || CriteriaResolver.offTopic(message) || CriteriaResolver.aboutParkingOwnCar(message)) return false;
         return CriteriaResolver.asksForVehicles(message) || resolver.statesCriterion(message, active) || budgetOnly(message)
             || (session != null && sanitize(session, ids(active)).active());
     }

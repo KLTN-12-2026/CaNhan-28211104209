@@ -392,7 +392,19 @@ public final class CriteriaResolver {
      * ("đổ" stays out: folded it is also "do", as in "do xe hỏng nên cần thuê xe 7 chỗ".)
      */
     private static final java.util.regex.Pattern OTHER_PURPOSE = java.util.regex.Pattern.compile(
-        "\\b(?:ban|sua|rua|mua)\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "\\s+(?:buyt|bus|khach)\\b");
+        "\\b(?:ban|sua|rua|mua)\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "\\s+(?:buyt|bus|khach)\\b"
+        + "|" + "(?:" + "\\bgui\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "(?:\\s+(?:cua\\s+)?" + PERSON
+        + ")?\\s+rieng\\b|\\bbai\\s+(?:do|dau|gui)\\b|\\bcho\\s+(?:do|dau|gui)\\s+" + VEHICLE + "\\b" + ")");
+    /**
+     * RT-CHAT-PURPOSE: leaving or parking the customer's own car ("gửi ô tô riêng ở chi nhánh", "xe của mình riêng",
+     * "bãi đỗ", "chỗ gửi xe") is not a rental either (part of OTHER_PURPOSE above, kept in step with it).
+     */
+    private static final java.util.regex.Pattern PARKING_OWN_CAR = java.util.regex.Pattern.compile(
+        "\\bgui\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "(?:\\s+(?:cua\\s+)?" + PERSON
+        + ")?\\s+rieng\\b|\\bbai\\s+(?:do|dau|gui)\\b|\\bcho\\s+(?:do|dau|gui)\\s+" + VEHICLE + "\\b");
+
+    /** RT-CHAT-PURPOSE: the message is about leaving or parking the customer's own car, never a vehicle search. */
+    public static boolean aboutParkingOwnCar(String text) { return PARKING_OWN_CAR.matcher(StatedCriteria.words(text)).find(); }
 
     public static boolean wantsVehicle(String text) {
         String words = StatedCriteria.words(text);
