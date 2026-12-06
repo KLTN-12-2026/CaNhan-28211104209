@@ -16,7 +16,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
- * Default chat adapter (G1 RT-GEM-CHAT). No retry, provider fallback, or configurable production host.
+ * Default chat adapter (G1 RT-GEM-CHAT). No provider fallback or configurable production host. The only retry is one
+ * more request after Google answers HTTP 503 (RT-GEM-RETRY), within the same limits and request budget.
  * A missing key does not stop the application: every call answers 503 until GEMINI_API_KEY is set.
  */
 @Component
@@ -34,6 +35,7 @@ public class GeminiChatModel implements ChatModel {
     private final GeminiDailyLimit daily;
     private final AiProviderCapacity capacity;
     private final AiDiagnostics diagnostics;
+    static final Duration RETRY_PAUSE = Duration.ofSeconds(1);
     static final String NOT_CONFIGURED = "Trợ lý AI chưa được cấu hình khóa Gemini; bạn vẫn có thể tìm xe ở trang Tìm xe.";
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
         .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -130,9 +132,7 @@ public class GeminiChatModel implements ChatModel {
                 var body = Map.of("systemInstruction", Map.of("parts", List.of(Map.of("text", system))),
                     "contents", contents, "generationConfig", Map.of("responseMimeType", "application/json",
                         "responseSchema", schema, "candidateCount", 1, "temperature", 0.1, "maxOutputTokens", 2048));
-                var request = HttpRequest.newBuilder(endpoint).timeout(deadline.timeoutFor(timeout))
-                    .header("Content-Type", "application/json").header("x-goog-api-key", key)
-                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+                String payload = json.writeValueAsString(body);
                 deadline.requireRemaining();
                 switch (daily.tryAcquire()) {
                     case DAILY -> throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.DAILY_LIMIT,
@@ -141,7 +141,18 @@ public class GeminiChatModel implements ChatModel {
                         "Trợ lý AI đang nhận quá nhiều câu hỏi; vui lòng thử lại sau khoảng một phút.");
                     case NONE -> { }
                 }
-                var response = LocalHttp.send(client, request, timeout, 32768, deadline);
+                var response = LocalHttp.send(client, request(payload, deadline), timeout, 32768, deadline);
+                // RT-GEM-RETRY: Google answers 503 when the model is briefly overloaded; one more try after a short
+                // pause, counted against the same daily and per-minute limits. A refused slot or a nearly spent
+                // request budget keeps the first 503.
+                if (response.status() == 503 && deadline.remaining().compareTo(RETRY_PAUSE) > 0) {
+                    diagnostics.record(deadline.operation(), AiDiagnostics.Provider.GEMINI, model,
+                        AiDiagnostics.Cause.PROVIDER_HTTP, deadline.elapsedNanos());
+                    Thread.sleep(RETRY_PAUSE.toMillis());
+                    deadline.requireRemaining();
+                    if (daily.tryAcquire() == GeminiDailyLimit.Refusal.NONE)
+                        response = LocalHttp.send(client, request(payload, deadline), timeout, 32768, deadline);
+                }
                 int status = response.status();
                 if (status == 429) throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.QUOTA,
                     "Gemini báo hết hạn mức (HTTP 429); vui lòng thử lại sau hoặc tìm xe ở trang Tìm xe.");
@@ -237,6 +248,12 @@ public class GeminiChatModel implements ChatModel {
 
     private static Map<String, Object> object(Map<String, ?> properties) {
         return Map.of("type", "OBJECT", "properties", properties, "required", List.copyOf(properties.keySet()));
+    }
+
+    private HttpRequest request(String payload, AiRequestDeadline deadline) {
+        return HttpRequest.newBuilder(endpoint).timeout(deadline.timeoutFor(timeout))
+            .header("Content-Type", "application/json").header("x-goog-api-key", key)
+            .POST(HttpRequest.BodyPublishers.ofString(payload)).build();
     }
 
     private static boolean textPart(JsonNode part) {

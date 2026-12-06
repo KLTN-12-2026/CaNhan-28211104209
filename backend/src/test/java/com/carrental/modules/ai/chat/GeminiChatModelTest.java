@@ -40,6 +40,8 @@ class GeminiChatModelTest {
     final AtomicReference<String> raw = new AtomicReference<>();
     final AtomicInteger status = new AtomicInteger(200), qwenCalls = new AtomicInteger();
     final AtomicLong delay = new AtomicLong();
+    /** Statuses answered first, one per request, before falling back to {@link #status}. */
+    final Queue<Integer> statuses = new ConcurrentLinkedQueue<>();
     final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     final List<String> keys = new CopyOnWriteArrayList<>(), paths = new CopyOnWriteArrayList<>();
     final AiDiagnostics diagnostics = new AiDiagnostics();
@@ -58,7 +60,8 @@ class GeminiChatModelTest {
             try {
                 Thread.sleep(delay.get());
                 byte[] bytes = raw.get().getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(status.get(), bytes.length);
+                Integer next = statuses.poll();
+                exchange.sendResponseHeaders(next != null ? next : status.get(), bytes.length);
                 try (var out = exchange.getResponseBody()) { out.write(bytes); }
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             finally { exchange.close(); }
@@ -200,6 +203,7 @@ class GeminiChatModelTest {
         var logger = (Logger) LoggerFactory.getLogger(AiDiagnostics.class); logger.addAppender(log);
         try {
             var failure = error(expected, String.valueOf(providerCode));
+            assertEquals(1, requests.size(), "only HTTP 503 is tried again");
             assertFalse(failure.toString().contains("raw-sensitive-body"));
             assertFalse(log.list.isEmpty());
             for (var event : log.list) {
@@ -207,6 +211,72 @@ class GeminiChatModelTest {
                 assertFalse(event.getFormattedMessage().contains("raw-sensitive-body"));
             }
         } finally { logger.detachAppender(log); log.stop(); }
+    }
+
+    // RT-GEM-RETRY: Google's 503 (model overloaded) gets exactly one more request after a short pause.
+    @Test void a503IsTriedOnceMoreAndTheSecondAnswerIsUsed() {
+        statuses.add(503);
+        long started = System.nanoTime();
+        var reply = ask();
+        assertEquals("ANSWER", reply.intent());
+        assertEquals(List.of("K-B04"), reply.citations());
+        assertEquals(2, requests.size());
+        assertEquals(requests.get(0), requests.get(1), "the same request is sent again");
+        assertTrue(Duration.ofNanos(System.nanoTime() - started).compareTo(GeminiChatModel.RETRY_PAUSE) >= 0, "it pauses first");
+        var counts = new EnumMap<AiDiagnostics.Cause, Long>(AiDiagnostics.Cause.class);
+        diagnostics.snapshot().stream().filter(e -> e.provider() == AiDiagnostics.Provider.GEMINI)
+            .forEach(e -> counts.merge(e.cause(), e.count(), Long::sum));
+        assertEquals(Map.of(AiDiagnostics.Cause.PROVIDER_HTTP, 1L, AiDiagnostics.Cause.SUCCESS, 1L), counts,
+            "the first 503 stays visible in diagnostics");
+    }
+
+    @Test void aSecond503IsReportedAndNoThirdRequestIsSent() {
+        statuses.add(503); statuses.add(503); statuses.add(200);
+        error(503, "(503)");
+        assertEquals(2, requests.size());
+    }
+
+    @Test void theRetryIsCountedAndARefusedSlotKeepsTheFirst503() {
+        var instant = new AtomicReference<>(Instant.parse("2026-12-04T10:00:00Z"));
+        Clock clock = new Clock() {
+            public ZoneId getZone() { return ZoneOffset.UTC; }
+            public Clock withZone(ZoneId zone) { return Clock.fixed(instant.get(), zone); }
+            public Instant instant() { return instant.get(); }
+        };
+        model = new GeminiChatModel(JSON, KEY, MODEL, endpoint, Duration.ofSeconds(2),
+            new GeminiDailyLimit(clock, 450, 2), capacity, diagnostics);
+        statuses.add(503);
+        ask();
+        assertEquals(2, requests.size(), "503 then success uses two slots of the per-minute cap");
+        error(429, "quá nhiều câu hỏi");
+        assertEquals(2, requests.size());
+        instant.set(Instant.parse("2026-12-04T10:01:00Z"));
+        model = new GeminiChatModel(JSON, KEY, MODEL, endpoint, Duration.ofSeconds(2),
+            new GeminiDailyLimit(clock, 1, 1000), capacity, diagnostics);
+        statuses.add(503);
+        error(503, "(503)");
+        assertEquals(3, requests.size(), "the daily limit refuses the retry, so it is not sent");
+    }
+
+    @Test void aNearlySpentBudgetIsNotTriedAgain() {
+        var tick = new AtomicLong();
+        var deadline = AiRequestDeadline.withTicker(Duration.ofSeconds(60), tick::get);
+        tick.set(Duration.ofSeconds(59).toNanos() + 500_000_000L);
+        statuses.add(503);
+        var failure = assertThrows(DomainException.class, () -> model.ask(prompt(), deadline, HINTS));
+        assertEquals(503, failure.status.value());
+        assertTrue(failure.getMessage().contains("(503)"), failure.getMessage());
+        assertEquals(1, requests.size());
+    }
+
+    @Test void confirmsIsTriedAgainAfterA503Too() throws Exception {
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
+        statuses.add(503);
+        assertTrue(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        assertEquals(2, requests.size());
+        statuses.add(503); statuses.add(503);
+        assertFalse(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        assertEquals(4, requests.size());
     }
 
     @ParameterizedTest @ValueSource(strings = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "OTHER"})

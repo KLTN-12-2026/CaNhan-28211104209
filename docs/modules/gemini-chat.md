@@ -1,6 +1,6 @@
 # Chat Gemini
 
-Từ G1 (03/12/2026), chat mặc định dùng Gemini (`gemini-3.5-flash-lite`, gói miễn phí của Google AI Studio) cho cả lượt soạn trả lời (`ask`) và lượt kiểm tra kiến thức (`confirms`). Đặt `AI_CHAT_PROVIDER=qwen` để quay lại Qwen chạy cục bộ (cần thêm `QWEN_PARSER_ENABLED=true`, xem [local-ai-routing.md](local-ai-routing.md)). Không có retry hoặc fallback giữa hai provider, kể cả khi hết hạn mức, timeout, bị chặn hoặc JSON không hợp lệ. Đọc nhu cầu thuê xe chọn provider riêng bằng `AI_CRITERIA_PROVIDER` (mặc định cũng là Gemini, xem [gemini-parser.md](gemini-parser.md)) và dùng chung khóa, model và bộ đếm Gemini; itinerary giữ cấu hình riêng.
+Từ G1 (03/12/2026), chat mặc định dùng Gemini (`gemini-3.5-flash-lite`, gói miễn phí của Google AI Studio) cho cả lượt soạn trả lời (`ask`) và lượt kiểm tra kiến thức (`confirms`). Đặt `AI_CHAT_PROVIDER=qwen` để quay lại Qwen chạy cục bộ (cần thêm `QWEN_PARSER_ENABLED=true`, xem [local-ai-routing.md](local-ai-routing.md)). Không có fallback giữa hai provider. Lần thử lại duy nhất: khi Google trả HTTP 503 (model quá tải tạm thời), backend chờ 1 giây rồi gửi lại đúng request đó một lần (từ 04/12/2026). Không thử lại khi hết hạn mức, timeout, bị chặn, JSON không hợp lệ hoặc các mã HTTP khác. Đọc nhu cầu thuê xe chọn provider riêng bằng `AI_CRITERIA_PROVIDER` (mặc định cũng là Gemini, xem [gemini-parser.md](gemini-parser.md)) và dùng chung khóa, model và bộ đếm Gemini; itinerary giữ cấu hình riêng.
 
 | Biến backend | Mặc định | Ý nghĩa |
 |---|---|---|
@@ -26,7 +26,7 @@ Các lỗi gửi về chat:
 - MAX_TOKENS: HTTP 503, “Gemini dừng vì vượt giới hạn độ dài câu trả lời.”
 - JSON, schema hoặc envelope sai/quá lớn: HTTP 503, “Gemini trả phản hồi không đúng định dạng.”
 - HTTP 400/401/403: HTTP 503, nêu mã HTTP và yêu cầu kiểm tra khóa/quyền API.
-- Lỗi máy chủ/timeout/hết deadline: HTTP 503, “Gemini không phản hồi kịp hoặc lỗi máy chủ (…)”.
+- Lỗi máy chủ/timeout/hết deadline: HTTP 503, “Gemini không phản hồi kịp hoặc lỗi máy chủ (…)”. Với Google HTTP 503, thông báo này chỉ xuất hiện khi lần thử lại cũng nhận 503, hoặc khi không thử lại được: lượt thử lại bị giới hạn ngày/phút từ chối, hoặc deadline chung còn không quá 1 giây. Lần thử lại tính vào giới hạn ngày/phút như một request mới; lần 503 đầu được ghi diagnostics `PROVIDER_HTTP`.
 - Đang có request Gemini khác: HTTP 429; không chiếm permit Qwen/OSRM.
 
 Gemini nhận systemInstruction và lịch sử user/model, schema OpenAPI subset một object gồm reply/intent/citations/criteria nullable. Backend kiểm envelope chỉ có một candidate, một text part (chỉ được kèm chuỗi `thoughtSignature` của Gemini 3.x; functionCall hoặc khóa lạ bị từ chối), kết thúc STOP; giới hạn body 32 KiB, thời gian mỗi call tối đa 30 giây và luôn nằm trong deadline chung. Không nhận functionCall. Backend đổi về hai shape chat hiện có, kiểm citations, kiểu dữ liệu và grounding; ngày/tiêu chí không hợp lệ được xử lý theo validator hiện hành. Hợp đồng `/api/v1/ai/chat` không đổi.
