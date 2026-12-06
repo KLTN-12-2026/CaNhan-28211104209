@@ -1,6 +1,6 @@
 # Hỏi đáp Trợ lý KDrive — API
 
-POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ; bật cùng cờ `QWEN_PARSER_ENABLED`, tắt thì trả 503.
+POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ, bật cùng cờ `QWEN_PARSER_ENABLED`. Các nhánh cần model phụ thuộc provider: khi cờ tắt hoặc chưa có model thì trả 503 và không trừ lượt. Backend vẫn tự trả lời, không cần model, trong các trường hợp: bấm gợi ý (`choice`), câu không có ý chính hoặc mơ hồ (`CLARIFY`), tin nhắn có dấu hiệu chèn lệnh mà không có mục liên quan (`OUT_OF_SCOPE`), câu trả lời đúng trường đang hỏi trong phiên tìm xe, và tin nhắn nhiều câu mà câu đầu thuộc một trong các trường hợp trên (xem các mục dưới). Tin nhắn bị từ chối 400 vẫn là 400.
 
 ## Yêu cầu
 
@@ -30,7 +30,7 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
 Ngoài phiên tìm xe (không gửi `criteria`) và khi không có dấu hiệu chèn lệnh, backend xét trước khi gọi model:
 - **Không có ý chính**: tin nhắn chỉ gồm lời chào, cảm ơn, “ok”, “giúp mình với”, từ xưng hô hoặc không có chữ/số → `CLARIFY` với câu hướng dẫn cố định và 3 gợi ý (giấy tờ, đặt cọc, hủy đơn).
 - **Mơ hồ**: câu rất ngắn (tối đa 2 từ nội dung) mà mục liên quan thứ hai đạt từ 80% điểm mục đầu, ví dụ “Hủy đơn?”, “Giấy tờ?” → `CLARIFY` với câu hỏi lại cố định và tối đa 3 mục liên quan. Câu có từ tìm/kiếm/gợi ý/lọc (“Tìm xe”) không bị hỏi lại.
-- Hai trường hợp trên **không gọi model và không trừ lượt**. Ngưỡng được chọn trước rồi kiểm trên bộ dev chat-v1, chat-v2 và counterexamples: không câu nào bị hỏi lại.
+- Hai trường hợp trên **không gọi model và không trừ lượt**.
 - **“Chưa có thông tin”**: câu đã duyệt giữ nguyên; nếu có mục gần (điểm từ 0,1, không dùng làm căn cứ trả lời) thì kèm tối đa 3 gợi ý “Có phải bạn muốn hỏi”. Lượt này vẫn tính như trước vì model đã trả lời.
 
 ## Tin nhắn có nhiều câu hỏi

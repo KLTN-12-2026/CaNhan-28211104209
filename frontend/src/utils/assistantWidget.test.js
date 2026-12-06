@@ -111,6 +111,10 @@ test('C4.1 provider errors keep the typed question; malformed replies are errors
 test('C4.1 the daily limit locks sending with the sample hotline, from the counter or from a 429 AI_DAILY_LIMIT',async()=>{
  await mount();await open(6);
  assert.match(c.querySelector('.assistant-quota-empty').textContent,/hotline 10008888 \(số mẫu dùng cho bản demo\)/);
+ // M2-F5: the notice names only actions that exist when the limit is reached: no form, a working link to Tìm xe.
+ assert.doesNotMatch(c.querySelector('.assistant-quota-empty').textContent,/biểu mẫu/);
+ assert.equal(c.querySelector('form[aria-label="Gửi câu hỏi"]').querySelectorAll('input,select').length,0,'no criteria form in the chatbox');
+ assert.ok([...c.querySelectorAll('a')].some(a=>a.getAttribute('href')==='/vehicles'&&/Tìm xe/.test(a.textContent)),'the Tìm xe link is still there');
  assert.equal(area().disabled,true);for(const b of c.querySelectorAll('.assistant-suggestions button'))assert.equal(b.disabled,true);
  assert.equal(chatRequests().length,0);
  await click(button('Bắt đầu lại'));await click(button('Thu nhỏ trợ lý'));
