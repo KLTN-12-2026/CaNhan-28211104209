@@ -294,6 +294,7 @@ class ItinerarySearchTest {
             "RT-ITIN-P1A: a recorded closed day is stated as closed, not 'closed or unknown'");
         assertTrue(response.notices().stream().noneMatch(n -> n.contains("Đã xét toàn bộ")), "no exhaustive-search notice");
         assertTrue(facts.calls.isEmpty(), "no OSRM call");
+        assertTrue(response.suggestions().isEmpty(), "RT-ITIN-NOPLAN: no suggestion search after an early stop");
     }
 
     static VisitMetadata weeklyAll(VisitMetadata.State state) {
@@ -358,9 +359,11 @@ class ItinerarySearchTest {
         var facts = complete(views, 3600); // every leg 60 min: nothing fits 08:00-09:00 after a 30-min visit
         var response = run(facts, "09:00", null);
         assertEquals(Status.NO_FEASIBLE_PLAN, response.status());
-        assertEquals(2, response.notices().size(), response.notices().toString());
+        assertEquals(3, response.notices().size(), response.notices().toString());
         assertTrue(response.notices().get(0).contains("vượt quá giờ kết thúc"), "first examined order explains why");
         assertEquals("Đã xét toàn bộ 2 thứ tự 2–4 điểm trong 3 địa điểm ứng viên; không có thứ tự khả thi.", response.notices().get(1));
+        assertEquals("Lý do với từng điểm sau điểm đầu 'Điểm s': tham quan xong sau giờ kết thúc 09:00: Điểm a, Điểm b.",
+            response.notices().get(2), "RT-ITIN-NOPLAN: every 2-stop order's reason, grouped");
         assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH, response.planSource());
         assertEquals(List.of("s", "a"), response.orderedLocationIds(), "the first examined order (ID order) is shown with its reason");
         assertNull(response.fingerprint());

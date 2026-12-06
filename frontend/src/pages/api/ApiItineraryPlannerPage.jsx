@@ -6,7 +6,7 @@ import EmptyState from "../../components/common/EmptyState";
 import Tabs from "../../components/common/Tabs";
 import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { useAuth } from "../../context/AuthContext";
-import { candidateSetLines, explanationView, planSourceLabel, previewExplanation, previewHeading } from "../../utils/itineraryPreview";
+import { candidateSetLines, explanationView, noPlanHint, planSourceLabel, previewExplanation, previewHeading, suggestionButtons } from "../../utils/itineraryPreview";
 
 function formatDateVn(isoDate) {
   if (!isoDate || typeof isoDate !== "string") return "";
@@ -152,6 +152,19 @@ export default function ApiItineraryPlannerPage() {
 
   async function handlePreview(e) {
     e.preventDefault();
+    await runPreview({});
+  }
+
+  /** RT-ITIN-NOPLAN: a checked suggestion fills the form and asks the backend again; it is never applied silently. */
+  async function applySuggestion(criteria) {
+    if (busy || saveAbortRef.current) return;
+    setStartTime(criteria.startTime);
+    setEndTime(criteria.endTime);
+    setStartLocationId(criteria.startLocationId);
+    await runPreview(criteria);
+  }
+
+  async function runPreview(overrides) {
     if (pendingEmailVerification) {
       setError("Bạn cần xác thực email trước khi dùng AI lập hành trình.");
       return;
@@ -176,6 +189,7 @@ export default function ApiItineraryPlannerPage() {
         endTime,
         startLocationId,
         preferredCategoryId: preferredCategoryId || null,
+        ...overrides,
       };
       const res = await previewItinerary(payload, ctrl.signal);
       if (gen !== generationRef.current) return;
@@ -538,9 +552,24 @@ export default function ApiItineraryPlannerPage() {
                       <li>Khung giờ hoặc tuyến đường giữa các điểm không khả thi.</li>
                     )}
                   </ul>
-                  <p className="text-xs text-slate-500">
-                    Gợi ý: Hãy nới rộng khung giờ (ví dụ 08:00 đến 17:30) hoặc chọn điểm xuất phát khác.
-                  </p>
+                  {suggestionButtons(previewResult, namesById).length > 0 && (
+                    <div className="space-y-2" data-testid="plan-suggestions">
+                      <p className="text-sm text-slate-700">
+                        Gợi ý đã kiểm tuyến (bấm để xem trước lại với thay đổi này; yêu cầu của bạn chỉ đổi khi bạn bấm):
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {suggestionButtons(previewResult, namesById).map((s) => (
+                          <button key={s.key} type="button" className="btn-secondary" disabled={busy}
+                            onClick={() => applySuggestion(s.criteria)}>
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {noPlanHint(previewResult) && (
+                    <p className="text-xs text-slate-500" data-testid="no-plan-hint">{noPlanHint(previewResult)}</p>
+                  )}
                 </div>
               )}
             </div>

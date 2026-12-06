@@ -41,6 +41,44 @@ export function previewExplanation(result) {
   return STATUS_EXPLANATIONS[status] || null;
 }
 
+const TIME_PATTERN = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+/**
+ * RT-ITIN-NOPLAN: buttons for the alternatives the backend checked with the same search after a NO_FEASIBLE_PLAN.
+ * A click only fills the form and asks the backend again; nothing is applied here. Malformed or unknown entries are
+ * dropped. Returns [] for every other status.
+ */
+export function suggestionButtons(result, namesById) {
+  if (result?.status !== 'NO_FEASIBLE_PLAN' || !Array.isArray(result.suggestions)) return [];
+  const out = [];
+  for (const s of result.suggestions) {
+    if (!s || !TIME_PATTERN.test(s.startTime) || !TIME_PATTERN.test(s.endTime)) continue;
+    if (typeof s.startLocationId !== 'string' || !s.startLocationId) continue;
+    const count = Number.isInteger(s.locationCount) && s.locationCount >= 2 ? ` (hành trình ${s.locationCount} điểm)` : '';
+    let label;
+    if (s.kind === 'LATER_END') label = `Kết thúc lúc ${s.endTime}${count}`;
+    else if (s.kind === 'EARLIER_START') label = `Bắt đầu lúc ${s.startTime}${count}`;
+    else if (s.kind === 'OTHER_START') label = `Xuất phát từ ${plainText(s.startLocationName) || nameOf(s.startLocationId, namesById)}${count}`;
+    else continue;
+    out.push({
+      key: `${s.kind}:${s.startLocationId}:${s.startTime}-${s.endTime}`,
+      label,
+      criteria: { startTime: s.startTime, endTime: s.endTime, startLocationId: s.startLocationId },
+    });
+  }
+  return out;
+}
+
+/** Hint under a result without a plan; null when checked suggestions are shown instead. */
+export function noPlanHint(result) {
+  if (suggestionButtons(result).length > 0) return null;
+  const searched = result?.status === 'NO_FEASIBLE_PLAN' && result.planSource === 'BACKEND_SEARCH' && Boolean(result.candidateSet);
+  if (searched) {
+    return 'Hệ thống chưa tìm được khung giờ hoặc điểm xuất phát khác đã kiểm tuyến cho kết quả khả thi. Bạn có thể thử ngày khác.';
+  }
+  return 'Gợi ý: Hãy nới rộng khung giờ (ví dụ 08:00 đến 17:30) hoặc chọn điểm xuất phát khác.';
+}
+
 export function planSourceLabel(planSource) {
   // G3: the backend computes every order itself; no language model proposes it.
   if (planSource === 'BACKEND_SEARCH') {

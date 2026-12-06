@@ -12,8 +12,21 @@ public record ItineraryPreviewResponse(
     List<String> notices,
     String planSource,
     CandidateSet candidateSet,
-    Explanation explanation
+    Explanation explanation,
+    List<Suggestion> suggestions
 ) {
+    public ItineraryPreviewResponse {
+        suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
+    }
+
+    /** Response with plan context and explanation, without suggestions. */
+    public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
+            List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
+            CandidateSet candidateSet, Explanation explanation) {
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet,
+            explanation, List.of());
+    }
+
     /** Response without plan context: no plan attempted yet. */
     public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
             List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices) {
@@ -29,14 +42,31 @@ public record ItineraryPreviewResponse(
 
     public ItineraryPreviewResponse withPlanContext(String planSource, CandidateSet candidateSet) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation);
+            planSource, candidateSet, explanation, suggestions);
     }
 
     /** G4: the explanation never changes the schedule, its order or the fingerprint. */
     public ItineraryPreviewResponse withExplanation(Explanation explanation) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation);
+            planSource, candidateSet, explanation, suggestions);
     }
+
+    /** RT-ITIN-NOPLAN: suggestions never change the plan, its order, notices or fingerprint. */
+    public ItineraryPreviewResponse withSuggestions(List<Suggestion> suggestions) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions);
+    }
+
+    /**
+     * RT-ITIN-NOPLAN: a changed time window or start location for which the same backend search, run during this
+     * preview, found a VALIDATED plan. Only offered with NO_FEASIBLE_PLAN; never applied by the backend.
+     * kind: LATER_END, EARLIER_START or OTHER_START; locationCount is the size of the plan that was found.
+     */
+    public record Suggestion(String kind, String startTime, String endTime, String startLocationId,
+                             String startLocationName, int locationCount) {}
+    public static final String SUGGEST_LATER_END = "LATER_END";
+    public static final String SUGGEST_EARLIER_START = "EARLIER_START";
+    public static final String SUGGEST_OTHER_START = "OTHER_START";
 
     /** BACKEND_SEARCH: the backend examined every 2..4 stop order of the candidate set (G3: always the source of a plan). */
     public static final String PLAN_SOURCE_BACKEND_SEARCH = "BACKEND_SEARCH";

@@ -597,6 +597,47 @@ test("G6-R1: early-closed start is explained by its notice, never as an exhausti
 });
 
 
+test("RT-ITIN-NOPLAN: a checked suggestion is sent only after the customer clicks it", async () => {
+  resetRequests();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.add(root);
+  await act(async () => root.render(createElement(AuthContext.Provider, { value: { user: { id: "u1", role: "USER" } } },
+    createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+  await act(async () => resolve(take("/ai/locations"), [
+    { id: "loc-1", name: "Test A", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+    { id: "loc-2", name: "Test B", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+  ]));
+  await act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  const first = take("/ai/itineraries/preview", "post");
+  const sent = JSON.parse(first.config.data);
+  await act(async () => resolve(first, {
+    status: "NO_FEASIBLE_PLAN", planSource: "BACKEND_SEARCH", fingerprint: null, orderedLocationIds: ["loc-1", "loc-2"],
+    criteria: { tripDate: sent.tripDate, startTime: sent.startTime, endTime: sent.endTime, startLocationId: "loc-1" },
+    items: [], totals: null,
+    notices: ["Lý do với từng điểm sau điểm đầu 'Test A': tham quan xong sau giờ kết thúc 17:00: Test B."],
+    candidateSet: { eligibleCount: 2, candidateIds: ["loc-1", "loc-2"], truncatedLocationIds: [], excluded: [] },
+    suggestions: [
+      { kind: "LATER_END", startTime: sent.startTime, endTime: "18:00", startLocationId: "loc-1", startLocationName: "Test A", locationCount: 2 },
+      { kind: "OTHER_START", startTime: sent.startTime, endTime: sent.endTime, startLocationId: "loc-2", startLocationName: "Test B", locationCount: 2 },
+    ],
+  }));
+  assert.ok(container.textContent.includes("Lý do với từng điểm"), "the reason notice is shown");
+  const buttons = [...container.querySelectorAll('[data-testid="plan-suggestions"] button')];
+  assert.deepEqual(buttons.map((b) => b.textContent), ["Kết thúc lúc 18:00 (hành trình 2 điểm)", "Xuất phát từ Test B (hành trình 2 điểm)"]);
+  assert.equal(container.querySelector('[data-testid="no-plan-hint"]'), null);
+  assert.equal(requests.filter((r) => r.config.url === "/ai/itineraries/preview").length, 1, "nothing is resent on its own");
+
+  await act(async () => buttons[1].click());
+  const second = take("/ai/itineraries/preview", "post");
+  assert.deepEqual(JSON.parse(second.config.data), { ...sent, startLocationId: "loc-2" },
+    "only the suggested start changes; date, times and preferred category stay the customer's");
+  const startSelect = [...container.querySelectorAll("select")].find((el) => [...el.options].some((o) => o.value === "loc-2"));
+  assert.equal(startSelect.value, "loc-2", "the form shows the criteria that were sent");
+  await unmountAll();
+});
+
 test("RT-TABS: verified USER switches panels without unmounting the plan form", async () => {
   resetRequests();
   const container = document.createElement("div");

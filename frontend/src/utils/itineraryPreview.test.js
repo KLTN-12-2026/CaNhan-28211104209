@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { candidateSetLines, explanationView, planSourceLabel, previewExplanation, previewHeading } from './itineraryPreview.js';
+import { candidateSetLines, explanationView, noPlanHint, planSourceLabel, previewExplanation, previewHeading, suggestionButtons } from './itineraryPreview.js';
 
 test('each preview status has its own heading and only failures carry an explanation', () => {
   const headings = ['VALIDATED', 'NO_FEASIBLE_PLAN', 'NEEDS_DATA', 'UNAVAILABLE'].map(previewHeading);
@@ -87,4 +87,35 @@ test('G5: notes are shown only when they follow the schedule exactly; unknown so
   assert.equal(explanationView({ ...base, source: 'QWEN', stops: NOTES }, ITEMS), null);
   assert.equal(explanationView(null, ITEMS), null);
   assert.equal(explanationView({ ...base, summary: 7, stops: NOTES }, ITEMS).summary, null);
+});
+
+test('RT-ITIN-NOPLAN: checked suggestions become buttons with the exact criteria to resend', () => {
+  const set = { eligibleCount: 3, candidateIds: ['s', 'a', 'b'], excluded: [], truncatedLocationIds: [] };
+  const result = {
+    status: 'NO_FEASIBLE_PLAN', planSource: 'BACKEND_SEARCH', candidateSet: set,
+    suggestions: [
+      { kind: 'LATER_END', startTime: '08:00', endTime: '10:00', startLocationId: 's', startLocationName: 'Điểm s', locationCount: 2 },
+      { kind: 'EARLIER_START', startTime: '06:30', endTime: '12:00', startLocationId: 's', startLocationName: 'Điểm s', locationCount: 3 },
+      { kind: 'OTHER_START', startTime: '08:00', endTime: '12:00', startLocationId: 'a', startLocationName: '', locationCount: 2 },
+      { kind: 'WIDER_DATE', startTime: '08:00', endTime: '12:00', startLocationId: 's' },
+      { kind: 'LATER_END', startTime: '8:00', endTime: '24:00', startLocationId: 's' },
+      { kind: 'OTHER_START', startTime: '08:00', endTime: '12:00', startLocationId: '' },
+      null,
+    ],
+  };
+  const buttons = suggestionButtons(result, { a: 'Chợ Hàn' });
+  assert.deepEqual(buttons.map((b) => b.label), [
+    'Kết thúc lúc 10:00 (hành trình 2 điểm)',
+    'Bắt đầu lúc 06:30 (hành trình 3 điểm)',
+    'Xuất phát từ Chợ Hàn (hành trình 2 điểm)',
+  ], 'unknown kinds and malformed times or ids are dropped');
+  assert.deepEqual(buttons[2].criteria, { startTime: '08:00', endTime: '12:00', startLocationId: 'a' });
+  assert.equal(noPlanHint(result), null, 'buttons replace the generic hint');
+
+  for (const status of ['VALIDATED', 'NEEDS_DATA', 'UNAVAILABLE']) {
+    assert.deepEqual(suggestionButtons({ ...result, status }), [], `${status} never offers suggestions`);
+  }
+  assert.match(noPlanHint({ ...result, suggestions: [] }), /chưa tìm được khung giờ hoặc điểm xuất phát khác đã kiểm tuyến/);
+  assert.match(noPlanHint({ status: 'NO_FEASIBLE_PLAN', planSource: null, candidateSet: null }), /nới rộng khung giờ/,
+    'an early stop keeps the general hint: no alternatives were checked');
 });
