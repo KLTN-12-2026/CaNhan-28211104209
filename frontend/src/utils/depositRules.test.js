@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEPOSIT_POLICY_V2, cancellationCauses, cancellationRules, closedReceiptRule, fixedCancellationRules, noShowDepositNote } from "./depositRules.js";
+import { DEPOSIT_POLICY_V2, REPORT_CHANNELS, cancellationCauses, customerReportNeeded, cancellationRules, closedReceiptRule, fixedCancellationRules, noShowDepositNote } from "./depositRules.js";
 
 test("policy v2 states the fixed refunds; older and unknown policies keep the Admin 0–100% decision", () => {
   const v2 = cancellationRules(DEPOSIT_POLICY_V2).join(" ");
@@ -30,3 +30,15 @@ test("cancellation causes describe the refund for the booking's own policy", () 
   assert.match(v1[1], /sát giờ: Admin quyết định mức hoàn 0–100%/);
   assert.deepEqual(labels(null), labels({}));
 });
+
+test("Q-NS: Staff are asked when and how the customer asked only once the pickup day is over in Vietnam", () => {
+  const booking = { startAt: "2026-10-25T17:00:00Z" }; // pickup day 26/10 in Vietnam
+  assert.equal(customerReportNeeded(booking, "2026-10-26T16:59:59Z", "STAFF"), false, "23:59:59 on the pickup day");
+  assert.equal(customerReportNeeded(booking, "2026-10-26T17:00:00Z", "STAFF"), true, "00:00 the day after");
+  assert.equal(customerReportNeeded(booking, "2026-10-24T03:00:00Z", "STAFF"), false, "before the pickup day");
+  assert.equal(customerReportNeeded(booking, "2026-10-27T03:00:00Z", "ADMIN"), false, "Admin keeps the existing exception");
+  assert.equal(customerReportNeeded(booking, "2026-10-27T03:00:00Z", "USER"), false);
+  assert.equal(customerReportNeeded({}, "2026-10-27T03:00:00Z", "STAFF"), false);
+  assert.deepEqual(REPORT_CHANNELS.map(c => c.value), ["PHONE", "CHAT", "BRANCH", "OTHER"]);
+});
+

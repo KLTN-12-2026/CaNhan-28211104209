@@ -324,7 +324,13 @@ public class BookingService {
      * customerContacted (L6/Q6): Staff/Admin confirm they told the customer before a BUSINESS cancellation.
      */
     public record Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind,
-                         LocalDate returnPreviewDate, Long expectedLateAmount, Integer fuelLevel, Long odometerKm, boolean customerContacted) {
+                         LocalDate returnPreviewDate, Long expectedLateAmount, Integer fuelLevel, Long odometerKm, boolean customerContacted,
+                         Instant customerReportedAt, String reportChannel) {
+        /** Q-NS (4.2): when and through which channel the customer asked to cancel; Staff records it for a late entry. */
+        public Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind,
+                      LocalDate returnPreviewDate, Long expectedLateAmount, Integer fuelLevel, Long odometerKm, boolean customerContacted) {
+            this(next, version, reason, condition, licenseChecked, maintenance, cancellationKind, returnPreviewDate, expectedLateAmount, fuelLevel, odometerKm, customerContacted, null, null);
+        }
         public Action(String next, long version, String reason, String condition, boolean licenseChecked, boolean maintenance, String cancellationKind,
                       LocalDate returnPreviewDate, Long expectedLateAmount, Integer fuelLevel, Long odometerKm) {
             this(next, version, reason, condition, licenseChecked, maintenance, cancellationKind, returnPreviewDate, expectedLateAmount, fuelLevel, odometerKm, false);
@@ -365,6 +371,7 @@ public class BookingService {
         if (b.version != action.version()) throw DomainException.conflict("Đơn đã thay đổi. Tải lại trước khi xử lý.");
         String old = effective(b), next = action.next();
         if (next == null) throw DomainException.bad("Thiếu trạng thái.");
+        String historyReason = action.reason() != null ? action.reason() : action.condition();
         switch (next) {
             case "CANCELLED" -> {
                 if (!Set.of("PENDING", "CONFIRMED").contains(old)) throw DomainException.conflict("Không thể hủy ở trạng thái này.");
@@ -382,7 +389,14 @@ public class BookingService {
                         throw DomainException.bad("Chọn đúng nguyên nhân khách hủy; hệ thống tự kiểm tra mốc 24 giờ.");
                     if ("BUSINESS".equals(b.cancellationKind) && !action.customerContacted())
                         throw DomainException.bad("Doanh nghiệp hủy: cần xác nhận đã liên hệ báo khách trước khi hủy.");
-                    if ("LATE_CUSTOMER".equals(b.cancellationKind) && DepositPolicy.early(clock.instant(), b.startAt))
+                    Instant reportedAt = null;
+                    if ("LATE_CUSTOMER".equals(b.cancellationKind) && a.is("STAFF")) {
+                        reportedAt = customerReport(b, action);
+                        if (reportedAt != null) historyReason = action.reason() + " | Khách báo hủy lúc "
+                            + REPORT_TIME.format(reportedAt.atZone(RentalTerms.VIETNAM)) + " (giờ Việt Nam) qua " + REPORT_CHANNELS.get(action.reportChannel());
+                    }
+                    // Q-NS (4): the 24-hour mark counts from when the customer asked, when Staff recorded it.
+                    if ("LATE_CUSTOMER".equals(b.cancellationKind) && DepositPolicy.early(reportedAt != null ? reportedAt : clock.instant(), b.startAt))
                         b.cancellationKind = "EARLY_USER";
                 }
                 // L9 (Q8): rent already recorded at the branch is owed back in full, whoever cancels.
@@ -464,8 +478,37 @@ public class BookingService {
         }
         b.status = next;
         repo.flush();
-        history(b, old, a, action.reason() != null ? action.reason() : action.condition());
+        history(b, old, a, historyReason);
         return b;
+    }
+
+    /** Q-NS channels Staff choose from, with the wording kept in the status history. */
+    static final Map<String, String> REPORT_CHANNELS = Map.of("PHONE", "Điện thoại/hotline", "CHAT", "Tin nhắn/chat",
+        "BRANCH", "Tại chi nhánh", "OTHER", "Khác");
+    private static final java.time.format.DateTimeFormatter REPORT_TIME = java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+
+    /**
+     * Q-NS (13/11/2026): Staff entering "khách yêu cầu hủy" after the pickup day (Vietnam) must record when and how the
+     * customer asked; a request first made after the pickup day ended is a no-show, not a cancellation. Within the pickup
+     * day the record is optional but checked when given. Admin is not checked (existing exception).
+     */
+    private Instant customerReport(Booking b, Action action) {
+        LocalDate pickupDay = b.startAt.atZone(RentalTerms.VIETNAM).toLocalDate();
+        Instant pickupDayEnd = pickupDay.plusDays(1).atStartOfDay(RentalTerms.VIETNAM).toInstant();
+        boolean late = !clock.instant().isBefore(pickupDayEnd);
+        Instant at = action.customerReportedAt();
+        String channel = action.reportChannel();
+        if (at == null && channel == null) {
+            if (late) throw DomainException.bad("Đã hết ngày nhận: ghi thời điểm và kênh khách báo hủy.");
+            return null;
+        }
+        if (at == null || channel == null || !REPORT_CHANNELS.containsKey(channel))
+            throw DomainException.bad("Ghi đủ thời điểm và kênh khách báo hủy (Điện thoại/hotline, Tin nhắn/chat, Tại chi nhánh, Khác).");
+        if (at.isAfter(clock.instant())) throw DomainException.bad("Thời điểm khách báo hủy không được ở tương lai.");
+        if (b.createdAt != null && at.isBefore(b.createdAt)) throw DomainException.bad("Thời điểm khách báo hủy không được trước lúc tạo đơn.");
+        if (!at.isBefore(pickupDayEnd))
+            throw DomainException.bad("Khách báo hủy sau khi hết ngày nhận: ghi nhận khách không đến nhận (no-show), không hủy theo yêu cầu của khách.");
+        return at;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)

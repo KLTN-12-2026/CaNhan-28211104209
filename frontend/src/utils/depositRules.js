@@ -52,3 +52,27 @@ export function cancellationCauses(booking) {
     },
   ];
 }
+
+/** Q-NS (13/11/2026): channels the customer may have used to ask for the cancellation, as the backend accepts them. */
+export const REPORT_CHANNELS = [
+  { value: "PHONE", label: "Điện thoại/hotline" },
+  { value: "CHAT", label: "Tin nhắn/chat" },
+  { value: "BRANCH", label: "Tại chi nhánh" },
+  { value: "OTHER", label: "Khác" },
+];
+
+function vietnamDate(value) {
+  const date = new Date(value);
+  if (!value || !Number.isFinite(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+/**
+ * Q-NS: Staff entering "khách yêu cầu hủy" after the pickup day (Vietnam) records when and how the customer asked.
+ * Admin keeps the existing exception; within the pickup day the record is not asked for.
+ */
+export function customerReportNeeded(booking, now, role) {
+  if (role !== "STAFF" || !booking?.startAt) return false;
+  const today = vietnamDate(now), pickupDay = vietnamDate(booking.startAt);
+  return Boolean(today && pickupDay && today > pickupDay);
+}
