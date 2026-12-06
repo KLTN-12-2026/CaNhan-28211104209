@@ -6,6 +6,7 @@ import com.carrental.modules.booking.service.DepositPolicy;
 import com.carrental.modules.payment.repository.PaymentRepository;
 import com.carrental.modules.payment.repository.PaymentRepository.*;
 import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import java.time.Clock;
@@ -14,6 +15,9 @@ import java.util.*;
 
 @Service
 public class PaymentService {
+    @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
+    /** TS1-QRIMG: optional picture of a real bank QR, shown for illustration only. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private DepositQrImage illustration;
     private final PaymentRepository repo;
     private final BookingService bookings;
     private final PaymentSettings settings;
@@ -37,6 +41,7 @@ public class PaymentService {
 
     @Transactional
     public Session start(Actor actor, String bookingId, String ip) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         var b = bookings.view(bookings.require(actor, bookingId));
         if (DepositPolicy.isVnpayMethod(b.deposit().method())) {
             settings.requireNew();
@@ -62,6 +67,7 @@ public class PaymentService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Object summary(Actor actor, String bookingId) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         var b = bookings.reconciliationView(actor, bookingId);
         var result = new LinkedHashMap<String, Object>();
         result.put("sandbox", true);
@@ -78,6 +84,40 @@ public class PaymentService {
         }
         if (b.qrReconciliation() != null) result.put("qrReconciliation", b.qrReconciliation());
         return result;
+    }
+
+    /** Customer QR details are issued here so the verification rule cannot be bypassed at the controller. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> qrPayload(Actor actor, String bookingId) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
+        var booking = bookings.view(bookings.require(actor, bookingId));
+        requireDemoQr(booking);
+        return Map.of(
+            "payload", QrGenerator.buildDemoPayload(BookingService.requestCode(booking.id()), booking.deposit().amount()),
+            "requestCode", BookingService.requestCode(booking.id()), "amount", booking.deposit().amount(),
+            "receiverSnapshot", booking.deposit().receiverSnapshot(), "paymentDueAt", booking.deposit().paymentDueAt(),
+            "reviewDueAt", booking.deposit().reviewDueAt(), "originalHoldUntil", booking.deposit().originalHoldUntil(),
+            "warning", "Mô phỏng — Không chuyển tiền thật", "illustrativeQr", illustration().isPresent());
+    }
+
+    @Transactional(readOnly = true)
+    public DepositQrImage.Image qrImage(Actor actor, String bookingId) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
+        var booking = bookings.view(bookings.require(actor, bookingId));
+        requireDemoQr(booking);
+        // TS1-QRIMG: the same checks guard the configured illustration; without one, the generated DEMO QR as before.
+        return illustration().orElseGet(() -> new DepositQrImage.Image(QrGenerator.generatePng(
+            QrGenerator.buildDemoPayload(BookingService.requestCode(booking.id()), booking.deposit().amount()), 300), "image/png"));
+    }
+
+    private java.util.Optional<DepositQrImage.Image> illustration() {
+        return illustration == null ? java.util.Optional.empty() : illustration.image();
+    }
+
+    private static void requireDemoQr(BookingService.View booking) {
+        if (!booking.deposit().required()) throw DomainException.conflict("Đơn không yêu cầu cọc.");
+        if (!DepositPolicy.isDemoQrMethod(booking.deposit().method())) throw DomainException.conflict("Đơn không dùng phương thức QR giả lập.");
+        if (booking.deposit().approvedAt() == null) throw DomainException.conflict("Đơn chưa được duyệt hồ sơ.");
     }
 
     static Map<String, Object> customerPayment(Payment p) {
@@ -334,6 +374,8 @@ public class PaymentService {
         return repo.refund(refundId);
     }
 
+    // TS1-B3 F-B3-1: the internal call to decide() bypasses its proxy, so this method must open the transaction itself.
+    @Transactional
     public Object decideManualRefund(Actor admin, String refundId, long version, long amount, String reason, String note) {
         return decide(admin, refundId, version, amount, reason, note);
     }

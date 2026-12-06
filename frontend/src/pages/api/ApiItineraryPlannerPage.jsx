@@ -31,10 +31,13 @@ function getVietnamDateStrings() {
 
 export default function ApiItineraryPlannerPage() {
   const { user } = useAuth();
+  const pendingEmailVerification = user?.role === "USER" && user.emailVerified === false;
   const navigate = useNavigate();
 
   const [locations, setLocations] = useState([]);
-  const namesById = Object.fromEntries(locations.map((loc) => [loc.id, loc.name]));
+  // Names come from every active location, not only the selectable ones: the backend explains the
+  // locations it left out (e.g. missing duration), and those are exactly the ones not selectable here.
+  const [namesById, setNamesById] = useState({});
   const [categories, setCategories] = useState([]);
   const [loadingLocations, setLoadingLocations] = useState(true);
 
@@ -121,7 +124,9 @@ export default function ApiItineraryPlannerPage() {
     listActiveLocations(ctrl.signal)
       .then((data) => {
         if (!active) return;
-        const valid = (data || []).filter((l) => l.metadata && l.metadata.durationMinutes > 0);
+        const all = data || [];
+        setNamesById(Object.fromEntries(all.filter((l) => l.id && l.name).map((l) => [l.id, l.name])));
+        const valid = all.filter((l) => l.metadata && l.metadata.durationMinutes > 0);
         setLocations(valid);
         if (valid.length > 0) {
           setStartLocationId(valid[0].id);
@@ -145,6 +150,10 @@ export default function ApiItineraryPlannerPage() {
 
   async function handlePreview(e) {
     e.preventDefault();
+    if (pendingEmailVerification) {
+      setError("Bạn cần xác thực email trước khi dùng AI lập hành trình.");
+      return;
+    }
     if (saveAbortRef.current) return;
     setError("");
     setPreviewResult(null);
@@ -183,6 +192,10 @@ export default function ApiItineraryPlannerPage() {
 
   async function handleSave(e) {
     e.preventDefault();
+    if (pendingEmailVerification) {
+      setError("Bạn cần xác thực email trước khi lưu hành trình.");
+      return;
+    }
     if (saveAbortRef.current) return;
     if (!user || user.role !== "USER") {
       navigate("/login");
@@ -261,6 +274,7 @@ export default function ApiItineraryPlannerPage() {
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[340px_1fr]">
+        {pendingEmailVerification ? <div className="lg:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Bạn cần <Link className="font-semibold underline" to="/verify-email">xác thực email</Link> trước khi dùng AI lập hoặc lưu hành trình.</div> : null}
         <form className="panel h-fit space-y-4" onSubmit={handlePreview}>
           <fieldset disabled={saving} className="space-y-4">
           <Field label="Khu vực hoạt động">
@@ -339,7 +353,7 @@ export default function ApiItineraryPlannerPage() {
 
           <button
             type="submit"
-            disabled={saving || busy || loadingLocations || locations.length === 0}
+            disabled={pendingEmailVerification || saving || busy || loadingLocations || locations.length === 0}
             className="btn w-full justify-center"
           >
             {busy ? "Đang tính toán tuyến đường..." : "Xem trước kế hoạch"}
@@ -481,7 +495,7 @@ export default function ApiItineraryPlannerPage() {
                           {isCustomer ? (
                             <button
                               type="submit"
-                              disabled={saving}
+                              disabled={pendingEmailVerification || saving}
                               className="btn"
                             >
                               {saving ? "Đang lưu..." : "Lưu vào tài khoản"}

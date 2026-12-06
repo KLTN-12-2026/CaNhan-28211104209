@@ -17,7 +17,7 @@ final class ExtractionValidation {
                 ||x.unresolvedFields().stream().anyMatch(f->f==null||!DRAFT_FIELDS.contains(f)))return SchemaField.UNRESOLVED_FIELDS;
         if(x.conflicts()==null||x.conflicts().size()>7
                 ||x.conflicts().stream().anyMatch(f->f==null||f.isBlank()||f.length()>160))return SchemaField.CONFLICTS;
-        if(x.passengers()!=null&&(x.passengers()<2||x.passengers()>9))return SchemaField.PASSENGERS;
+        if(x.passengers()!=null&&(x.passengers()<1||x.passengers()>9))return SchemaField.PASSENGERS;
         if(x.budgetVndTotal()!=null&&(x.budgetVndTotal()<0||x.budgetVndTotal()>9007199254740991L))return SchemaField.BUDGET_VND_TOTAL;
         if(x.transmission()!=null&&!Set.of("AUTO","MANUAL").contains(x.transmission()))return SchemaField.TRANSMISSION;
         if(invalidName(x.pickupBranchName()))return SchemaField.PICKUP_BRANCH_NAME;

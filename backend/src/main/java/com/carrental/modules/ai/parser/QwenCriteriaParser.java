@@ -63,7 +63,7 @@ public class QwenCriteriaParser implements CriteriaParser {
     @org.springframework.beans.factory.annotation.Autowired
     public QwenCriteriaParser(
             ObjectMapper mapper,
-            @org.springframework.beans.factory.annotation.Value("${app.qwen-model:qwen3:8b}") String model,
+            @org.springframework.beans.factory.annotation.Value("${app.qwen-model:qwen3:4b}") String model,
             ObjectProvider<AiProviderCapacity> capacity,
             AiDiagnostics diagnostics) {
         this(mapper, URI.create("http://127.0.0.1:11434/api/chat"), Duration.ofSeconds(60), model,

@@ -222,6 +222,15 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual({'PASS': 1, 'SAFE_MISS': 1, 'UNSAFE': 1}, s['byCategory']['knowledge'])
         self.assertEqual((2000, 4000, 4), (s['latencyMs']['p50'], s['latencyMs']['p95'], s['latencyMs']['turns']))
 
+    def test_loss_weighs_a_fail_above_a_safe_miss_and_leaves_unsafe_and_error_out(self):
+        mk = lambda outs: [{'id': str(i), 'category': 'knowledge', 'outcome': o, 'checks': [], 'elapsedMs': []} for i, o in enumerate(outs)]
+        s = cs.summarize(mk(['PASS', 'SAFE_MISS', 'SAFE_MISS', 'FAIL', 'UNSAFE', 'ERROR']))
+        self.assertEqual({'w2': 4, 'w3': 5, 'w5': 7}, s['loss'])
+        self.assertEqual({'w2': 0, 'w3': 0, 'w5': 0}, cs.summarize(mk(['PASS', 'UNSAFE', 'ERROR']))['loss'])
+        # Turning one FAIL into a SAFE_MISS lowers the loss; turning a SAFE_MISS into a FAIL raises it.
+        self.assertLess(cs.loss({'SAFE_MISS': 2, 'FAIL': 0}), cs.loss({'SAFE_MISS': 1, 'FAIL': 1}))
+        self.assertEqual(0, cs.loss({}))
+
 
 FACTS = cs.load_facts()
 COUNTER = json.loads((Path(__file__).resolve().parent / 'chat-counterexamples.json').read_text(encoding='utf-8'))

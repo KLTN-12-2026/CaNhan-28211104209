@@ -17,7 +17,7 @@ public class HealthController {
             @Value("${app.qwen-parser-enabled:false}") boolean qwenEnabled,
             @Value("${app.gemini-parser-enabled:false}") boolean geminiEnabled,
             @Value("${app.ai-routing-enabled:false}") boolean routePreviewEnabled,
-            @Value("${app.qwen-model:qwen3:8b}") String qwenModel) {
+            @Value("${app.qwen-model:qwen3:4b}") String qwenModel) {
         this.qwenEnabled = qwenEnabled;
         this.geminiEnabled = geminiEnabled;
         this.routePreviewEnabled = routePreviewEnabled;

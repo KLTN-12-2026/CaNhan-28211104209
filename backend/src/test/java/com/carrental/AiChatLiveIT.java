@@ -27,13 +27,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * C3.2: chat and in-chat vehicle search over HTTP with the real local Qwen (qwen3:8b) and the database the
+ * C3.2: chat and in-chat vehicle search over HTTP with the real local Qwen (qwen3:4b by default) and the database the
  * runner provides (a marked MySQL schema). Never part of the default suite; the runner requires
  * KDRIVE_AI_LIVE_FLOW=true. Each turn is asked once; the full transcript is printed before any assertion.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-live-secret-at-least-32-bytes-long",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=qwen3:8b",
+    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}",
     "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
     "app.seed-enabled=true", "app.seed-password=AiChatLiveOnly123!",
     "app.ai-daily-limit=100",

@@ -30,7 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-eval-secret-at-least-32-bytes-long",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:8b}",
+    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}",
     "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
     "app.seed-enabled=true", "app.seed-password=AiChatEvalOnly123!",
     // The evaluation measures answers, not the daily allowance.
@@ -126,7 +126,7 @@ class AiChatEvaluationIT {
         var report = json.createObjectNode();
         report.put("startedAt", Instant.now().toString());
         report.put("split", cases.path("split").asText());
-        report.put("model", System.getProperty("ai.eval.model", "qwen3:8b"));
+        report.put("model", System.getProperty("ai.eval.model", "qwen3:4b"));
         report.put("criteriaCarry", "last-returned");
         report.put("branchNames", branchNames(System.getProperty("ai.chat.branchNames", "fixture")));
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));

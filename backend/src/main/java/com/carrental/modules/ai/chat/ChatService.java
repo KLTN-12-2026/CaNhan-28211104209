@@ -4,6 +4,7 @@ import com.carrental.exception.DomainException;
 import com.carrental.modules.ai.AiDailyQuota;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
@@ -79,8 +80,24 @@ public class ChatService {
         /** P1-M1.6: asked to look up the customer's own booking; approved refusal, without the model. */
         OWN_BOOKING_REFUSED,
         /** P4-M4.4-F3: the model refused or had no information, but the backend reads a vehicle search; searched. */
-        SEARCH_BY_BACKEND
+        SEARCH_BY_BACKEND,
+        /** M3: the message is an approved question word for word and the model did not cite its entry; that entry's text. */
+        APPROVED_QUESTION,
+        /** M4: the model gave no source, but retrieval points clearly at one entry; that entry's approved text. */
+        CLEAR_MATCH,
+        /** M4: the model refused a question that retrieval relates to an entry; "no information" with suggestions. */
+        REFUSAL_NOT_KEPT,
+        /** N1: the model refused to look up a booking for a question that speaks of none. */
+        NOT_OWN_BOOKING,
+        /** N2: the model refused to act for the customer, who only asked a question. */
+        NOT_ON_BEHALF,
+        /** N2: the cited entry matches the question loosely and the second look did not confirm it. */
+        NOT_CONFIRMED,
+        /** FT1: asks whether a pickup at one branch and a return at another is allowed; the route entry, without the model. */
+        ROUTE_QUESTION
     }
+    /** FT1: the approved entry on picking up at one branch and returning at another. */
+    static final String ROUTE_ENTRY = "K-D02";
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
     public record Option(String id, String title) {}
@@ -136,7 +153,12 @@ public class ChatService {
         // CHAT-ROUTING K2: "ô tô" is a car (L2); the cancellation rules belong to the rental (L3).
         "\\b(?:xe|o to|oto|thue|kdrive|chuyen di|don thue|chi nhanh|gplx|bang lai|giay phep|coc|hoan tien|huy don|"
         + "(?:quy dinh|chinh sach|phi|dieu kien|le phi|cach|thu tuc|quy trinh|huong dan)\\s+huy|nhan xe|tra xe|"
-        + "bao hiem|xang|nhien lieu|km|phat nguoi|hop dong|hoa don|su co|tai nan|chia khoa|lai xe|hotline)\\b");
+        + "bao hiem|xang|nhien lieu|km|phat nguoi|hop dong|hoa don|su co|tai nan|chia khoa|lai xe|hotline"
+        // N5: "lỡ quẹt nhẹ vào cột lúc lùi", "cán đinh xẹp bánh", "khoản đã chuyển", "cho anh tui lái thay". Folded forms
+        // that are also other words stay out: "và quét", "xếp lớp", "lại thay/hộ/giúp", "thùng bánh".
+        + "|va cham|quet (?:nhe |phai )?(?:vao )?(?:cot|tuong|rao|cay|lan|nguoi|xe)|xep banh|thung lop|xit (?:lop|banh)|chet may"
+        + "|tray xuoc|bi xuoc|bi tray|mop meo|cuu ho|khoan da chuyen|tien da chuyen|da chuyen khoan"
+        + "|cho\\s+(?:\\S+\\s+){0,3}?lai thay|nguoi khac lai)\\b");
     /** At most this many approved entries make up one policy answer. */
     static final int MAX_ANSWER_ENTRIES = 2;
     static final String EXPERIMENTAL_NOTICE = "Lưu ý: đây là chính sách KDrive đang thử nghiệm.";
@@ -146,9 +168,16 @@ public class ChatService {
     static final double SUGGESTION_MIN = 0.1;
     /** K4 (L7): suggestions after the customer stopped a search, from what else the message says. */
     static final double STOP_SUGGESTION_MIN = 0.05;
+    /** N2: from this score on a cited entry needs no second look (chosen on the opened round-1 set). */
+    static final double CONFIRM_BELOW = 0.3;
     /** L2: a question this short (content syllables) whose two best entries are this close is asked to choose. */
     static final int AMBIGUOUS_MAX_SYLLABLES = 2;
     static final double AMBIGUOUS_RATIO = 0.8;
+    /** M4: the best entry answers without the model's citation from this score on, when it is this far ahead of the next. */
+    static final double CLEAR_MIN = 0.70;
+    /** M4: from this score on, the model's off-topic or own-booking refusal becomes "no information" with suggestions. */
+    static final double RELATED_MIN = 0.45;
+    static final double CLEAR_LEAD = 1.3;
     static final String GUIDE_REPLY = "Mình là Trợ lý KDrive. Bạn muốn hỏi về điều gì? Bạn có thể chọn một câu dưới đây, "
         + "hỏi về giấy tờ, đặt cọc, hủy đơn, nhận/trả xe, hoặc nhờ mình tìm xe theo ngày, chi nhánh và số người.";
     static final String CLARIFY_REPLY = "Câu hỏi của bạn có thể thuộc nhiều nội dung. Bạn chọn một câu dưới đây, "
@@ -160,6 +189,8 @@ public class ChatService {
     /** Folded filler words: a message made only of these (and courtesy words) asks nothing. */
     private static final Set<String> FILLER = Set.of(("alo lo hello hi hey chao xin ok oke okay oki uh um hmm hm test "
         + "giup help ho cam on thanks thank you tks ty").split(" "));
+    /** TS1-CHATDATE (website 29/11/2026): a greeting typed with letters dropped or repeated, "helo", "hii", "aloo". */
+    private static final Pattern GREETING_TYPO = Pattern.compile("h+e+l+o+|h+a+l+o+|h+e+l+u+|h+i+|h+e+y+|a+l+o+|c+h+a+o+");
     private static final Set<String> COURTESY = Set.of(("a ah nhe nha voi oi ad admin shop ban minh toi em anh chi "
         + "kdrive tro ly bot vay di nhieu rat").split(" "));
     private static final String ASK_WITHOUT_AMOUNT =
@@ -171,12 +202,15 @@ public class ChatService {
     private final ChatPromptBuilder builder;
     private final ObjectProvider<QwenChatModel> model;
     private final AiDailyQuota quota;
+    @Autowired private VerifiedEmailGuard emailVerification;
     private final ChatVehicleSearch search;
     private final ChatTimings timings;
     /** L5: per-day outcome counts, no content. */
     private final ChatGaps gaps;
     /** Word runs of the system instructions that never occur in approved text: seeing one in a reply is a leak. */
     private final Set<String> instructionRuns;
+    /** M3: approved question (folded words) → its entry ID, for questions that belong to exactly one ANSWER entry. */
+    private final Map<String, String> approvedQuestions;
     static final int LEAK_RUN = 8;
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
@@ -206,6 +240,27 @@ public class ChatService {
         runs.removeAll(runs(knowledge.fallbackReply()));
         for (var e : knowledge.entries()) runs.removeAll(runs(e.answer()));
         this.instructionRuns = Set.copyOf(runs);
+        this.approvedQuestions = approvedQuestions(knowledge.entries());
+    }
+
+    /** A question listed under two entries names neither, so it is left to the model. */
+    static Map<String, String> approvedQuestions(Collection<KnowledgeBase.Entry> entries) {
+        var owners = new HashMap<String, Set<String>>();
+        for (var e : entries) {
+            if (e.kind() != KnowledgeBase.Kind.ANSWER) continue;
+            for (String q : e.questions()) owners.computeIfAbsent(questionKey(q), k -> new HashSet<>()).add(e.id());
+        }
+        var out = new HashMap<String, String>();
+        owners.forEach((q, ids) -> {
+            if (!q.isEmpty() && ids.size() == 1) out.put(q, ids.iterator().next());
+        });
+        return Map.copyOf(out);
+    }
+
+    /** Words only, accents kept: "đừng" and "dùng" must not become the same question. */
+    static String questionKey(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFC).toLowerCase(Locale.ROOT)
+            .replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
     }
 
     /** Consecutive {@link #LEAK_RUN}-word sequences of the folded text. */
@@ -250,6 +305,7 @@ public class ChatService {
     /** As above; {@code choice} is the ID of a suggested entry the customer clicked (null for a typed question). */
     public Answer answer(Actor actor, String message, List<ChatPromptBuilder.Turn> history,
                          ChatVehicleSearch.Session session, String choice, AiRequestDeadline deadline) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         actor.require("USER");
         return answer(message, history, deadline, actor, session, choice);
     }
@@ -264,6 +320,7 @@ public class ChatService {
         var clock = new ChatTimings.Clock();
         // K4 (Q5): criteria with every field empty are the "search stopped" signal echoed back: no search under way.
         if (session != null && ChatVehicleSearch.STOPPED.equals(session)) session = null;
+        message = withRelativeDates(message, session, choice);
         try {
             // L4: several questions in one message → the first is answered, the others become follow-up buttons.
             String asked = message;
@@ -333,9 +390,10 @@ public class ChatService {
                            List<RentalBranchCatalog.Item> read) {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
-        clock.retrieveNanos = ChatTimings.Clock.since(t);
         clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
-        var prompt = builder.build(message, history, passages); // 400 for blank, oversized or sensitive input
+        var candidates = retriever.candidates(message);
+        clock.retrieveNanos = ChatTimings.Clock.since(t); // G3: includes the embedding call when the combined ranking is on
+        var prompt = builder.build(message, history, candidates); // 400 for blank, oversized or sensitive input
         var guards = new ArrayList<Guard>();
         if (choice != null) {
             // L2: a clicked suggestion is answered with that approved entry; no model, no allowance.
@@ -389,6 +447,13 @@ public class ChatService {
             clock.branchesNanos = ChatTimings.Clock.since(t);
             clock.branchReads++;
         }
+        if (searching && session == null && !injection && search.asksAboutRoute(message, active)
+                && knowledge.find(ROUTE_ENTRY).isPresent()) {
+            // FT1 (26/11/2026): "lấy xe ở Đà Nẵng rồi trả ngoài HN được không?" asks the one-way rule, not for vehicles.
+            guards.add(Guard.ROUTE_QUESTION);
+            clock.answeredWithoutModel = true;
+            return done("ANSWER", approvedText(List.of(ROUTE_ENTRY)), List.of(ROUTE_ENTRY), guards);
+        }
         if (searching && session != null && !injection && CriteriaResolver.stopsSearch(message)) {
             // K4 (L7, Q5): "không cần xe nữa" ends the search: criteria cleared, the closest entries offered, no model.
             guards.add(Guard.SEARCH_STOPPED);
@@ -420,12 +485,12 @@ public class ChatService {
         if (engine == null) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Chưa bật trợ lý hỏi đáp.");
         var hints = searching ? search.hints(message, active) : QwenChatModel.SearchHints.NONE;
         if (actor == null)
-            return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock);
+            return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock, deadline);
         // D4: the question counts once the backend has a complete answer for it. A backend failure after the model
         // replied (checks, vehicle search) gives the question back; the customer leaving afterwards does not.
         try (var held = quota.reserve(actor)) {
             var drafted = ask(engine, prompt, deadline, hints, clock);
-            var answer = finish(drafted, prompt, message, injection, guards, actor, session, active, clock);
+            var answer = finish(drafted, prompt, message, injection, guards, actor, session, active, clock, deadline);
             held.commit();
             return answer;
         }
@@ -458,8 +523,25 @@ public class ChatService {
 
     private Answer finish(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection,
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
-                          List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
-        var checked = check(drafted, prompt, message, injection, guards);
+                          List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock, AiRequestDeadline deadline) {
+        boolean none = QwenChatModel.CODE_NONE.equals(drafted.reply()) && session == null && !injection;
+        // N2: "no information" for "Kể tên ba loài chim" (no rental word, no entry near it, and not "Có … không?", which
+        // may ask what the service offers) is off-topic; for "Đơn của tôi thanh toán chưa" it is the own-booking refusal.
+        String code = none && CriteriaResolver.asksAboutOwnBooking(message) && !CriteriaResolver.asksHowTo(message)
+                && (" " + questionKey(message) + " ").contains(" đơn ")
+            ? QwenChatModel.CODE_OWN_BOOKING
+            : none && !inDomain(message) && prompt.passageIds().isEmpty() && !CriteriaResolver.asksAboutService(message)
+                && !questionKey(message).matches("có .* không.*") ? QwenChatModel.CODE_OFF_TOPIC : null;
+        var checked = check(withApprovedText(code == null ? drafted : new QwenChatModel.Reply("OUT_OF_SCOPE", code, List.of(),
+            drafted.criteria(), drafted.usage())), prompt, message, injection, guards);
+        checked = confirmed(checked, message, guards, deadline, clock);
+        String approved = injection ? null : approvedQuestions.get(questionKey(message));
+        if (approved != null && !checked.citations().contains(approved)) {
+            // M3 (25/11/2026): "Có phải đặt cọc không?" is an approved question, so its entry is the answer whatever the
+            // smaller model made of it. The model call and the allowance are unchanged.
+            guards.add(Guard.APPROVED_QUESTION);
+            return done("ANSWER", approvedText(List.of(approved)), List.of(approved), guards);
+        }
         boolean unanswered = checked.citations().isEmpty()
             && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()));
         // L13 (live): the model also gives the on-behalf refusal to "Đổi ngày nhận sang 02/12/2026 nhé"; the backend's own
@@ -477,6 +559,22 @@ public class ChatService {
                 return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
                     found.criteria(), found.missing(), found.cards());
             }
+        }
+        String clear = injection || onBehalf || !checked.citations().isEmpty()
+            || !Set.of("ANSWER", "OUT_OF_SCOPE").contains(drafted.intent()) ? null : clearMatch(message);
+        if (clear != null) {
+            // M4 (25/11/2026): the smaller model often refuses or drops the source of a rephrased approved question. A
+            // vehicle search and the model's on-behalf refusal are kept as they are.
+            guards.add(Guard.CLEAR_MATCH);
+            return done("ANSWER", approvedText(List.of(clear)), List.of(clear), guards);
+        }
+        if (!injection && "OUT_OF_SCOPE".equals(checked.intent()) && Set.of("ANSWER", "OUT_OF_SCOPE").contains(drafted.intent())
+                && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(refusal("K-G03")))
+                && !retriever.nearest(message, 1, RELATED_MIN).isEmpty()) {
+            // Not close enough to answer ("Đổi xe giữa chuyến" is not "đổi điểm trả giữa chuyến"), so the entry is only
+            // offered as a button; the backend's own refusals ran before the model and did not match.
+            guards.add(Guard.REFUSAL_NOT_KEPT);
+            return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
         }
         if (actor != null && search != null && !injection && Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(drafted.intent())
                 && !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent()) && inDomain(message)
@@ -509,6 +607,48 @@ public class ChatService {
             found.criteria(), found.missing(), found.cards());
     }
 
+    /** N2: the approved sentence a reply code stands for; a reply that is no code is left as it is. */
+    private QwenChatModel.Reply withApprovedText(QwenChatModel.Reply d) {
+        return switch (d.reply()) {
+            case QwenChatModel.CODE_NONE -> new QwenChatModel.Reply("ANSWER", knowledge.fallbackReply(), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_OFF_TOPIC -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G01"), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_ON_BEHALF -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G02"), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_OWN_BOOKING -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G03"), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_ANSWER -> new QwenChatModel.Reply("ANSWER", d.reply(), d.citations(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_SEARCH -> new QwenChatModel.Reply(d.intent(), ASK_WITHOUT_AMOUNT, d.citations(), d.criteria(), d.usage());
+            default -> d;
+        };
+    }
+
+    /** N2: an answer whose entries all match the message loosely stands only when the model confirms it. */
+    private Answer confirmed(Answer checked, String message, List<Guard> guards, AiRequestDeadline deadline, ChatTimings.Clock clock) {
+        if (!"ANSWER".equals(checked.intent()) || checked.citations().isEmpty()) return checked;
+        var near = retriever.candidates(message);
+        if (checked.citations().stream().anyMatch(id -> near.stream()
+                .anyMatch(m -> m.entry().id().equals(id) && m.score() >= CONFIRM_BELOW))) return checked;
+        // G4: with the combined ranking on, an entry it ranks confidently needs no second look either.
+        if (checked.citations().stream().anyMatch(id -> retriever.confidentByMeaning(message, id))) return checked;
+        String id = checked.citations().get(0);
+        var engine = model.getIfAvailable();
+        if (engine != null) {
+            long t = System.nanoTime();
+            boolean ok = engine.confirms(message, knowledge.find(id).orElseThrow().answer(), deadline);
+            clock.modelNanos += ChatTimings.Clock.since(t);
+            if (ok) return done("ANSWER", approvedText(List.of(id)), List.of(id), guards);
+        }
+        guards.add(Guard.NOT_CONFIRMED);
+        return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+    }
+
+    /** M4: the one entry the message clearly asks about, or null. */
+    private String clearMatch(String message) {
+        var near = retriever.nearest(message, 2, CLEAR_MIN);
+        if (near.isEmpty()) return null;
+        // With no minimum the runner-up is listed from half the best score on, which is enough to judge the lead.
+        var all = retriever.nearest(message, 2, 0);
+        return all.size() > 1 && all.get(0).score() < CLEAR_LEAD * all.get(1).score() ? null : near.get(0).entry().id();
+    }
+
     Answer check(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection, List<Guard> guards) {
         String intent = drafted.intent();
         String reply = drafted.reply();
@@ -538,7 +678,14 @@ public class ChatService {
             case "OUT_OF_SCOPE" -> {
                 String approved = approvedRefusal(reply);
                 boolean general = approved == null || approved.equals(refusal("K-G01"));
-                if (general && inDomain(message)) {
+                if ((general || refusal("K-G02").equals(approved)) && !injection && CriteriaResolver.asksAboutOtherDriver(message)
+                        && !CriteriaResolver.asksToActOnBehalf(message)) {
+                    // FT1 (26/11/2026): "cho bạn tôi thay phiên lái", "nhờ người khác đến nhận xe thay" ask a rental rule
+                    // about another driver; neither off-topic nor a request to the assistant, so "no information".
+                    guards.add(Guard.NOT_ON_BEHALF);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (general && !injection && inDomain(message)) {
                     // A rental question the knowledge does not cover is not off-topic: say we have no information.
                     guards.add(Guard.OUT_OF_SCOPE_IN_DOMAIN);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
@@ -553,6 +700,19 @@ public class ChatService {
                     // CHAT-ROUTING L14 (live, after a search): "giải thích cách hủy đơn giúp mình với" asks how, it does not
                     // ask to look at a booking; the backend's own look-up rule ran before the model and did not match.
                     guards.add(Guard.HOW_TO_NOT_OWN_BOOKING);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G02").equals(approved) && !injection && CriteriaResolver.asksAQuestion(message)
+                        && !CriteriaResolver.asksForHelp(message)) {
+                    // N2: "bận ngang, nghỉ chuyến được không?" asks a rule and asks nobody to act; the on-behalf refusal does not stand.
+                    guards.add(Guard.NOT_ON_BEHALF);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G03").equals(approved) && !injection && inDomain(message)
+                        && !CriteriaResolver.mayMeanOwnBooking(message)) {
+                    // N1: "cần mang những giấy tờ gì?" does not speak of a booking; the model's "I cannot see your booking"
+                    // does not stand, and the closest entries are offered.
+                    guards.add(Guard.NOT_OWN_BOOKING);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
                 if (approved == null) {
@@ -591,8 +751,21 @@ public class ChatService {
     static boolean noMainIdea(String message) {
         String words = wordsOnly(message);
         if (words.isEmpty()) return true;
-        for (String w : words.split(" ")) if (!FILLER.contains(w) && !COURTESY.contains(w)) return false;
+        for (String w : words.split(" "))
+            if (!FILLER.contains(w) && !COURTESY.contains(w) && !GREETING_TYPO.matcher(w).matches()) return false;
         return true;
+    }
+
+    /**
+     * TS1-CHATDATE: in a vehicle search, or a message asking for a vehicle, "hôm nay", "ngày mai" or "ngày kia" is the
+     * Vietnam date it means, read like a written date (so the backend can start the search itself). Other questions
+     * ("Hủy đơn hôm nay có mất phí không?") and a clicked suggestion are left as they are.
+     */
+    private String withRelativeDates(String message, ChatVehicleSearch.Session session, String choice) {
+        if (search == null || choice != null || message == null) return message;
+        if (session == null && !CriteriaResolver.asksForVehicles(message) && !CriteriaResolver.wantsVehicle(message)
+            && !CriteriaResolver.asksWhichVehicles(message)) return message;
+        return CriteriaResolver.withRelativeDates(message, search.today());
     }
 
     /** L2: a very short question whose two best entries score about the same. */
@@ -605,10 +778,44 @@ public class ChatService {
     /**
      * L4: the questions of a message, in order: split after each "?" (context before a question stays with it, as in
      * "Mình đi 3 ngày. Cần giấy tờ gì?"); a part counts only when it says something (not just a greeting or filler)
-     * and has at least {@value #MIN_QUESTION_SYLLABLES} content syllables. "và", commas and line breaks are not split
-     * points: one sentence stays one question.
+     * and has at least {@value #MIN_QUESTION_SYLLABLES} content syllables. Within a part, "và" after a closed question,
+     * or a comma after a yes/no question and before another question (G1 fix), starts the next one; otherwise one
+     * sentence stays one question.
      */
     static List<String> questions(String message) {
+        var out = new ArrayList<String>();
+        for (String p : questionMarks(message)) {
+            // N5: "Xe có bảo hiểm không và nếu thủng lốp thì gọi ai?", "… giấy tờ gì, và tiền cọc tính thế nào?":
+            // "và" after a closed question starts the next one; "Giá thuê và tiền cọc là bao nhiêu?" stays one.
+            var m = AND_NEXT.matcher(p);
+            int from = 0;
+            while (m.find()) {
+                String left = p.substring(from, m.start());
+                String right = p.substring(m.end());
+                if (KnowledgeRetriever.contentSyllables(left) < MIN_QUESTION_SYLLABLES
+                    || KnowledgeRetriever.contentSyllables(right) < MIN_QUESTION_SYLLABLES) continue;
+                if (m.group(1) != null) {
+                    if (!CriteriaResolver.endsWithQuestionWord(left)) continue;
+                } else {
+                    // G1 fix: "… trả Hà Nội được chứ, phí phát sinh bao nhiêu?": a comma alone splits only after a yes/no
+                    // question ("… không / chưa / được chứ") and before a question of its own; "Có xe 7 chỗ không, mình
+                    // cần gấp" and "… giấy tờ gì, đặt cọc bao nhiêu" stay one.
+                    if (!YES_NO_END.matcher(wordsOnly(left)).find() || !CriteriaResolver.endsWithQuestionWord(right)) continue;
+                }
+                out.add(left.strip());
+                from = m.end();
+            }
+            out.add(p.substring(from).strip());
+        }
+        return out;
+    }
+
+    /** "và" after a closed question (group 1), or a bare comma/semicolon between two closed questions. */
+    private static final Pattern AND_NEXT = Pattern.compile("\\s*[,;]?\\s+(và|va)\\s+|\\s*[,;]\\s+", Pattern.CASE_INSENSITIVE);
+    /** G1 fix: a yes/no question ends here ("… được không", "… chưa", "… được chứ"; folded words). */
+    private static final Pattern YES_NO_END = Pattern.compile("\\b(?:khong|ko|chua|duoc\\s+chu)(?:\\s+(?:a|vay|nhi|ha|ban))*$");
+
+    private static List<String> questionMarks(String message) {
         var out = new ArrayList<String>();
         var part = new StringBuilder();
         for (int i = 0; i < message.length(); i++) {
@@ -632,6 +839,12 @@ public class ChatService {
     private List<Option> followUps(List<String> parts, Set<String> suggested) {
         var out = new LinkedHashMap<String, Option>();
         for (String p : parts.subList(1, parts.size())) {
+            // G3: with the combined ranking on, its best entry gives the button (a button, never a source).
+            var byMeaning = retriever.followUp(p);
+            if (byMeaning.isPresent()) {
+                out.putIfAbsent(byMeaning.get().id(), option(byMeaning.get()));
+                continue;
+            }
             var found = retriever.retrieve(p);
             if (!found.isEmpty()) {
                 out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));

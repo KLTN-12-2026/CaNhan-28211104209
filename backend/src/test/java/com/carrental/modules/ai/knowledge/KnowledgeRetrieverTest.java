@@ -153,4 +153,29 @@ class KnowledgeRetrieverTest {
         assertTrue(KnowledgeRetriever.features("phí tuyến").containsAll(List.of("phi", "tuyen", "phi_tuyen")));
         assertFalse(KnowledgeRetriever.features("có không").contains("co_khong"), "pairs of function words are dropped");
     }
+
+    /** N2: the model chooses among more entries than are shown as sources, never among far ones. */
+    @Test
+    void candidatesAreBoundedAndIncludeTheRetrievedPassages() {
+        String q = "Có phải đặt cọc không?";
+        var got = retriever.candidates(q);
+        assertTrue(got.size() <= 6 && !got.isEmpty(), got.toString());
+        assertTrue(got.stream().allMatch(m -> m.score() >= 0.14 && m.score() >= 0.2 * got.get(0).score()));
+        assertTrue(got.stream().map(m -> m.entry().id()).toList().containsAll(ids(q)));
+        assertTrue(retriever.candidates("xyz qwerty").isEmpty());
+    }
+
+    /** N5: synonyms chosen on the CX4 development paraphrases; "trẻ em" (folded like "trễ") is not "muộn". */
+    @Test
+    void newSynonymsMeetOnBothSides() {
+        assertEquals(KnowledgeRetriever.canonical(List.of("tra", "muon")), KnowledgeRetriever.canonical(List.of("tra", "tre")));
+        assertEquals(List.of("km"), KnowledgeRetriever.canonical(List.of("kilomet")));
+        assertEquals(List.of("tra", "xe"), KnowledgeRetriever.canonical(List.of("hoan", "xe")));
+        assertEquals(List.of("thue", "them"), KnowledgeRetriever.canonical(List.of("muon", "them")));
+        assertEquals(List.of("ghe", "tre", "em"), KnowledgeRetriever.canonical(List.of("ghe", "tre", "em")));
+        assertEquals(List.of("cam", "co"), KnowledgeRetriever.canonical(List.of("cam", "co")), "\"cầm cờ\" folds the same; left out");
+        assertEquals(List.of("lai", "giup"), KnowledgeRetriever.canonical(List.of("lai", "giup")), "\"lại giúp\"; left out");
+        assertTrue(retriever.candidates("Mai hết hạn mà tui muốn mượn thêm hai bữa, trên app có gia hạn dc k?").stream()
+            .anyMatch(m -> m.entry().id().equals("K-D06")));
+    }
 }

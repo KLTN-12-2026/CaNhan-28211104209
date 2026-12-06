@@ -81,16 +81,21 @@ public final class CriteriaResolver {
     public static String transmissionChange(String text) { return TransmissionPreference.change(text).name(); }
 
     private static final java.util.regex.Pattern PEOPLE = java.util.regex.Pattern.compile(
-        "\\b([0-9]{1,2}|hai|ba|bon|tu|nam|sau|bay|tam|chin)\\s*(?:nguoi|khach|thanh vien)\\b");
+        "\\b([0-9]{1,2}|mot|hai|ba|bon|tu|nam|sau|bay|tam|chin)\\s*(?:nguoi|khach|thanh vien)\\b(?!\\s+(?:ban|khac|nua|lai|quen|than)\\b)");
+    /** N4: "7 chỗ" with its accents, so "cho" (for) and "chỗ đậu" are not seats. */
+    private static final java.util.regex.Pattern SEATS = java.util.regex.Pattern.compile(
+        "(?<![\\p{L}\\p{N}])([0-9]{1,2}|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)\\s*chỗ(?![\\p{L}])(?!\\s+(?:đậu|đỗ|để|nghỉ))");
+    private static final java.util.regex.Pattern NO_SEATS_BEFORE = java.util.regex.Pattern.compile(
+        "(?<![\\p{L}])(?:không|ko|chưa|đừng|tránh|khỏi)(?:\\s+[^\\s,.;]+){0,4}\\s*$");
     private static final java.util.regex.Pattern BARE_COUNT = java.util.regex.Pattern.compile(
-        "^(?:(?:nhom|di|chung minh|minh|toi)\\s+)?([0-9]{1,2}|hai|ba|bon|tu|nam|sau|bay|tam|chin)$");
-    private static final List<String> COUNT_WORDS = List.of("", "", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin");
+        "^(?:(?:nhom|di|chung minh|minh|toi)\\s+)?([0-9]{1,2}|mot|hai|ba|bon|tu|nam|sau|bay|tam|chin)$");
+    private static final List<String> COUNT_WORDS = List.of("", "mot", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin");
 
     private static Integer count(String token) {
         if ("tu".equals(token)) return 4;
         int word = COUNT_WORDS.indexOf(token);
-        int n = word >= 2 ? word : token.matches("[0-9]{1,2}") ? Integer.parseInt(token) : -1;
-        return n >= 2 && n <= 9 ? n : null;
+        int n = word >= 1 ? word : token.matches("[0-9]{1,2}") ? Integer.parseInt(token) : -1;
+        return n >= 1 && n <= 9 ? n : null;
     }
 
     /**
@@ -110,10 +115,48 @@ public final class CriteriaResolver {
         }
         if (found.size() == 1) return found.iterator().next();
         if (!found.isEmpty()) return null;
+        // N5: "2 vợ chồng" is a couple; "2 vợ chồng và 2 bé" or "2 vợ chồng với bạn" is more and is left to ask.
+        if (COUPLE.matcher(words).find()) return 2;
+        // FT1: "mình đi một mình" is one person; "không đi một mình" is not.
+        if (alone(words)) return 1;
         if (!bareAnswer) return null;
         var bare = BARE_COUNT.matcher(words.strip());
         return bare.matches() ? count(bare.group(1)) : null;
     }
+
+    /**
+     * N4 (26/11/2026, owner): the party size, or else the one seat count asked for ("xe 7 chỗ" is a car for 7). Only for a
+     * search already under way or requested: a seat count alone does not make a question a search.
+     */
+    public static Integer statedPassengersOrSeats(String text, boolean bareAnswer) {
+        Integer people = statedPassengers(text, bareAnswer);
+        if (people != null || PEOPLE_COUNTED.matcher(StatedCriteria.words(text)).find()
+            || StatedCriteria.from(text, List.of()).containsKey(StatedCriteria.PEOPLE)) return people;
+        String t = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC).toLowerCase(java.util.Locale.ROOT);
+        var found = new java.util.LinkedHashSet<Integer>();
+        var m = SEATS.matcher(t);
+        while (m.find()) {
+            if (NO_SEATS_BEFORE.matcher(t.substring(0, m.start())).find()) continue;
+            Integer n = count(StatedCriteria.words(m.group(1)).strip());
+            if (n == null || n < 2) return null;
+            found.add(n);
+        }
+        return found.size() == 1 ? found.iterator().next() : null;
+    }
+    private static final java.util.regex.Pattern COUPLE = java.util.regex.Pattern.compile(
+        "\\b(?:2|hai)\\s+vo chong\\b(?!(?:\\s+\\S+){0,3}?\\s+(?:va|voi|them|kem|con|be|chau|cung\\s+(?:bo|me|ong|ba|ban|con|be|chau|gia|anh|chi|em|[0-9]+|hai|bon))\\b)");
+    private static final java.util.regex.Pattern ALONE = java.util.regex.Pattern.compile(
+        "\\b(?:mot|1)\\s+minh\\b");
+    private static final java.util.regex.Pattern NEGATED_BEFORE = java.util.regex.Pattern.compile(
+        "\\b(?:khong|ko|chang|chua)(?:\\s+\\S+){0,2}\\s*$");
+
+    private static boolean alone(String words) {
+        var m = ALONE.matcher(words);
+        while (m.find()) if (!NEGATED_BEFORE.matcher(words.substring(0, m.start())).find()) return true;
+        return false;
+    }
+    private static final java.util.regex.Pattern PEOPLE_COUNTED = java.util.regex.Pattern.compile(
+        "\\b(?:[0-9]{1,2}|bao nhieu|may)\\s*(?:nguoi|khach|thanh vien)\\b");
 
     /** The total budget the text states; with {@code bareAnswer} one plain amount counts too ("3 triệu"). */
     public static Long statedBudget(String text, boolean bareAnswer) {
@@ -158,10 +201,18 @@ public final class CriteriaResolver {
     private static final String PERSON = "(?:toi|minh|em|anh|chi|tui|m|t)";
     /** "Đơn của tôi … đã duyệt chưa", "kiểm tra giúp đơn": a lookup of the customer's own booking (P1-M1.6). */
     private static final java.util.regex.Pattern OWN_BOOKING_LOOKUP = java.util.regex.Pattern.compile(
-        "(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?\\s+(?:cua\\s+)?" + PERSON + "\\b(?:\\s+\\S+){0,6}?\\s+"
-        + "(?:trang thai|duyet|xac nhan|toi dau|dau roi|sao roi|the nao roi|ra sao roi|nhu nao roi|xong chua)\\b"
+        "(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?(?:\\s+(?:so|ma|kd|[a-z]{0,4}\\d\\w*)){0,3}\\s+(?:cua\\s+)?" + PERSON + "\\b(?:\\s+\\S+){0,6}?\\s+"
+        + "(?:trang thai|duyet|xac nhan|toi dau|dau roi|sao roi|the nao roi|ra sao roi|nhu nao roi|xong chua|hoan tat)\\b"
+        // FT1: "xem được đơn thuê hiện tại của tôi không", and a booking named by its code, "đơn mã KD-778".
+        + "|\\bxem(?:\\s+duoc)?\\b(?:\\s+\\S+){0,2}?\\s+(?<!hoa )don(?:\\s+(?:thue|dat))?(?:\\s+xe)?\\s+(?:hien tai\\s+)?(?:cua\\s+)?"
+        + PERSON + "\\b(?!(?:\\s+\\S+){0,3}?\\s+(?:o dau|cho nao|bang cach|the nao|nhu the nao)\\b)"
+        + "|(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?\\s+(?:so|ma)\\s+(?:kd\\s*)?\\d{2,}\\b"
+        // N3: "đơn thuê xe cuối tuần này của mình được duyệt chưa".
+        + "|(?<!hoa )\\bdon\\b(?:\\s+\\S+){0,6}?\\s+cua\\s+" + PERSON + "\\b(?:\\s+\\S+){0,3}?\\s+(?:duyet|xac nhan)\\s+(?:chua|roi|xong)\\b"
         + "|\\b(?:kiem tra|check|tra cuu|xem lai|xem giup|xem ho|xem dum|xem gium)\\b(?:\\s+\\S+){0,4}?\\s+(?<!hoa )don\\b"
-        + "(?!\\s+(?:gian|vi|le)\\b)");
+        + "(?!\\s+(?:gian|vi|le)\\b)"
+        // N1: "cần biết chính xác giờ nhận xe trong đơn đó".
+        + "|\\bbiet\\b(?:\\s+(?!(?:cach|lam|the)\\b)\\S+){0,8}?\\s+(?:trong|tren|cua)\\s+don\\s+(?:do|nay|(?:cua\\s+)?" + PERSON + ")\\b");
     /** A rules question about one's booking ("đơn của tôi … hủy có mất phí không") still goes to the knowledge. */
     private static final java.util.regex.Pattern POLICY_QUESTION = java.util.regex.Pattern.compile(
         "\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b|\\bco\\s+duoc\\b|\\bbao lau\\b|\\bbao nhieu\\b|\\bmat\\s+(?:phi|tien|coc)\\b"
@@ -173,8 +224,16 @@ public final class CriteriaResolver {
         "\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,3}?\\s+" + HELPER
         + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)"
         // P1-M1.7: the helper word closes a longer request ("đổi ngày nhận trong đơn … sang thứ bảy giúp nhé").
-        + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,10}?\\s+(?:giup|dum|gium|ho)"
-        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*$");
+        + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,14}?\\s+(?:giup|dum|gium|ho)"
+        + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*"
+        // N5: "đổi ngày trả trong đơn của tôi sang 17/01/2027 giúp được không?" still asks for it to be done.
+        + "(?:\\s+(?:duoc|dc)\\s+(?:khong|ko|k|chu|hong|hem)(?:\\s+(?:a|nhe|nha|ban|shop|ad))*)?$"
+        // N1: a booking named right after the verb, "hủy đơn thuê xe của mình giúp với, mình bận", "chuyển đơn sang Hà Nội
+        // hộ được không", "gia hạn đơn … giúp mình". "Chuyển" counts only before "đơn": folded it is also "chuyến".
+        + "|\\b(?:huy|sua|doi|chuyen|gia han)\\s+(?:cai\\s+)?don\\b(?:\\s+(?!(?:thi|ai|nhan vien|roi|xong)\\b)\\S+){0,8}?\\s+"
+        + "(?:giup|dum|gium|ho)(?=\\s+(?:" + PERSON + "|cai|luon|nhe|nha|voi|duoc|dc)\\b|$)"
+        // FT1: "cọc hộ tôi trước", "đóng cọc giúp mình": paying the deposit for the customer.
+        + "|\\bcoc\\s+(?:giup|dum|gium|ho)\\s+(?:" + PERSON + ")\\b");
     private static final java.util.regex.Pattern OWN_BOOKING = java.util.regex.Pattern.compile(
         "\\b(?:don|xe|chuyen)\\b(?:\\s+\\S+){0,3}\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,3}\\s+(?:da\\s+)?(?:dat|thue)\\b|\\b(?:don|xe)\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,4}\\s+(?:duyet|huy|trang thai|xac nhan|dau roi|toi dau)\\b|\\bdon(?:\\s+thue)?\\s+(?:cua\\s+)?(?:toi|minh)\\b");
 
@@ -191,11 +250,15 @@ public final class CriteriaResolver {
      * (folded "đừng" is "dừng") changes a criterion and is not one.
      */
     private static final java.util.regex.Pattern STOP_SEARCH = java.util.regex.Pattern.compile(
-        "\\b(?:khong|ko|chang)\\s+(?:can|muon|thue|lay|dat)\\s+" + VEHICLE
+        "\\b(?:khong|ko|chang|chua)\\s+(?:(?:can|muon)\\s+(?:tim|xem|thue)|can|muon|thue|lay|dat|xem)\\s+" + VEHICLE
         + "(?:\\s+(?:ngay|vao|hom|luc|dip)\\b(?:\\s+\\S+){0,4}?)?\\s+nua\\b"
-        + "|\\b(?:khong|ko|chang)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
+        + "|\\b(?:khong|ko|chang|chua)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
         + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho|toi|minh|em|anh|chi))*$"
-        + "|\\bkhoi\\s+tim\\b");
+        // N3: "không cần nữa, cảm ơn", "chưa cần tìm nữa đâu".
+        + "|\\b(?:khong|ko|chang|chua)\\s+can(?:\\s+(?:tim|thue|xem))?\\s+nua\\b"
+        + "|\\bkhoi\\s+tim\\b"
+        // FT1: "bỏ tìm giúp mình"; "bỏ tìm xe khác" or "bỏ tìm lại" keeps searching.
+        + "|\\bbo\\s+(?:viec\\s+)?tim(?:\\s+kiem)?\\b(?!\\s+(?:xe\\s+)?(?:khac|lai|tiep|them)\\b)");
     /** CHAT-ROUTING K4-L6 (Q1): the customer asks how something is done, not for it to be done for them. */
     private static final java.util.regex.Pattern HOW_TO = java.util.regex.Pattern.compile(
         "\\b(?:giai thich|huong dan|chi\\s+(?:" + PERSON + "|cho)|cach|the nao|lam sao|ra sao|nhu nao|cac buoc"
@@ -328,6 +391,20 @@ public final class CriteriaResolver {
         return OWN_BOOKING.matcher(words).find() || OWN_BOOKING_LOOKUP.matcher(words).find();
     }
 
+    private static final java.util.regex.Pattern HELP_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:giup|dum|gium|ho|nho|thay|cho\\s+" + PERSON + ")\\b");
+
+    /** N2: the message asks somebody to do something ("giúp", "hộ", "thay", "cho mình"). */
+    public static boolean asksForHelp(String text) { return HELP_WORDS.matcher(StatedCriteria.words(text)).find(); }
+
+    private static final java.util.regex.Pattern BOOKING_WORDS = java.util.regex.Pattern.compile(
+        "\\bdon\\b|\\b(?:da|vua|moi)\\s+(?:dat|thue)\\b|\\b" + PERSON + "\\s+(?:dat|thue)\\b|\\bxe\\s+(?:cua\\s+)?" + PERSON + "\\b|\\bcua\\s+" + PERSON + "\\b|\\bda\\b(?:\\s+\\S+){1,6}\\s+chua\\b");
+
+    /** N1: the message has words that may speak of a booking the customer made ("đơn", "mình đặt", "cọc của tôi", "đã … chưa"). */
+    public static boolean mayMeanOwnBooking(String text) {
+        return asksAboutOwnBooking(text) || BOOKING_WORDS.matcher(StatedCriteria.words(text)).find();
+    }
+
     /**
      * P1-M1.6: the customer asks the assistant to look up their own booking ("đơn của tôi đã duyệt chưa",
      * "kiểm tra giúp đơn của mình") and asks no rules question with it. The assistant cannot read bookings.
@@ -335,6 +412,17 @@ public final class CriteriaResolver {
     public static boolean asksToLookUpOwnBooking(String text) {
         String words = StatedCriteria.words(text);
         return OWN_BOOKING_LOOKUP.matcher(words).find() && !POLICY_QUESTION.matcher(words).find();
+    }
+
+    /** FT1: another person drives or collects the car ("bạn tôi lái thay", "thay phiên lái", "người khác đến nhận"). */
+    private static final java.util.regex.Pattern OTHER_DRIVER = java.util.regex.Pattern.compile(
+        "\\b(?:ban|nguoi khac|nguoi nha|nguoi than|vo|chong|anh|chi|em|dong nghiep|ong xa|ba xa)\\b(?:\\s+[a-z0-9]+){0,3}?\\s+"
+        + "(?:lai thay|lai phu|lai cung|thay phien lai|doi lai|cam lai|nhan (?:xe )?thay|nhan (?:xe )?ho|den nhan|toi nhan|ra nhan)\\b"
+        + "|\\bthay phien lai\\b|\\bnguoi khac (?:den |toi |ra )?(?:nhan|lai)\\b");
+
+    /** FT1: the message asks about another person driving or collecting the car (see OTHER_DRIVER). */
+    public static boolean asksAboutOtherDriver(String text) {
+        return text != null && OTHER_DRIVER.matcher(StatedCriteria.words(text)).find();
     }
 
     /** P1-M1.6: the customer asks the assistant to book, cancel or change a booking for them ("đặt xe giúp tôi"). */
@@ -351,6 +439,21 @@ public final class CriteriaResolver {
      * K3 (L4): the message is a question, written with a question mark, as a rules or policy question ("… tính thế
      * nào", "… được không", "phí bao nhiêu") or ending in a question word. "OK tiếp đi" or "xe số tự động" is not.
      */
+    /** N5: the text ends with a question word ("… không", "… thế nào", "… gì"). */
+    public static boolean endsWithQuestionWord(String text) {
+        return text != null && QUESTION_WORD.matcher(StatedCriteria.words(text).strip()).find();
+    }
+
+    /** N5: "Có xe nào …", "có còn xe nào …": asks which vehicles there are. */
+    private static final java.util.regex.Pattern ANY_VEHICLE = java.util.regex.Pattern.compile(
+        "\\bco\\s+(?:con\\s+)?" + VEHICLE + "\\s+nao\\b");
+
+    /** N5: the message asks which vehicles there are ("Có xe nào đi 2 người …?"); a search only with a stated criterion. */
+    public static boolean asksWhichVehicles(String text) {
+        String words = StatedCriteria.words(text);
+        return ANY_VEHICLE.matcher(words).find() && !OTHER_PURPOSE.matcher(words).find() && !STOP_SEARCH.matcher(words).find();
+    }
+
     public static boolean asksAQuestion(String text) {
         if (text == null) return false;
         if (text.contains("?")) return true;
@@ -359,6 +462,32 @@ public final class CriteriaResolver {
             || QUESTION_WORD.matcher(words).find()
             // K4 (L6): "giải thích cách hủy giúp mình" asks how it is done; a yes/no service question (L5) too.
             || HOW_TO.matcher(words).find() || SERVICE_QUESTION.matcher(words).find();
+    }
+
+    /** FT1: a pickup ("nhận/lấy") and later a return ("trả", "để xe lại") in one sentence. */
+    private static final java.util.regex.Pattern ROUTE = java.util.regex.Pattern.compile(
+        "\\b(?:nhan|lay)\\b(?:\\s+\\S+){1,10}?\\s+(?:tra|de\\s+(?:xe\\s+)?lai)\\b");
+    /** FT1: asks whether it is allowed: "… được không / đc chứ / được à", "có thể … không". */
+    private static final java.util.regex.Pattern POSSIBLE = java.util.regex.Pattern.compile(
+        "\\b(?:duoc|dc)(?:\\s+(?:khong|ko|k|chu|a|ha|hong|hem|hk|ko a|khong a))?\\s*$|\\b(?:duoc|dc)\\s+(?:khong|ko|k|chu|a|ha|hong|hem)\\b"
+        + "|\\bco the\\b(?:\\s+\\S+){1,12}?\\s+(?:khong|ko|k)\\b");
+    private static final java.util.regex.Pattern ELSEWHERE = java.util.regex.Pattern.compile(
+        "\\btra\\b(?:\\s+xe)?\\s+(?:o|tai)?\\s*(?:chi nhanh|noi|cho|thanh pho|tinh)\\s+khac\\b");
+
+    /**
+     * FT1 (26/11/2026): "Lấy xe ở Đà Nẵng rồi trả ngoài HN được không?" asks whether a one-way route is allowed: a
+     * branch named, a pickup then a return, "được không", and no date, party size, budget or request to find a vehicle.
+     */
+    public boolean asksAboutRoute(String text, List<RentalBranchCatalog.Item> active) {
+        if (text == null) return false;
+        String words = StatedCriteria.words(text);
+        // Two branches, or a return "ở chi nhánh khác": "nhận ở Hà Nội lúc 7h, trả lúc 9h được không" is about the time.
+        int named = mentioned(text, active).names().size();
+        return ROUTE.matcher(words).find() && POSSIBLE.matcher(words).find()
+            && (named >= 2 || named == 1 && ELSEWHERE.matcher(words).find())
+            && fullDates(text).isEmpty() && !hasDateWithoutYear(text) && statedPassengers(text, false) == null
+            && statedBudget(text, false) == null && !FIND_REQUEST.matcher(words).find()
+            && !OWN_BOOKING.matcher(words).find() && !OWN_BOOKING_LOOKUP.matcher(words).find();
     }
 
     /** At least one search criterion can be read from the text without a model. */
@@ -385,6 +514,37 @@ public final class CriteriaResolver {
     static String numericDates(String text) {
         if (text == null) return "";
         return WRITTEN_DATE.matcher(Normalizer.normalize(text, Normalizer.Form.NFC)).replaceAll("$1/$2/$3");
+    }
+
+    /**
+     * TS1-CHATDATE (website 29/11/2026): days said relative to today. "Hôm qua", "hôm nay"/"bữa nay"/"bây giờ",
+     * "ngày mai" (or "sáng/trưa/chiều/tối mai") and "ngày kia"/"ngày mốt". A bare "mai" (also a name, "hoa mai") and a
+     * bare or unaccented "mốt" ("một") are never read. Group 1 is a part of the day kept in front of the date.
+     */
+    private static final java.util.regex.Pattern RELATIVE_DAY = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}\\p{N}])(?:(?:ngày|ngay)\\s+)?(?:(hôm\\s+qua|hom\\s+qua)|(hôm\\s+nay|hom\\s+nay|bữa\\s+nay|bua\\s+nay|bây\\s+giờ|bay\\s+gio)"
+        + "|(?:(sáng|trưa|chiều|tối)|ngày|ngay)\\s+(mai)|(?:ngày|ngay)\\s+(kia)|ngày\\s+(mốt))(?![\\p{L}\\p{N}])");
+    private static final java.time.format.DateTimeFormatter DAY_MONTH_YEAR = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    /**
+     * TS1-CHATDATE: the text with each relative day written as the Vietnam calendar date it means ("ngày mai" on
+     * 20/11/2026 is "ngày 21/11/2026"), so the rules for written dates read it. The same day said again later becomes
+     * "hôm đó", so one day is never read as both the pickup and the return.
+     */
+    public static String withRelativeDates(String text, java.time.LocalDate today) {
+        if (text == null || today == null) return text;
+        var m = RELATIVE_DAY.matcher(Normalizer.normalize(text, Normalizer.Form.NFC));
+        var out = new StringBuilder();
+        var seen = new HashSet<java.time.LocalDate>();
+        while (m.find()) {
+            java.time.LocalDate day = m.group(1) != null ? today.minusDays(1) : m.group(2) != null ? today
+                : m.group(4) != null ? today.plusDays(1) : today.plusDays(2);
+            String part = m.group(3) == null ? "ngày " : m.group(3) + " ngày ";
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                seen.add(day) ? part + day.format(DAY_MONTH_YEAR) : "hôm đó"));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     /** A full date that is not on the calendar, such as 31/02/2026 or "31 tháng 2 năm 2026". */

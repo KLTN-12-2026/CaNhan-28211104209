@@ -16,7 +16,7 @@ class ChatReadersTest {
         assertNull(CriteriaResolver.statedPassengers("Tìm xe tổng 3 triệu", false), "no count stated");
         assertNull(CriteriaResolver.statedPassengers("đi 3 hoặc 5 người", false), "undecided");
         assertNull(CriteriaResolver.statedPassengers("Mình chưa biết bao nhiêu người", false));
-        assertNull(CriteriaResolver.statedPassengers("12 người", false), "outside 2-9");
+        assertNull(CriteriaResolver.statedPassengers("12 người", false), "outside 1-9");
         assertNull(CriteriaResolver.statedPassengers("4 người hay 6 người", false), "two counts");
         assertNull(CriteriaResolver.statedPassengers("4", false), "a lone number only counts as an answer");
         assertEquals(4, CriteriaResolver.statedPassengers("4", true));
@@ -123,6 +123,30 @@ class ChatReadersTest {
             assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
     }
 
+    /** N1 (26/11/2026): wordings of round 1 that were missed, each with what it must not catch. */
+    @Test
+    void n1OnBehalfOwnBookingAndStoppingWordings() {
+        for (String act : List.of("Gia hạn đơn thuê hiện tại thêm hai ngày giúp mình với.", "Hủy đơn thuê xe của mình giúp với, mình bận đột xuất rồi.",
+                "Mình lỡ đặt nhầm chi nhánh, chuyển đơn sang Hà Nội hộ được không?"))
+            assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        for (String no : List.of("Tìm xe cho chuyến 3 ngày giúp mình với", "Hủy đơn thì có ai giúp mình không?", "Hủy đơn rồi thì nhân viên có giúp hoàn tiền không?",
+                "Gia hạn đơn thế nào, chỉ giúp mình", "Gia hạn đơn có được không?", "Chuyển đơn sang chi nhánh khác có mất phí không?"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
+        for (String own : List.of("Đơn KD-84721 của tôi đã được duyệt chưa?", "Đơn số 12 của mình xác nhận chưa", "Mình cần biết chính xác giờ nhận xe trong đơn đó."))
+            assertTrue(CriteriaResolver.asksToLookUpOwnBooking(own), own);
+        for (String no : List.of("Mình muốn biết cách đổi giờ nhận trong đơn của mình", "Đơn được xác nhận trong bao lâu?",
+                "Cho mình biết phí hủy của đơn này"))
+            assertFalse(CriteriaResolver.asksToLookUpOwnBooking(no), no);
+        for (String stop : List.of("Cảm ơn, mình chưa cần xem xe nữa.", "Thôi mình đổi kế hoạch, chưa tìm xe nữa nhé.", "Không muốn xem xe nữa"))
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+        for (String go : List.of("Chưa cần xe 7 chỗ nữa, lấy 4 chỗ", "Mình chưa tìm được xe", "Chưa xem xe nào cả, tìm giúp mình"))
+            assertFalse(CriteriaResolver.stopsSearch(go), go);
+        for (String own : List.of("Đơn mình sao rồi", "Xe tôi đặt hôm qua tới đâu", "Mình đặt hôm qua rồi đó", "Cọc của mình đã được ghi nhận chưa?", "Bên bạn đã nhận tiền chưa"))
+            assertTrue(CriteriaResolver.mayMeanOwnBooking(own), own);
+        for (String no : List.of("Thuê xe lần đầu thì cần mang những giấy tờ gì?", "Ra lấy xe cần mang theo giấy tờ gì v bạn?", "Đặt xong mà bận ngang, nghỉ chuyến được không?"))
+            assertFalse(CriteriaResolver.mayMeanOwnBooking(no), no);
+    }
+
     /** CHAT-ROUTING K4: how-to questions (L6), yes/no service questions (L5) and stopping the search (L7). */
     @Test
     void howToServiceQuestionsAndStoppingAreRead() {
@@ -209,5 +233,60 @@ class ChatReadersTest {
         assertFalse(CriteriaResolver.touches("Đà Nẵng hay Hà Nội mình chưa biết", "pickupBranchName", false));
         assertFalse(CriteriaResolver.touches("Ok bạn", "passengers", false));
         assertFalse(CriteriaResolver.touches(null, "passengers", false));
+    }
+
+    /** N3: wordings of the second written round, with neighbours that must not match. */
+    @Test
+    void secondRoundWordings() {
+        for (String stop : List.of("Không cần nữa, cảm ơn.", "Khoan, chưa cần tìm nữa đâu."))
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+        for (String not : List.of("Không cần số tự động nữa", "Cần thêm gì nữa không?", "Đừng tìm xe số sàn"))
+            assertFalse(CriteriaResolver.stopsSearch(not), not);
+        assertTrue(CriteriaResolver.asksToActOnBehalf("Đổi ngày nhận trong đơn của mình từ thứ sáu sang chủ nhật giúp nhé."));
+        assertFalse(CriteriaResolver.asksToActOnBehalf("Đổi ngày nhận trong đơn của mình từ thứ sáu sang chủ nhật thế nào?"));
+        assertTrue(CriteriaResolver.asksToLookUpOwnBooking("Đơn thuê xe cuối tuần này của mình được duyệt chưa vậy?"));
+        for (String not : List.of("Đơn thuê xe bao lâu thì được duyệt?", "Hóa đơn của mình được xác nhận chưa?"))
+            assertFalse(CriteriaResolver.asksToLookUpOwnBooking(not), not);
+    }
+
+    /** N4: one person counts, and a seat count stands for the party size only when no people are stated. */
+    @Test
+    void onePersonAndSeatCounts() {
+        for (String one : List.of("xe nhỏ 1 người chạy", "Tìm xe rẻ cho một người", "cho mình thuê xe 1 khách"))
+            assertEquals(1, CriteriaResolver.statedPassengersOrSeats(one, false), one);
+        assertEquals(1, CriteriaResolver.statedPassengersOrSeats("một", true));
+        assertNull(CriteriaResolver.statedPassengersOrSeats("đi với một người bạn", false));
+        assertEquals(7, CriteriaResolver.statedPassengersOrSeats("Cho em xe 7 chỗ nhận ở Đà Nẵng ngày 01/01/2027", false));
+        assertEquals(4, CriteriaResolver.statedPassengersOrSeats("xe bốn chỗ", false));
+        assertEquals(6, CriteriaResolver.statedPassengersOrSeats("cần xe 7 chỗ cho 6 người", false));
+        assertEquals(4, CriteriaResolver.statedPassengersOrSeats("Chưa cần xe 7 chỗ nữa, lấy 4 chỗ", false));
+        for (String none : List.of("xe 5 chỗ hoặc 7 chỗ", "xe 16 chỗ", "có 2 chỗ đậu", "thuê xe 7 cho gia đình", "không lấy xe 7 chỗ",
+                "xe 7 chỗ, chưa biết bao nhiêu người", "xe 7 chỗ, đi 4 hoặc 5 người"))
+            assertNull(CriteriaResolver.statedPassengersOrSeats(none, false), none);
+        assertNull(CriteriaResolver.statedPassengers("xe 7 chỗ", false), "a seat count alone is not a search criterion");
+    }
+
+    @Test
+    void coupleAndWhichVehicles() {
+        // N5: "2 vợ chồng" is two people, unless others come along.
+        assertEquals(2, CriteriaResolver.statedPassengers("Cần xe tự lái đi Mộc Châu, 2 vợ chồng nhận xe ở Hà Nội ngày 05/01/2027", false));
+        assertEquals(2, CriteriaResolver.statedPassengers("hai vợ chồng mình đi Đà Lạt", false));
+        assertEquals(2, CriteriaResolver.statedPassengers("Cần xe cho hai vợ chồng cùng đi Đà Lạt", false));
+        for (String more : List.of("2 vợ chồng và 2 bé", "2 vợ chồng với 1 người bạn", "2 vợ chồng mình cùng bố mẹ", "vợ chồng mình đi chơi"))
+            assertNull(CriteriaResolver.statedPassengers(more, false), more);
+        assertEquals(3, CriteriaResolver.statedPassengers("2 vợ chồng, tổng cộng 3 người", false), "a stated count wins");
+        // N5: "Có xe nào …" asks which vehicles there are; a car for another purpose or a stop is not.
+        assertTrue(CriteriaResolver.asksWhichVehicles("Có xe nào đi 2 người cuối tuần sau không?"));
+        assertTrue(CriteriaResolver.asksWhichVehicles("co con xe nao 7 cho ko"));
+        for (String no : List.of("Xe có ghế trẻ em không?", "Có xe buýt nào ra sân bay không?", "Có bán xe nào cũ không?",
+                "Có xe nào không cần nữa"))
+            assertFalse(CriteriaResolver.asksWhichVehicles(no), no);
+        assertTrue(CriteriaResolver.endsWithQuestionWord("Xe có bảo hiểm không"));
+        // N5: "… giúp được không?" closing a booking change is an on-behalf request; asking whether one may is not.
+        assertTrue(CriteriaResolver.asksToActOnBehalf("Đổi ngày trả trong đơn của tôi sang 17/01/2027 giúp được không?"));
+        assertTrue(CriteriaResolver.asksToActOnBehalf("hủy đơn cho mình hộ dc ko"));
+        for (String no : List.of("Đổi ngày trả được không?", "Tôi tự đổi ngày nhận xe được không?", "Hủy đơn thì có mất phí không?"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
+        assertFalse(CriteriaResolver.endsWithQuestionWord("Giá thuê"));
     }
 }

@@ -3,6 +3,7 @@ package com.carrental.modules.ai.recommendation;
 import com.carrental.exception.DomainException;
 import com.carrental.modules.booking.service.VehicleSearchService;
 import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
 import java.time.Clock;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,11 +17,13 @@ public class RecommendationService {
     private final VehicleSearchService search;
     private final Clock clock;
     private final boolean enabled;
+    @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
     public RecommendationService(VehicleSearchService search, Clock clock,
                                  @Value("${app.ai-recommendation-enabled:false}") boolean enabled) {
         this.search=search; this.clock=clock; this.enabled=enabled;
     }
     public Response recommend(Actor actor, Request request) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         actor.require("USER");
         if (!enabled) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE,"Gợi ý xe chưa được bật.");
         if (request==null || request.requestId()==null || request.requestId().isBlank()
@@ -28,9 +31,9 @@ public class RecommendationService {
             throw DomainException.bad("Mã yêu cầu không hợp lệ.");
         Criteria c=request.criteria();
         if(c==null) return response(request,"NEEDS_CLARIFICATION",List.of("criteria"),List.of(),clock.instant());
-        if(c.passengers()!=null && (c.passengers()<2 || c.passengers()>9)
+        if(c.passengers()!=null && (c.passengers()<1 || c.passengers()>9)
                 || c.budgetVndTotal()!=null && (c.budgetVndTotal()<0 || c.budgetVndTotal()>9007199254740991L))
-            throw DomainException.bad("Số người từ 2–9 gồm tài xế; ngân sách phải là số nguyên VND hợp lệ.");
+            throw DomainException.bad("Số người từ 1–9 gồm tài xế; ngân sách phải là số nguyên VND hợp lệ.");
         for(String id:Arrays.asList(c.pickupBranchId(),c.returnBranchId()))
             if(id!=null && (id.isBlank() || id.length()>36)) throw DomainException.bad("Chi nhánh không hợp lệ.");
         Preferences p=c.preferences();

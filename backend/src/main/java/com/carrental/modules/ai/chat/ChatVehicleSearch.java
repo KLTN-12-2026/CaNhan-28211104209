@@ -62,6 +62,9 @@ public class ChatVehicleSearch {
         this(branches, recommendations, Clock.systemUTC());
     }
 
+    /** TS1-CHATDATE: today on the Vietnam calendar, the day "hôm nay" and "ngày mai" are read from. */
+    public LocalDate today() { return LocalDate.now(clock.withZone(RentalTerms.VIETNAM)); }
+
     @Autowired
     public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations, Clock clock) {
         this.branches = branches;
@@ -98,15 +101,27 @@ public class ChatVehicleSearch {
      */
     public boolean plainSearchRequest(String message, List<RentalBranchCatalog.Item> active) {
         // ACC-ALL A2: "Có cho thuê xe theo giờ không?" names no criterion; the model's answer to it stands.
-        return (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message))
+        return (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message)
+                || CriteriaResolver.asksWhichVehicles(message)) // N5: "Có xe nào đi 2 người cuối tuần sau không?"
             && resolver.statesCriterion(message, active);
     }
 
     /** P4-M4.4-F3: the model's criteria, with the full dates written in the message when the model gave none. */
     public static QwenChatModel.Criteria withTextDates(QwenChatModel.Criteria drafted, String message) {
         var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
-        if (c.pickupDate() != null || c.returnDate() != null) return c;
         var dates = CriteriaResolver.fullDates(message);
+        if (dates.size() == 1 && !dates.get(0).equals(c.pickupDate()) && CriteriaResolver.speaksOfPickup(message)
+            && !CriteriaResolver.speaksOfReturn(message)) {
+            // FT1: one written day said for the pickup ("nhận ở Đà Nẵng ngày 01/03/2027") is the pickup day, whatever
+            // the model made of it; a return day the text does not write is dropped later anyway.
+            return new QwenChatModel.Criteria(dates.get(0), null, c.pickupBranchName(), c.returnBranchName(),
+                c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
+        }
+        if (c.pickupDate() != null || c.returnDate() != null) {
+            // N2: the smaller model reads 06/12/2026 as 2026-06-12; two written days replace days that are not written.
+            if (dates.size() != 2 || dates.contains(c.pickupDate()) || dates.contains(c.returnDate())
+                || dates.get(0).compareTo(dates.get(1)) >= 0) return c;
+        }
         if (dates.isEmpty() || dates.size() > 2) return c;
         return new QwenChatModel.Criteria(dates.get(0), dates.size() == 2 ? dates.get(1) : null, c.pickupBranchName(),
             c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
@@ -141,6 +156,11 @@ public class ChatVehicleSearch {
     /** "Xe tôi đặt hôm qua…": a question about the customer's own booking, which the assistant cannot read. */
     public boolean asksAboutOwnBooking(String message) { return CriteriaResolver.asksAboutOwnBooking(message); }
 
+    /** FT1: the message asks whether a one-way route is allowed (see CriteriaResolver#asksAboutRoute). */
+    public boolean asksAboutRoute(String message, List<RentalBranchCatalog.Item> active) {
+        return resolver.asksAboutRoute(message, active);
+    }
+
     /**
      * D2 (REVIEW #8): when the backend asked for one field and the message answers it in a way the backend reads
      * itself (a full date, a branch name, "4 người", "3 triệu"), the criteria for this turn without any model call.
@@ -167,11 +187,15 @@ public class ChatVehicleSearch {
         var names = resolver.mentioned(message, active).names();
         String pickupName = null, returnName = null;
         if (names.size() == 1) {
-            if ("pickupBranchId".equals(asked)) pickupName = names.get(0);
-            if ("returnBranchId".equals(asked)) returnName = names.get(0);
+            // N5: "Trả ngày 14/05/2027 ở chi nhánh Đà Nẵng" while the return day is asked also gives the return branch;
+            // a branch said for one end only belongs to that end; with neither end named it answers the field asked, and
+            // with both ends named it is not guessed (the message goes to the model).
+            boolean p = CriteriaResolver.speaksOfPickup(message), r = CriteriaResolver.speaksOfReturn(message);
+            if (p && !r || !p && !r && "pickupBranchId".equals(asked)) pickupName = names.get(0);
+            if (r && !p || !p && !r && "returnBranchId".equals(asked)) returnName = names.get(0);
         }
         var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
-            CriteriaResolver.statedPassengers(message, "passengers".equals(asked)),
+            CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
             CriteriaResolver.statedBudget(message, true), null, List.of());
         var draft = resolve(message, drafted, base, active);
         boolean answered = switch (asked) {
@@ -232,7 +256,7 @@ public class ChatVehicleSearch {
         // D8 (REVIEW #6): party size and budget only when the text states them; a model guess is asked again.
         // One plain amount without a daily rate counts as the budget; a lone number counts as people only when asked.
         return new CriteriaExtractionService.Draft(r.pickupDate(), r.returnDate(), r.pickupBranchId(), r.returnBranchId(),
-            CriteriaResolver.statedPassengers(message, "passengers".equals(asked)),
+            CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
             CriteriaResolver.statedBudget(message, true), r.transmission());
     }
 
@@ -356,7 +380,7 @@ public class ChatVehicleSearch {
         return new Session(start, end,
             activeIds.contains(s.pickupBranchId()) ? s.pickupBranchId() : null,
             activeIds.contains(s.returnBranchId()) ? s.returnBranchId() : null,
-            s.passengers() != null && s.passengers() >= 2 && s.passengers() <= 9 ? s.passengers() : null,
+            s.passengers() != null && s.passengers() >= 1 && s.passengers() <= 9 ? s.passengers() : null,
             s.budgetVndTotal() != null && s.budgetVndTotal() >= 0 && s.budgetVndTotal() <= 9007199254740991L ? s.budgetVndTotal() : null,
             "AUTO".equals(s.transmission()) || "MANUAL".equals(s.transmission()) ? s.transmission() : null,
             s.askedField() != null && REQUIRED.contains(s.askedField()) ? s.askedField() : null);

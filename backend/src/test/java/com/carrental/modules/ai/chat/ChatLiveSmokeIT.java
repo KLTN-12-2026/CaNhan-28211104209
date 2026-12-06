@@ -36,7 +36,7 @@ class ChatLiveSmokeIT {
     void scriptedQuestionsAgainstLocalQwen() throws Exception {
         var json = new ObjectMapper();
         var kb = new KnowledgeBase(json);
-        String modelName = System.getProperty("ai.eval.model", "qwen3:8b");
+        String modelName = System.getProperty("ai.eval.model", "qwen3:4b");
         var diagnostics = new AiDiagnostics();
         var model = new QwenChatModel(json, URI.create("http://127.0.0.1:11434/api/chat"), Duration.ofSeconds(60),
             modelName, new AiProviderCapacity(), diagnostics);

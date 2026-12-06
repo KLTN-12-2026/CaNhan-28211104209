@@ -55,7 +55,7 @@ Ví dụ chạy một suite sau khi đã chuẩn bị đúng fixture:
 
 Không chạy toàn bộ suites trên cùng schema bẩn. Chuẩn bị schema/marker mới và đổi biến tương ứng cho mỗi suite. Không tắt guard, Flyway hoặc Hibernate validate để vượt lỗi. Sau test giữ XML và dữ liệu cần điều tra; chỉ dừng instance do lượt đó khởi động, không xóa volume tự động.
 
-## Tái chạy migration và lịch sử V1–V10
+## Tái chạy migration và lịch sử Flyway
 
 Repo có runner `scripts/testing/run_mysql_migrations.py` và snapshot lịch sử trong `backend/src/test/resources/fixtures/historical-v2/`. Snapshot cũ chỉ phục vụ ca lỗi nâng cấp, không nằm trong namespace Flyway hiện hành và không được dùng để khởi tạo ứng dụng.
 
@@ -70,7 +70,7 @@ python scripts/testing/run_mysql_migrations.py --evidence .runtime/mysql-migrati
 
 Mỗi lần chạy dùng thư mục evidence mới. Runner kiểm tra endpoint, các biến khớp nhau, hash snapshot lịch sử và Java 21 trước khi ghi evidence/chạy Maven. Guard Java tiếp tục kiểm tra marker bằng kết nối chỉ đọc trước thao tác migration. Script không tạo marker để vượt guard.
 
-Runner chạy tuần tự `MySqlMigrationTest` rồi `CancelBoundaryFlywayHistoryTest`, kiểm exit code và XML phải đủ ca, không failure/error/skip; lưu hash source, log và XML trong evidence local. Test lịch sử migrate trên schema fixture đã được kiểm tra, validate đủ V1–V10 gồm Java V9 và kiểm migrate lặp không thay đổi.
+Runner chạy tuần tự `MySqlMigrationTest` rồi `CancelBoundaryFlywayHistoryTest`, kiểm exit code và XML phải đủ ca, không failure/error/skip; lưu hash source, log và XML trong evidence local. Test lịch sử migrate trên schema fixture đã được kiểm tra, validate đủ mọi migration hiện có (V1–V17, gồm Java V9), so mô tả từng phiên bản và kiểm migrate lặp không thay đổi. Khi thêm migration mới, cập nhật danh sách phiên bản trong test này cùng số ca `MySqlMigrationTest` mà runner kỳ vọng.
 
 Runner không khởi động/dừng MySQL, không tự xóa schema hay volume. Người vận hành quản lý vòng đời instance test, giữ dữ liệu ca lỗi khi cần điều tra. Không đưa evidence chứa cấu hình môi trường hoặc secrets lên Git. Có thể truyền `--maven-repo <duong_dan_cache>` nếu muốn dùng cache Maven riêng; không có đường dẫn máy phát triển được ghi cứng trong runner.
 

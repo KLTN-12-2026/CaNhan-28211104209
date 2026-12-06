@@ -13,7 +13,7 @@ const lateWarning = 'Đơn đã hết hạn giữ chỗ. Chỉ ghi nhận khoả
 
 const closedWarningFor = (policy) => `Đơn đã hủy hoặc bị từ chối; ghi nhận không khôi phục đơn. ${closedReceiptRule(policy)} Nhập đúng thời điểm chuyển trên chứng từ.`;
 
-export default function QrReceiptForm({ booking, onRefresh, late = false, closed = false }) {
+export default function QrReceiptForm({ booking, onRefresh, onRecorded, late = false, closed = false }) {
   const [form, setForm] = useState(emptyForm);
   const [verified, setVerified] = useState(false);
   const [phase, setPhase] = useState('idle');
@@ -57,7 +57,10 @@ export default function QrReceiptForm({ booking, onRefresh, late = false, closed
         return;
       }
       const updated = order.value.data.booking || order.value.data;
-      setNotice(`Đã ghi nhận khoản DEMO ${money(receipt.amount)} · Tham chiếu ${receipt.providerTransaction}. ${updated.status === 'CONFIRMED' ? 'Đơn đã xác nhận.' : ['EXPIRED', 'CANCELLED', 'REJECTED', 'RETURNED', 'COMPLETED'].includes(updated.status) ? 'Đơn đã hết hạn hoặc kết thúc; không yêu cầu khách đóng thêm. Kiểm tra chi tiết đối soát.' : 'Khoản nhận đã được tìm thấy; kiểm tra tình trạng đối soát và điều kiện đơn. Không ghi nhận lại khoản này.'}`);
+      const recordedText = `Đã ghi nhận khoản DEMO ${money(receipt.amount)} · Tham chiếu ${receipt.providerTransaction}. ${updated.status === 'CONFIRMED' ? 'Đơn đã xác nhận.' : ['EXPIRED', 'CANCELLED', 'REJECTED', 'RETURNED', 'COMPLETED'].includes(updated.status) ? 'Đơn đã hết hạn hoặc kết thúc; không yêu cầu khách đóng thêm. Kiểm tra chi tiết đối soát.' : 'Khoản nhận đã được tìm thấy; kiểm tra tình trạng đối soát và điều kiện đơn. Không ghi nhận lại khoản này.'}`;
+      setNotice(recordedText);
+      // TS1-RECEIPTOK: đơn đủ cọc chuyển CONFIRMED và form bị ẩn; báo lên khung cọc để thông báo không mất theo form.
+      try { onRecorded?.(recordedText); } catch { /* chỉ là thông báo */ }
       pending.current = null; setForm(emptyForm()); setVerified(false); setCandidate(null); setPhase('idle');
       try { onRefresh(); } catch { setNotice('Khoản DEMO đã được ghi nhận. Cần tải lại đơn; không nhập lại khoản này.'); }
       return;
@@ -132,6 +135,7 @@ export default function QrReceiptForm({ booking, onRefresh, late = false, closed
     </fieldset>
     {phase === 'confirming' && <div role="dialog" aria-label="Xác nhận khoản DEMO" className="panel space-y-2">
       <h4>Xác nhận ghi nhận khoản DEMO</h4>
+      <p className="text-sm font-medium text-amber-700">Chưa ghi nhận. Bấm “Xác nhận ghi nhận DEMO” bên dưới để hoàn tất.</p>
       <p>Đơn {booking.id.slice(0, 8)} · {booking.customerName} · {booking.vehicleName}</p>
       <p>Số tiền: {money(candidate.amountVnd)} · Tham chiếu: {candidate.transactionRef}</p>
       <p>Thời điểm chuyển (giờ Việt Nam): {candidate.transferTime && new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(new Date(candidate.transferTime))}</p>

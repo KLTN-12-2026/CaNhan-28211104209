@@ -18,7 +18,7 @@ export function validCriteria(c) {
     && nullOr(c.returnDate, v => typeof v === 'string' && ISO_DATE.test(v))
     && nullOr(c.pickupBranchId, v => typeof v === 'string' && v.length > 0 && v.length <= 36)
     && nullOr(c.returnBranchId, v => typeof v === 'string' && v.length > 0 && v.length <= 36)
-    && nullOr(c.passengers, v => Number.isInteger(v) && v >= 2 && v <= 9)
+    && nullOr(c.passengers, v => Number.isInteger(v) && v >= 1 && v <= 9)
     && nullOr(c.budgetVndTotal, count)
     && nullOr(c.transmission, v => v === 'AUTO' || v === 'MANUAL')
     && nullOr(c.askedField, v => REQUIRED.includes(v));

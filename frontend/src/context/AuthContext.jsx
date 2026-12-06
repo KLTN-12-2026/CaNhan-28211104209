@@ -13,6 +13,8 @@ import {
   loginRequest,
   logoutRequest,
   registerRequest,
+  resendEmailCode,
+  verifyEmailCode,
 } from "../api/auth";
 import { DEMO_MODE } from "../demo/config";
 import { demoActors } from "../demo/seed";
@@ -86,6 +88,7 @@ export function AuthProvider({ children }) {
       fullName: nextUser.fullName,
       email: nextUser.email,
       role: nextUser.role,
+      emailVerified: nextUser.emailVerified === true,
     };
     const { issue } = setStoredUser(normalizedUser);
     if (issue) {
@@ -222,6 +225,7 @@ export function AuthProvider({ children }) {
             fullName: profile.fullName,
             email: profile.email,
             role: profile.role,
+            emailVerified: profile.emailVerified === true,
           });
         }
       } catch (error) {
@@ -297,6 +301,7 @@ export function AuthProvider({ children }) {
           fullName: nextUser.fullName,
           email: nextUser.email,
           role: nextUser.role,
+          emailVerified: nextUser.emailVerified === true,
         });
         return nextUser;
       } finally {
@@ -336,6 +341,7 @@ export function AuthProvider({ children }) {
             fullName: result.user.fullName,
             email: result.user.email,
             role: result.user.role,
+            emailVerified: result.user.emailVerified === true,
           });
         }
         return result;
@@ -347,6 +353,17 @@ export function AuthProvider({ children }) {
     },
     [persistSession, sessionGeneration, synchronizeSession],
   );
+
+  const verifyEmail = useCallback(async (code) => {
+    if (DEMO_MODE) throw new Error("Bản demo không xác thực email thật.");
+    const profile = await verifyEmailCode(code);
+    refreshUser(profile);
+    return profile;
+  }, [refreshUser]);
+  const resendEmail = useCallback(async () => {
+    if (DEMO_MODE) throw new Error("Bản demo không xác thực email thật.");
+    await resendEmailCode();
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -365,6 +382,8 @@ export function AuthProvider({ children }) {
       register,
       logout,
       refreshUser,
+      verifyEmail,
+      resendEmail,
     }),
     [
       user,
@@ -374,6 +393,8 @@ export function AuthProvider({ children }) {
       register,
       logout,
       refreshUser,
+      verifyEmail,
+      resendEmail,
       selectDemoRole,
       sessionError,
       logoutWarning,

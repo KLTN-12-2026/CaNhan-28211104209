@@ -108,6 +108,32 @@ test('G3.2 QR block shows amount, request code, VN deadline, DEMO warning and ne
   assert.ok(!container.querySelector('[aria-label="Mã QR cọc DEMO"]'));
 });
 
+test('TS1-QRIMG an illustrative bank QR keeps the DEMO warning, amount and transfer content and says it is an illustration', async () => {
+  await mount(undefined, c => c.url.endsWith('/deposit/qr-payload') ? { ...payload('booking-a'), illustrativeQr: true } : defaultHandler(c));
+  await click('Hiển thị mã QR cọc');
+  const qr = container.querySelector('[aria-label="Mã QR cọc DEMO"]');
+  const t = qr.textContent.replace(/\s/g, ' ');
+  assert.match(t, /Mã QR DEMO — không chuyển tiền thật/);
+  assert.match(t, /Số tiền cọc600\.000 ₫/);
+  assert.match(t, /Nội dung chuyển khoản \(mã yêu cầu\)REQ-booking-a/);
+  assert.match(t, /Ảnh QR tài khoản nhận chỉ để minh họa\. Bản demo không cần chuyển tiền/);
+  const img = qr.querySelector('img');
+  assert.equal(img.getAttribute('alt'), 'Mã QR tài khoản nhận (minh họa)');
+  assert.equal(img.getAttribute('src'), 'blob:fixture-1');
+  assert.equal(qr.querySelectorAll('img').length, 1);
+  assert.ok(button('Gửi báo đã chuyển khoản'));
+});
+
+test('TS1-QRIMG without an illustration the generated DEMO QR keeps its alt text and no illustration note', async () => {
+  for (const flag of [false, undefined]) {
+    await mount(undefined, c => c.url.endsWith('/deposit/qr-payload') ? { ...payload('booking-a'), illustrativeQr: flag } : defaultHandler(c));
+    await click('Hiển thị mã QR cọc');
+    const qr = container.querySelector('[aria-label="Mã QR cọc DEMO"]');
+    assert.equal(qr.querySelector('img').getAttribute('alt'), 'Mã QR cọc giả lập', String(flag));
+    assert.doesNotMatch(qr.textContent, /minh họa/, String(flag));
+  }
+});
+
 test('G3.2 loading locks the QR button and repeated clicks send no extra GET', async () => {
   const gate = deferred();
   await mount(undefined, async c => { if (c.url.endsWith('/deposit/qr-payload')) { await gate.promise; } return defaultHandler(c); });
@@ -399,4 +425,25 @@ test('R02 QR opened before the ledger GET resolves stays open when the ledger ar
   assert.ok(container.querySelector('[aria-label="Tình trạng cọc của bạn"]') === section, 'deposit section kept its identity');
   assert.equal(requests.filter(r => r.url.endsWith('/deposit/qr-payload')).length, 1);
   assert.equal(requests.filter(r => r.method === 'post').length, 0);
+});
+
+test('N-E1 nothing above the QR button changes when the ledger GET resolves, so an early click cannot miss the button', async () => {
+  for (const failLedger of [false, true]) {
+    const ledgerGate = deferred();
+    await mount(undefined, async c => {
+      if (c.url.endsWith('/deposit')) { await ledgerGate.promise; if (failLedger) throw httpError(500); }
+      return defaultHandler(c);
+    });
+    const above = () => text().split('Hiển thị mã QR cọc')[0];
+    const pending = above();
+    // The ledger state is still reported while it loads, just not above the button.
+    assert.match(text(), /Đang tải tình trạng thu\/hoàn…/);
+    assert.doesNotMatch(pending, /Đang tải tình trạng thu\/hoàn…/, 'loading line sits above the QR button');
+    await act(async () => ledgerGate.resolve()); await settle();
+    assert.doesNotMatch(text(), /Đang tải tình trạng thu\/hoàn…/);
+    if (failLedger) assert.match(text(), /Thử|Tải lại/, 'ledger error still offers a reload');
+    assert.equal(above(), pending, `content above the QR button changed after the ledger ${failLedger ? 'failed' : 'loaded'}`);
+    await click('Hiển thị mã QR cọc');
+    assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"] img'), 'QR opens after the ledger settled');
+  }
 });

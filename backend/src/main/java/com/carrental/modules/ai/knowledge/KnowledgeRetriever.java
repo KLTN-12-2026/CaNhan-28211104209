@@ -43,6 +43,117 @@ public class KnowledgeRetriever {
         }
     }
 
+    /** N2: what the model may choose from; weaker than {@link #retrieve}, so a weak choice has to be confirmed. */
+    public static final int CANDIDATES = 6;
+    static final double CANDIDATE_MIN = 0.14;
+
+    /**
+     * N2: at most {@link #CANDIDATES} entries scoring at least {@value #CANDIDATE_MIN} and a fifth of the best.
+     * G3: with {@link KnowledgeEmbeddings} on, the lexical candidates and the entries close in meaning are ranked together
+     * ({@link #hybrid}); each match still carries its lexical score, so the confirmation rule is unchanged and an entry
+     * found by meaning alone is always confirmed before it answers.
+     */
+    public List<Match> candidates(String text) {
+        var all = scored(text);
+        var lexical = lexicalCandidates(all);
+        var ranked = hybrid(text, all, lexical);
+        if (ranked == null) return lexical;
+        return ranked.stream().map(r -> new Match(r.entry(), r.lexical())).toList();
+    }
+
+    private static List<Match> lexicalCandidates(List<Match> all) {
+        if (all.isEmpty()) return List.of();
+        double floor = Math.max(CANDIDATE_MIN, all.get(0).score() * 0.2);
+        return all.stream().limit(CANDIDATES).filter(m -> m.score() >= floor).toList();
+    }
+
+    /** G3: off unless {@code app.ai-hybrid-retrieval=true}; Spring sets it when the bean exists. */
+    private KnowledgeEmbeddings embeddings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setEmbeddings(KnowledgeEmbeddings embeddings) { this.embeddings = embeddings; }
+
+    /** G2 (chosen offline on the CX4 paraphrases, 26/11/2026): lexical score counted in full from this value. */
+    static final double LEXICAL_FULL = 0.7;
+    /** G2: cosine from which an entry is close in meaning; scaled to 0..1 above it. */
+    static final double MEANING_MIN = 0.55;
+    static final double LEXICAL_SHARE = 0.5;
+    /** G2: no candidate unless the best combined score reaches this (same share of no-answer questions as 0.14 lexically). */
+    static final double HYBRID_MIN = 0.12;
+    /** G2: a further question's button from this combined score on (the share of 0.2 lexically). */
+    static final double HYBRID_FOLLOW_UP = 0.21;
+    /** G4 (chosen on CX4): at most this many entries for the model when ranked together (shorter prompt, less noise). */
+    public static final int HYBRID_CANDIDATES = 4;
+    /**
+     * G4 (chosen on CX4, 26/11/2026): from this combined score on, a cited entry needs no confirmation call even when its
+     * lexical score is below the rule (top entries passing it: precision 0.93 vs 0.89 for lexical 0.3, same no-answer share).
+     */
+    public static final double HYBRID_CONFIDENT = 0.4;
+
+    record Ranked(KnowledgeBase.Entry entry, double lexical, double combined) {}
+
+    /** G3: the combined ranking, at most {@link #HYBRID_CANDIDATES} (G4); null when embeddings are off or unavailable. */
+    List<Ranked> hybrid(String text, List<Match> all, List<Match> lexical) {
+        if (embeddings == null) return null;
+        var meaning = embeddings.similarities(text);
+        if (meaning == null) return null;
+        var lexicalScore = new HashMap<String, Double>();
+        all.forEach(m -> lexicalScore.put(m.entry().id(), m.score()));
+        var candidateScore = new HashMap<String, Double>();
+        lexical.forEach(m -> candidateScore.put(m.entry().id(), m.score()));
+        var out = new ArrayList<Ranked>();
+        for (var e : entries) {
+            double cos = meaning.getOrDefault(e.id(), -1.0);
+            if (!candidateScore.containsKey(e.id()) && cos < MEANING_MIN) continue;
+            double combined = LEXICAL_SHARE * Math.min(candidateScore.getOrDefault(e.id(), 0.0) / LEXICAL_FULL, 1.0)
+                + (1 - LEXICAL_SHARE) * Math.max(0.0, (cos - MEANING_MIN) / (1 - MEANING_MIN));
+            out.add(new Ranked(e, lexicalScore.getOrDefault(e.id(), 0.0), combined));
+        }
+        out.sort(Comparator.comparingDouble(Ranked::combined).reversed().thenComparing(r -> r.entry().id()));
+        if (out.isEmpty() || out.get(0).combined() < HYBRID_MIN) return List.of();
+        return List.copyOf(out.subList(0, Math.min(HYBRID_CANDIDATES, out.size())));
+    }
+
+    /** G4: the combined ranking puts this entry for the text at {@value #HYBRID_CONFIDENT} or more; false when off. */
+    public boolean confidentByMeaning(String text, String id) {
+        var all = scored(text);
+        var ranked = hybrid(text, all, lexicalCandidates(all));
+        return ranked != null && ranked.stream().anyMatch(r -> r.entry().id().equals(id) && r.combined() >= HYBRID_CONFIDENT);
+    }
+
+    /**
+     * G3: the entry a further question of the message is about, for its button: the best combined entry from
+     * {@value #HYBRID_FOLLOW_UP} on; empty when embeddings are off or unavailable (the caller keeps its lexical rule).
+     */
+    public Optional<KnowledgeBase.Entry> followUp(String text) {
+        var all = scored(text);
+        var ranked = hybrid(text, all, lexicalCandidates(all));
+        if (ranked == null || ranked.isEmpty() || ranked.get(0).combined() < HYBRID_FOLLOW_UP) return Optional.empty();
+        return Optional.of(ranked.get(0).entry());
+    }
+
+    /** G3: whether the combined ranking is in use (embeddings configured; each call may still fall back). */
+    public boolean hybridConfigured() { return embeddings != null; }
+
+    /** Every entry with its score for the text, best first; empty when the text has no feature. */
+    private List<Match> scored(String text) {
+        var query = features(text == null ? "" : text);
+        double total = 0;
+        for (String f : query) total += idf(f);
+        if (total == 0) return List.of();
+        var out = new ArrayList<Match>();
+        for (var e : entries) {
+            double s = 0;
+            for (String f : query) {
+                if (questionFeatures.get(e.id()).contains(f)) s += idf(f);
+                else if (answerFeatures.get(e.id()).contains(f)) s += ANSWER_WEIGHT * idf(f);
+            }
+            out.add(new Match(e, s / total));
+        }
+        out.sort(Comparator.comparingDouble(Match::score).reversed().thenComparing(m -> m.entry().id()));
+        return out;
+    }
+
     /** At most {@link #TOP_K} passages, best first; empty when nothing in the knowledge is relevant. */
     public List<Match> retrieve(String text) {
         var query = features(text == null ? "" : text);
@@ -134,7 +245,30 @@ public class KnowledgeRetriever {
         new String[] {"review", "danh gia"},
         new String[] {"nhan xet", "danh gia"},
         new String[] {"truc tuyen", "online"},
-        new String[] {"qua mang", "online"});
+        new String[] {"qua mang", "online"},
+        // N5: chosen on the CX4 development paraphrases; "trễ" only with "trả/giờ/hạn" ("trẻ em" folds the same).
+        new String[] {"ki lo met", "km"},
+        new String[] {"kilomet", "km"},
+        new String[] {"kilometer", "km"},
+        new String[] {"tra tre", "tra muon"},
+        new String[] {"tre gio", "muon gio"},
+        new String[] {"tre han", "muon han"},
+        new String[] {"hoan tra xe", "tra xe"},
+        new String[] {"hoan xe", "tra xe"},
+        new String[] {"muon them", "thue them"},
+        new String[] {"thue tiep", "thue them"},
+        new String[] {"cam do", "the chap"},
+        new String[] {"nguoi lai", "tai xe"},
+        new String[] {"hu hai", "hong"},
+        new String[] {"hu hong", "hong"},
+        new String[] {"hong hoc", "hong"},
+        new String[] {"va cham", "va quet"},
+        new String[] {"nhien lieu", "xang"},
+        new String[] {"binh xang", "xang"},
+        new String[] {"phu thu", "phi"},
+        new String[] {"hoan coc", "tra lai coc"},
+        new String[] {"lay lai coc", "tra lai coc"},
+        new String[] {"nhan lai coc", "tra lai coc"});
 
     static List<String> canonical(List<String> syllables) {
         String s = " " + String.join(" ", syllables) + " ";

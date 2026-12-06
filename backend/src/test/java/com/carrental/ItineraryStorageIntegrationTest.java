@@ -331,6 +331,12 @@ public class ItineraryStorageIntegrationTest {
                 "fullName", "Other fixture user", "password", "IsolatedOnly123!"))))
             .andExpect(status().isCreated()).andReturn();
         String otherToken = json.readTree(other.getResponse().getContentAsString()).path("token").asText();
+        // EV1: a newly registered account must verify its email before itineraries (403 EMAIL_NOT_VERIFIED);
+        // this check is about another owner, so the fixture account is marked verified first.
+        mvc.perform(get(ITINERARIES_URL).header("Authorization", "Bearer " + otherToken))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"));
+        String otherId = json.readTree(other.getResponse().getContentAsString()).path("user").path("id").asText();
+        assertEquals(1, jdbc.update("update users set email_verified_at=CURRENT_TIMESTAMP(6) where id=?", otherId));
         mvc.perform(get(ITINERARIES_URL + "/" + itineraryId).header("Authorization", "Bearer " + otherToken))
             .andExpect(status().isNotFound());
         mvc.perform(get(ITINERARIES_URL).header("Authorization", "Bearer " + otherToken))

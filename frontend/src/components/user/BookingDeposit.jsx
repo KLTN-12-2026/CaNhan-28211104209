@@ -36,6 +36,8 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
   const request = useApiData(`/bookings/${encodeURIComponent(booking.id)}/deposit`);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [showQr, setShowQr] = useState(false);
+  // TS1-RECEIPTOK: thông báo ghi nhận cọc của Staff, giữ lại sau khi đơn chuyển CONFIRMED và form ghi nhận bị ẩn.
+  const [recorded, setRecorded] = useState({ bookingId: null, text: '' });
   // Kết quả QR gắn với booking.id lúc gửi; chỉ hiển thị khi khớp đơn đang xem.
   const [qr, setQr] = useState({ bookingId: null, status: 'idle', data: null, url: '', error: '' });
   const [copyStatus, setCopyStatus] = useState({ bookingId: null, text: '', failed: false });
@@ -164,6 +166,7 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
   const terminalReconciliationStage = ['APPLIED', 'EXPIRED', 'CLOSED'].includes(reconciliation?.stage);
   const userQrStatus = role === 'USER' && isQr ? userQrDepositStatus(booking, reconciliation) : null;
   // USER QR: chỉ mở hướng dẫn chuyển khi stage backend còn chờ chuyển; thiếu summary giữ hành vi cũ theo trường deposit.
+  const staffReceiptOpen = ['PENDING', 'EXPIRED', 'CANCELLED', 'REJECTED'].includes(booking.status);
   const userTransferOpen = userQrStatus ? (userQrStatus.transferOpen ?? true) : true;
   // Giải thích khoản không áp dụng cho USER chỉ từ timingIssues/số liệu backend; không quy lỗi xác minh muộn cho khách.
   const userTimingIssues = userQrStatus && Array.isArray(reconciliation?.timingIssues) ? reconciliation.timingIssues : [];
@@ -231,8 +234,6 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
       <button className="btn mt-3" disabled={busy} onClick={() => action('deposit/session')}>Thanh toán cọc thử nghiệm</button>
     )}
 
-    {request.loading ? <p>Đang tải tình trạng thu/hoàn…</p> : null}
-    {request.error ? <Notice error>{request.error}<button className="btn-secondary" onClick={request.reload}>Tải lại</button></Notice> : null}
     {error ? <Notice error>{error}</Notice> : null}
 
     {isQr && depositApproved && role === 'USER' && booking.status === 'PENDING' && userTransferOpen && (
@@ -256,7 +257,12 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
               <button className="btn-secondary" onClick={() => copyValue(qrData.amount, 'số tiền')}>Sao chép số tiền</button>
             </div>
             {copyText?.text ? <p className={copyText.failed ? 'text-sm text-red-700' : 'text-sm text-slate-600'} role="status">{copyText.text}</p> : null}
-            <img src={qrView.url} alt="Mã QR cọc giả lập" style={{maxWidth: '200px'}} />
+            {qrData.illustrativeQr ? (
+              <figure className="space-y-1">
+                <img src={qrView.url} alt="Mã QR tài khoản nhận (minh họa)" style={{maxWidth: '260px'}} />
+                <figcaption className="text-xs text-slate-600">Ảnh QR tài khoản nhận chỉ để minh họa. Bản demo không cần chuyển tiền; khi chuyển thật, ghi đúng số tiền và nội dung chuyển khoản ở trên.</figcaption>
+              </figure>
+            ) : <img src={qrView.url} alt="Mã QR cọc giả lập" style={{maxWidth: '200px'}} />}
             {qrData.warning ? <p className="text-xs text-red-600"><strong>{qrData.warning}</strong></p> : null}
             <details className="text-sm">
               <summary>Thông tin tài khoản nhận (giả lập)</summary>
@@ -287,11 +293,17 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
       </div>
     )}
 
-    {isQr && depositApproved && role === 'STAFF' && assignedPickup && ['PENDING', 'EXPIRED', 'CANCELLED', 'REJECTED'].includes(booking.status) && (
+    {isQr && depositApproved && role === 'STAFF' && assignedPickup && staffReceiptOpen && (
       // EXPIRED: ghi nhận tiền đến muộn để backend đưa vào hoàn. CANCELLED/REJECTED (D3): backend phân xử theo thời điểm chuyển
       // so với thời điểm hủy/từ chối; không khôi phục đơn.
-      <QrReceiptForm key={booking.id} booking={booking} late={booking.status === 'EXPIRED'} closed={['CANCELLED', 'REJECTED'].includes(booking.status)} onRefresh={() => { request.reload(); reload(); }} />
+      <QrReceiptForm key={booking.id} booking={booking} late={booking.status === 'EXPIRED'} closed={['CANCELLED', 'REJECTED'].includes(booking.status)} onRecorded={text => setRecorded({ bookingId: booking.id, text })} onRefresh={() => { request.reload(); reload(); }} />
     )}
+    {role === 'STAFF' && !staffReceiptOpen && recorded.bookingId === booking.id && recorded.text ? (
+      <div className="mt-4 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900" role="status" aria-label="Kết quả ghi nhận cọc">
+        <p className="font-semibold">Ghi nhận cọc thành công</p>
+        <p>{recorded.text}</p>
+      </div>
+    ) : null}
 
     {role === 'STAFF' && assignedPickup && booking.status === 'PENDING' && deposit?.required && !depositApproved && (
       <button className="btn mt-3" disabled={busy} onClick={() => action('deposit/approve', { expectedVersion: booking.version })}>
@@ -300,6 +312,11 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
     )}
 
     <NoShowForm booking={booking} role={role} assignedPickup={assignedPickup} now={now} depositNote onDone={() => { request.reload(); reload(); }} />
+
+    {/* Ledger state sits with the ledger rows, below the actions: a line that vanishes above the QR button would move it
+        under an early click (N-E1). */}
+    {request.loading ? <p className="mt-3">Đang tải tình trạng thu/hoàn…</p> : null}
+    {request.error ? <Notice error>{request.error}<button className="btn-secondary" onClick={request.reload}>Tải lại</button></Notice> : null}
 
     {data?.payments?.map(p => <div key={p.id} className="mt-2 panel">
       <p className="font-medium">Giao dịch {p.id.slice(0, 8)} · {money(p.amount)} · {paymentLabels[p.status] || 'Cần kiểm tra'}</p>

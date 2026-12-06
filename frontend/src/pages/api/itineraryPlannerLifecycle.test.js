@@ -480,6 +480,45 @@ test("G6.4: preview shows plan source, candidate set and a distinct explanation 
   }
 });
 
+test("DR1: a location left out for missing duration is named, not shown by id, and stays unselectable", async () => {
+  resetRequests();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  roots.add(root);
+  await act(async () => root.render(createElement(AuthContext.Provider, { value: { user: { id: "u1", role: "USER" } } },
+    createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+  await act(async () => resolve(take("/ai/locations"), [
+    { id: "loc-1", name: "Test A", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+    { id: "loc-2", name: "Test B", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+    { id: "3f1c2a9e-0000-4000-8000-00000000beac", name: "Bãi biển Không Thời Lượng", categoryId: "c2", categoryName: "Biển", metadata: null },
+    { id: "7a8b9c0d-0000-4000-8000-00000000b41d", name: "Cầu Thiếu Dữ Liệu", categoryId: "c2", categoryName: "Biển", metadata: { durationMinutes: null } },
+  ]));
+  const optionTexts = [...container.querySelectorAll("select option")].map((o) => o.textContent);
+  assert.ok(!optionTexts.some((t) => t.includes("Bãi biển Không Thời Lượng") || t.includes("Cầu Thiếu Dữ Liệu")),
+    "locations without a duration are not offered as start or category");
+  assert.ok(!optionTexts.some((t) => t.includes("Biển")), "their category is not offered either");
+  await act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  await act(async () => resolve(take("/ai/itineraries/preview", "post"), {
+    status: "NO_FEASIBLE_PLAN", planSource: "BACKEND_SEARCH", fingerprint: null,
+    orderedLocationIds: ["loc-1", "loc-2"], items: [], totals: null, notices: [],
+    criteria: { tripDate: "2026-10-25", startTime: "09:00", endTime: "17:00", startLocationId: "loc-1" },
+    candidateSet: {
+      eligibleCount: 2, candidateIds: ["loc-1", "loc-2"], truncatedLocationIds: [],
+      excluded: [
+        { locationId: "3f1c2a9e-0000-4000-8000-00000000beac", reason: "MISSING_DURATION" },
+        { locationId: "7a8b9c0d-0000-4000-8000-00000000b41d", reason: "MISSING_DURATION" },
+      ],
+    },
+  }));
+  const text = container.textContent;
+  assert.ok(text.includes("Không dùng Bãi biển Không Thời Lượng: thiếu thời lượng tham quan."));
+  assert.ok(text.includes("Không dùng Cầu Thiếu Dữ Liệu: thiếu thời lượng tham quan."));
+  assert.ok(!text.includes("3f1c2a9e-0000-4000-8000-00000000beac"), "the raw id of a named location is never shown");
+  assert.ok(!text.includes("7a8b9c0d-0000-4000-8000-00000000b41d"), "the raw id of a named location is never shown");
+  await unmountAll();
+});
+
 test("G6-R1: early-closed start is explained by its notice, never as an exhaustive search", async () => {
   resetRequests();
   const container = document.createElement("div");

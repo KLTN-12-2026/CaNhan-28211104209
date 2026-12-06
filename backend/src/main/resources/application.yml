@@ -26,6 +26,9 @@ spring:
   jackson:
     time-zone: UTC
 app:
+  mail:
+    mode: ${MAIL_MODE:}
+  email-otp-secret: ${EMAIL_OTP_SECRET:}
   return-settlement-demo: ${RETURN_SETTLEMENT_DEMO:true}
   return-policy-enabled: ${RETURN_POLICY_ENABLED:false}
   rental-balance-enabled: ${RENTAL_BALANCE_ENABLED:false}
@@ -34,6 +37,8 @@ app:
   rental-balance-demo: ${RENTAL_BALANCE_DEMO:true}
   deposit-method: ${DEPOSIT_METHOD:VNPAY_SANDBOX}
   deposit-enabled: ${DEPOSIT_ENABLED:false}
+  # TS1-QRIMG: optional PNG/JPEG of a bank QR shown for illustration on the DEMO deposit page (kept outside Git).
+  deposit-qr-image: ${DEPOSIT_QR_IMAGE:}
   vnpay-tmn-code: ${VNPAY_TMN_CODE:}
   vnpay-hash-secret: ${VNPAY_HASH_SECRET:}
   vnpay-return-url: ${VNPAY_RETURN_URL:http://localhost:5173/user/payment-return}
@@ -47,10 +52,15 @@ app:
   gemini-parser-enabled: ${GEMINI_PARSER_ENABLED:false}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
-  qwen-model: ${QWEN_MODEL:qwen3:8b}
+  qwen-model: ${QWEN_MODEL:qwen3:4b}
   # P1-M1.3: how long Ollama keeps the model loaded after the last call; layers on the GPU (empty = Ollama decides).
   qwen-keep-alive: ${QWEN_KEEP_ALIVE:30m}
   qwen-num-gpu: ${QWEN_NUM_GPU:}
+  # G3: rank the chat's candidate entries by meaning too (local embedding model via Ollama); off by default.
+  ai-hybrid-retrieval: ${AI_HYBRID_RETRIEVAL:false}
+  ai-embedding-model: ${AI_EMBEDDING_MODEL:qwen3-embedding:0.6b-q8_0}
+  # Layers of the embedding model on the GPU; 0 keeps it on the CPU so it does not push the chat model out.
+  ai-embedding-num-gpu: ${AI_EMBEDDING_NUM_GPU:0}
   ai-daily-limit: ${AI_DAILY_LIMIT:6}
   ai-hotline: ${AI_HOTLINE:10008888}
   ai-hotline-sample: ${AI_HOTLINE_SAMPLE:true}

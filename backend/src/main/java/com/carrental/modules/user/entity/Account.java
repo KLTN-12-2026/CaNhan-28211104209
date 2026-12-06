@@ -16,4 +16,10 @@ public class Account {
     public String role;
     public String status;
     public long tokenVersion;
+    public boolean emailVerificationRequired;
+    public Instant emailVerifiedAt;
+    public String emailOtpHash;
+    public Instant emailOtpExpiresAt;
+    public int emailOtpAttempts;
+    public Instant emailOtpSentAt;
 }

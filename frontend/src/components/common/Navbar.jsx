@@ -51,6 +51,9 @@ export default function Navbar() {
           {logoutWarning}
         </p>
       ) : null}
+      {isAuthenticated && user?.role === "USER" && user.emailVerified === false ? (
+        <p role="alert" className="bg-amber-50 px-4 py-2 text-center text-sm text-amber-900">Email chưa được xác thực. Bạn chưa thể đặt xe, đặt cọc hoặc dùng AI. <Link className="font-semibold underline" to="/verify-email">Xác thực ngay</Link></p>
+      ) : null}
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4">
         <Link
           to="/"

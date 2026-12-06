@@ -13,7 +13,7 @@ launcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(launcher)
 
 GOOD = {'DB_URL': 'jdbc:mysql://127.0.0.1:33385/kdrive?useSSL=false', 'DB_USER': 'u',
-        'DB_PASSWORD': 'p', 'JWT_SECRET': 'x' * 32}
+        'DB_PASSWORD': 'p', 'JWT_SECRET': 'x' * 32, 'EMAIL_OTP_SECRET': 'o' * 32}
 
 
 class EnvLoading(unittest.TestCase):
@@ -48,9 +48,44 @@ class EnvLoading(unittest.TestCase):
         env, _ = launcher.build_env({}, {})
         self.assertEqual(env['DEPOSIT_METHOD'], 'DEMO_QR_MANUAL')
         self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
+        self.assertEqual(env['MAIL_MODE'], 'dev-log')
+        self.assertEqual(env['RENTAL_BALANCE_ENABLED'], 'true')
+        self.assertEqual(env['RETURN_POLICY_ENABLED'], 'true')
+
+    def test_trial_policies_can_be_turned_off_in_file(self):
+        env, sources = launcher.build_env({}, {'RETURN_POLICY_ENABLED': 'false'})
+        self.assertEqual((env['RETURN_POLICY_ENABLED'], sources['RETURN_POLICY_ENABLED']), ('false', 'env file'))
+        self.assertEqual(env['RENTAL_BALANCE_ENABLED'], 'true')
+        self.assertNotIn('AI_ROUTING_ENABLED', env)
+
+    def test_mail_mode_from_file_wins(self):
+        env, sources = launcher.build_env({}, {'MAIL_MODE': 'smtp'})
+        self.assertEqual((env['MAIL_MODE'], sources['MAIL_MODE']), ('smtp', 'env file'))
 
 
 class Guards(unittest.TestCase):
+    def test_qr_image_found_in_private_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env, source = launcher.qr_image_env(dict(GOOD), folder)
+            self.assertNotIn('DEPOSIT_QR_IMAGE', env)
+            self.assertEqual(source, 'none (generated DEMO QR)')
+            Path(folder, 'qr-coc.jpg').write_bytes(bytes([0xFF, 0xD8, 0xFF]))
+            env, source = launcher.qr_image_env(dict(GOOD), folder)
+            self.assertEqual(env['DEPOSIT_QR_IMAGE'], str(Path(folder, 'qr-coc.jpg')))
+            self.assertEqual(source, 'script default')
+            self.assertNotIn('DEPOSIT_QR_IMAGE', GOOD)
+
+    def test_qr_image_from_shell_or_file_wins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'qr-coc.png').write_bytes(b'x')
+            env, source = launcher.qr_image_env({**GOOD, 'DEPOSIT_QR_IMAGE': 'E:/other.png'}, folder)
+            self.assertEqual(env['DEPOSIT_QR_IMAGE'], 'E:/other.png')
+            self.assertEqual(source, 'shell/env file')
+
+    def test_application_yml_reads_the_qr_image_setting(self):
+        self.assertIn('DEPOSIT_QR_IMAGE', launcher.allowed_keys(launcher.APPLICATION_YML.read_text(encoding='utf-8')))
+        self.assertEqual(launcher.QR_IMAGE_DIR.parts[-2:], (".runtime", "private-payment-qr"))
+
     def test_good_env_returns_db_endpoint(self):
         self.assertEqual(launcher.check_env(dict(GOOD)), ('127.0.0.1', 33385))
 
@@ -58,6 +93,25 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(launcher.StartError, 'DB_PASSWORD, JWT_SECRET') as caught:
             launcher.check_env({'DB_URL': GOOD['DB_URL'], 'DB_USER': 'secret-user'})
         self.assertNotIn('secret-user', str(caught.exception))
+
+    def test_missing_email_otp_secret_named_without_values(self):
+        env = dict(GOOD); del env['EMAIL_OTP_SECRET']
+        with self.assertRaisesRegex(launcher.StartError, 'EMAIL_OTP_SECRET') as caught:
+            launcher.check_env(env)
+        self.assertNotIn('x' * 32, str(caught.exception))
+
+    def test_short_email_otp_secret_refused_by_bytes(self):
+        with self.assertRaisesRegex(launcher.StartError, 'EMAIL_OTP_SECRET must be at least 32 bytes'):
+            launcher.check_env(dict(GOOD, EMAIL_OTP_SECRET='o' * 31))
+        self.assertEqual(launcher.check_env(dict(GOOD, EMAIL_OTP_SECRET='ồ' * 11)), ('127.0.0.1', 33385))
+
+    def test_routing_off_leaves_env_untouched(self):
+        self.assertNotIn('AI_ROUTING_ENABLED', launcher.routing_env(dict(GOOD), False, False))
+
+    def test_routing_needs_running_osrm(self):
+        with self.assertRaisesRegex(launcher.StartError, 'OSRM on 127.0.0.1:5000'):
+            launcher.routing_env(dict(GOOD), True, False)
+        self.assertEqual(launcher.routing_env(dict(GOOD), True, True)['AI_ROUTING_ENABLED'], 'true')
 
     def test_short_jwt_refused(self):
         with self.assertRaisesRegex(launcher.StartError, 'JWT_SECRET'):
@@ -83,7 +137,7 @@ class Guards(unittest.TestCase):
     def test_frontend_gets_api_mode_but_no_backend_secrets(self):
         env = dict(GOOD, SEED_PASSWORD='s', PATH='p', TOKEN_MINUTES='30')
         result = launcher.frontend_env(env, 8080, {'TOKEN_MINUTES': '30'})
-        for key in ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'SEED_PASSWORD', 'TOKEN_MINUTES'):
+        for key in ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'EMAIL_OTP_SECRET', 'SEED_PASSWORD', 'TOKEN_MINUTES'):
             self.assertNotIn(key, result)
         self.assertEqual(result['PATH'], 'p')
         self.assertEqual(result['VITE_DATA_MODE'], 'api')

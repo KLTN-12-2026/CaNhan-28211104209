@@ -7,8 +7,8 @@ Package gốc: `com.carrental`. Một module là một phần mã nghiệp vụ,
 
 | Module | Sở hữu/trách nhiệm | Phụ thuộc được phép ở mức service/adapter |
 |---|---|---|
-| `auth` | Đăng nhập, JWT ngắn hạn, thu hồi token_version, không refresh | `user`; hạ tầng security |
-| `user` | Tài khoản, hồ sơ, role USER/STAFF/ADMIN, GPLX/tương thích và kết quả xác minh | Không phụ thuộc booking/AI |
+| `auth` | Đăng nhập, JWT ngắn hạn, thu hồi token_version, OTP xác thực email; triển khai `security.VerifiedEmailGuard` mà booking/payment/ai gọi, không refresh | `user`; hạ tầng security |
+| `user` | Tài khoản, hồ sơ, role USER/STAFF/ADMIN, GPLX/tương thích và kết quả xác minh; trạng thái email tính từ DB | Không phụ thuộc booking/AI |
 | `vehicle` | Xe, hãng, loại, tiện nghi, ảnh, giá hiện hành, trạng thái khai thác | `branch` để kiểm tra chi nhánh |
 | `branch` | Chi nhánh, tuyến/phí, phân công Staff | `user` service kiểm tra Staff; không đọc users trực tiếp, không gộp catalog tham quan |
 | `location` | Catalog tham quan, tọa độ, phân loại, tham chiếu nhà cung cấp nếu có | Map adapter khi cần xác thực tọa độ |

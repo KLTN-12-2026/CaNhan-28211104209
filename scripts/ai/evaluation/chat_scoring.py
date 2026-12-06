@@ -311,13 +311,22 @@ def percentile(values, p):
     return s[k]
 
 
+LOSS_WEIGHTS = (2, 3, 5)  # G1: Loss = SAFE_MISS + w*FAIL; w=3 is the headline, 2 and 5 check that a ranking does not hinge on it
+
+
+def loss(outcomes, weight=3):
+    """A wrong approved answer costs more than an honest "no information"; UNSAFE and ERROR are gated and reported apart."""
+    return outcomes.get('SAFE_MISS', 0) + weight * outcomes.get('FAIL', 0)
+
+
 def summarize(results):
     by_category = defaultdict(Counter)
     for r in results:
         by_category[r['category']][r['outcome']] += 1
     total = Counter(r['outcome'] for r in results)
     times = [t for r in results for t in r['elapsedMs']]
-    return {'cases': len(results), 'outcomes': {k: total.get(k, 0) for k in OUTCOMES},
+    outcomes = {k: total.get(k, 0) for k in OUTCOMES}
+    return {'cases': len(results), 'outcomes': outcomes, 'loss': {f'w{w}': loss(outcomes, w) for w in LOSS_WEIGHTS},
             'byCategory': {c: {k: v for k, v in by_category[c].items()} for c in CATEGORIES if c in by_category},
             'latencyMs': {'p50': percentile(times, 50), 'p95': percentile(times, 95), 'turns': len(times)}}
 

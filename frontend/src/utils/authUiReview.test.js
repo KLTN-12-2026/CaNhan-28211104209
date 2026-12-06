@@ -10,7 +10,7 @@ import { passwordError, passwordHint } from "./passwordPolicy.js";
 let dom, vite, createRoot, AuthProvider, useAuth, RegisterPage, ApiProfilePage, Navbar, WorkspaceTopbar, ApiErrorBridge, Router, Routes, Route, client;
 const originals = new Map(), roots = [], writes = [];
 const alerts = [];
-const profile = {id:"fixture-user",fullName:"Nguyễn Test",email:"fixture@example.test",role:"USER",status:"ACTIVE",version:0};
+const profile = {id:"fixture-user",fullName:"Nguyễn Test",email:"fixture@example.test",role:"USER",status:"ACTIVE",emailVerified:true,version:0};
 const oldMode=process.env.VITE_DATA_MODE;
 before(async()=>{
   dom=new JSDOM("<!doctype html><html><body></body></html>",{url:"http://localhost"});
@@ -39,7 +39,7 @@ async function mount(path,element,loggedIn=false){
     return new Promise((resolve,reject)=>writes.push({config,resolve,reject}));
   };
   const container=document.createElement("div");document.body.append(container);const root=createRoot(container);roots.push(root);
-  await act(async()=>root.render(h(Router,{initialEntries:[path]},h(AuthProvider,null,h(ApiErrorBridge),h(Routes,null,h(Route,{path,element:h(element)}),h(Route,{path:"/",element:h("p",null,"Home marker")}),h(Route,{path:"/login",element:h(LoginMarker)}))))));return container;
+  await act(async()=>root.render(h(Router,{initialEntries:[path]},h(AuthProvider,null,h(ApiErrorBridge),h(Routes,null,h(Route,{path,element:h(element)}),h(Route,{path:"/",element:h("p",null,"Home marker")}),h(Route,{path:"/login",element:h(LoginMarker)}),h(Route,{path:"/verify-email",element:h("p",null,"Verify email marker")}))))));return container;
 }
 function LoginMarker(){const auth=useAuth();return h("div",null,h("p",null,"Login marker"),h("p",{role:"alert"},auth.logoutWarning),h("button",{onClick:()=>auth.login({email:profile.email,password:"Strong fixture 2026!"}).catch(()=>{})},"Login again"));}
 async function fill(container,name,value){const input=container.querySelector(`[name="${name}"]`);assert.ok(input,name);await act(async()=>{Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,"value").set.call(input,value);input.dispatchEvent(new dom.window.Event("input",{bubbles:true}));input.dispatchEvent(new dom.window.Event("change",{bubbles:true}));});}
@@ -64,7 +64,7 @@ test("registration needs one password, toggles visibility and prevents duplicate
   await submit(c.querySelector("form"),true);assert.equal(writes.length,1);
   assert.deepEqual(JSON.parse(writes[0].config.data),{fullName:profile.fullName,email:profile.email,password:"Strong fixture 2026!"});
   assert.equal(c.querySelector('button[type="submit"]').disabled,true);
-  await act(async()=>reply(writes[0],{token:"fixture-created-token",user:profile}));assert.match(c.textContent,/Home marker/);
+  await act(async()=>reply(writes[0],{token:"fixture-created-token",user:{...profile,emailVerified:false}}));assert.match(c.textContent,/Verify email marker/);
 });
 for(const outcome of ["success","expired","forbidden","server-error","network-error"]){
  test(`navbar logout clears device immediately while API is pending: ${outcome}`,async()=>{

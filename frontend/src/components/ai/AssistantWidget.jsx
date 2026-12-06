@@ -11,6 +11,6 @@ export default function AssistantWidget() {
   const [session, setSession] = useState({ token, revision: 0 });
   if (session.token !== token) setSession({ token, revision: session.revision + 1 });
   const { pathname } = useLocation();
-  if (loading || !isAuthenticated || user?.role !== 'USER') return null;
+  if (loading || !isAuthenticated || user?.role !== 'USER' || user.emailVerified === false) return null;
   return <AssistantChat key={`${user.id}:${session.revision}`} visible={assistantVisible(user.role, pathname)} />;
 }

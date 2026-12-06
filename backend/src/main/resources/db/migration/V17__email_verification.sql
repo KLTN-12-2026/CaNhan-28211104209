@@ -1,0 +1,6 @@
+ALTER TABLE users ADD COLUMN email_verification_required BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMP(6) NULL;
+ALTER TABLE users ADD COLUMN email_otp_hash VARCHAR(128) NULL;
+ALTER TABLE users ADD COLUMN email_otp_expires_at TIMESTAMP(6) NULL;
+ALTER TABLE users ADD COLUMN email_otp_attempts INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN email_otp_sent_at TIMESTAMP(6) NULL;

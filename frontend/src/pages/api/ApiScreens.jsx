@@ -915,6 +915,8 @@ function toVietnamInput(days) {
 }
 
 export function ApiNewBookingPage() {
+  const { user } = useAuth();
+  const pendingEmailVerification = user?.role === "USER" && user.emailVerified === false;
   const [params] = useSearchParams();
   const vehicleId = params.get("vehicleId") || "";
   const vehicleRequest = useApiData(
@@ -1039,6 +1041,10 @@ export function ApiNewBookingPage() {
   }
 
   async function submitBooking() {
+    if (pendingEmailVerification) {
+      setError("Bạn cần xác thực email trước khi gửi yêu cầu thuê.");
+      return;
+    }
     if (!quote || !accepted || busy || !readiness.canSubmit || (quote.returnPolicy && !returnPolicyAccepted)) return;
     if (inputChanged(getCurrentInput())) {
       setError("Thông tin đã thay đổi. Vui lòng kiểm tra lại báo giá.");
@@ -1096,6 +1102,7 @@ export function ApiNewBookingPage() {
         </Link>
       }
     >
+      {pendingEmailVerification ? <Notice error>Hãy <Link className="underline" to="/verify-email">xác thực email</Link> trước khi gửi yêu cầu thuê hoặc vào luồng cọc.</Notice> : null}
       <RequestState
         loading={loading}
         error={loadError}
@@ -1290,7 +1297,7 @@ export function ApiNewBookingPage() {
                   ) : null}
                   <button
                     className="btn"
-                    disabled={!accepted || busy || !readiness.canSubmit || Boolean(quote.returnPolicy && !returnPolicyAccepted)}
+                    disabled={pendingEmailVerification || !accepted || busy || !readiness.canSubmit || Boolean(quote.returnPolicy && !returnPolicyAccepted)}
                     onClick={submitBooking}
                   >
                     {busy ? "Đang gửi..." : "Gửi yêu cầu thuê"}
