@@ -1,6 +1,6 @@
 # Chat Gemini
 
-Từ G1 (03/12/2026), chat mặc định dùng Gemini (`gemini-3.5-flash-lite`, gói miễn phí của Google AI Studio) cho cả lượt soạn trả lời (`ask`) và lượt kiểm tra kiến thức (`confirms`). Đặt `AI_CHAT_PROVIDER=qwen` để quay lại Qwen chạy cục bộ (cần thêm `QWEN_PARSER_ENABLED=true`, xem [local-ai-routing.md](local-ai-routing.md)). Không có retry hoặc fallback giữa hai provider, kể cả khi hết hạn mức, timeout, bị chặn hoặc JSON không hợp lệ. Parser tiêu chí và itinerary vẫn giữ cấu hình riêng; `GEMINI_PARSER_ENABLED` không bật chat Gemini.
+Từ G1 (03/12/2026), chat mặc định dùng Gemini (`gemini-3.5-flash-lite`, gói miễn phí của Google AI Studio) cho cả lượt soạn trả lời (`ask`) và lượt kiểm tra kiến thức (`confirms`). Đặt `AI_CHAT_PROVIDER=qwen` để quay lại Qwen chạy cục bộ (cần thêm `QWEN_PARSER_ENABLED=true`, xem [local-ai-routing.md](local-ai-routing.md)). Không có retry hoặc fallback giữa hai provider, kể cả khi hết hạn mức, timeout, bị chặn hoặc JSON không hợp lệ. Đọc nhu cầu thuê xe chọn provider riêng bằng `AI_CRITERIA_PROVIDER` (mặc định cũng là Gemini, xem [gemini-parser.md](gemini-parser.md)) và dùng chung khóa, model và bộ đếm Gemini; itinerary giữ cấu hình riêng.
 
 | Biến backend | Mặc định | Ý nghĩa |
 |---|---|---|

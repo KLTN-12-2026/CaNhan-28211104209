@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "app.seed-password=LocationApiTestOnly123!",
     "app.jwt-secret=preview-http-test-secret-at-least-32-bytes",
     "app.qwen-parser-enabled=false",
-    "app.gemini-parser-enabled=false",
+    "app.ai-criteria-provider=qwen",
     "app.ai-routing-enabled=false"
 })
 @AutoConfigureMockMvc

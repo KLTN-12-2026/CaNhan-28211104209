@@ -46,7 +46,7 @@ import static org.mockito.Mockito.when;
     "app.jwt-secret=g4-live-smoke-synthetic-auth-key-at-least-32-bytes",
     "app.qwen-parser-enabled=true",
     "app.qwen-model=qwen3:8b",
-    "app.gemini-parser-enabled=false",
+    "app.ai-criteria-provider=qwen",
     "app.ai-routing-enabled=false",
     "spring.datasource.username=sa",
     "spring.datasource.password=",

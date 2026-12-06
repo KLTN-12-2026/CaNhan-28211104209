@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Test-only H2 fixture: real security/controller/services/persistence, loopback provider transports. */
 @SpringBootTest(properties={"app.seed-enabled=false", "app.ai-recommendation-enabled=true",
-    "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false",
+    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
     "app.jwt-secret=synthetic-evaluation-test-key-not-a-live-secret",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"})
 @AutoConfigureMockMvc(print=org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)

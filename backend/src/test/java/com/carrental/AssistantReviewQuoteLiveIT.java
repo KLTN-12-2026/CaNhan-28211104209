@@ -27,7 +27,7 @@ import org.springframework.test.context.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=assistant-live-flow-secret-at-least-32-bytes",
     "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}",
-    "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
+    "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
     "app.seed-enabled=true", "app.seed-password=AssistantLiveFlowOnly123!",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })

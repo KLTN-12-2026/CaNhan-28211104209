@@ -22,7 +22,7 @@ import org.springframework.http.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=gemini-chat-http-test-secret-at-least-32-bytes",
     "app.ai-chat-provider=gemini", "GEMINI_API_KEY=fake-http-test-key",
-    "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false",
+    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
     "app.seed-enabled=true", "app.seed-password=GeminiChatOnly123!",
     "spring.datasource.url=jdbc:h2:mem:gemini_chat_http;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",

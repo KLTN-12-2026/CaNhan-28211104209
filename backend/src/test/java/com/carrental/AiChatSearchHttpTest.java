@@ -40,7 +40,7 @@ import org.springframework.test.context.DynamicPropertySource;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-search-test-secret-at-least-32-bytes",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false",
+    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
     "app.seed-enabled=true", "app.seed-password=AiChatSearchOnly123!",
     // One renter sends many messages across these scenarios; AiChatHttpTest covers the allowance.
     "app.ai-daily-limit=1000",

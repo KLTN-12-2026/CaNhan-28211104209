@@ -36,7 +36,7 @@ import org.springframework.test.context.*;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=assistant-flow-test-secret-at-least-32-bytes",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false",
+    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
     // These flows share one context and one renter across tests; AiDailyQuotaHttpTest covers the allowance.
     "app.ai-daily-limit=1000",
     "app.seed-enabled=true", "app.seed-password=AssistantFlowOnly123!",

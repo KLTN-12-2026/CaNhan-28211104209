@@ -36,7 +36,7 @@ import org.springframework.test.context.DynamicPropertySource;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-http-test-secret-at-least-32-bytes",
-    "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false",
+    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
     "app.seed-enabled=true", "app.seed-password=AiChatOnly123!",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })

@@ -43,7 +43,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
     "app.seed-password=TripRouteTestOnly123!",
     "app.jwt-secret=trip-route-http-test-secret-at-least-32-bytes",
     "app.qwen-parser-enabled=false",
-    "app.gemini-parser-enabled=false",
+    "app.ai-criteria-provider=qwen",
     "app.ai-routing-enabled=true",
     "spring.jpa.properties.hibernate.jdbc.time_zone=UTC"
 })

@@ -45,7 +45,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
     "app.mail.mode=dev-log", "app.seed-enabled=true", "app.seed-password=JourneyFixtureOnly123!",
     "app.deposit-enabled=true", "app.deposit-method=DEMO_QR_MANUAL", "app.rental-balance-enabled=true",
     "app.return-policy-enabled=true", "app.contract-acceptance-enabled=true", "app.payment-reconcile-ms=86400000",
-    "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
+    "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
 @AutoConfigureMockMvc

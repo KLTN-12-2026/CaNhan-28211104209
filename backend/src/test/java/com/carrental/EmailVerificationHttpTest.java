@@ -45,7 +45,7 @@ import org.springframework.test.context.DynamicPropertySource;
     "app.jwt-secret=email-verification-http-test-secret-at-least-32-bytes",
     "app.mail.mode=dev-log", "app.email-otp-secret=email-verification-http-test-secret-at-least-32-bytes",
     "app.seed-enabled=true", "app.seed-password=EmailFixtureOnly123!", "app.deposit-enabled=false", "app.ai-recommendation-enabled=false",
-    "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false"
+    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false"
 })
 @AutoConfigureMockMvc
 @Import(EmailVerificationHttpTest.CaptureConfig.class)

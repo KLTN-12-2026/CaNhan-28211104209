@@ -66,7 +66,8 @@ app:
   # One budget shared by every Gemini call, under the free tier of flash-lite (500/day, 15/minute).
   gemini-daily-limit: ${GEMINI_DAILY_LIMIT:450}
   gemini-per-minute-limit: ${GEMINI_PER_MINUTE_LIMIT:12}
-  gemini-parser-enabled: ${GEMINI_PARSER_ENABLED:false}
+  # G2 (RT-GEM-PARSER): the criteria reader of the recommendation form; AI_CRITERIA_PROVIDER=qwen selects local Qwen.
+  ai-criteria-provider: ${AI_CRITERIA_PROVIDER:gemini}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
   qwen-model: ${QWEN_MODEL:qwen3:4b}

@@ -34,7 +34,7 @@ import org.springframework.test.context.DynamicPropertySource;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-live-secret-at-least-32-bytes-long",
     "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}",
-    "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
+    "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
     "app.seed-enabled=true", "app.seed-password=AiChatLiveOnly123!",
     "app.ai-daily-limit=100",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"

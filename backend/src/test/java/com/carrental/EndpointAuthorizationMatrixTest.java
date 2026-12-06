@@ -48,7 +48,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
     "app.mail.mode=dev-log", "app.seed-enabled=true", "app.seed-password=MatrixFixtureOnly123!",
     "app.deposit-enabled=true", "app.deposit-method=DEMO_QR_MANUAL", "app.return-policy-enabled=true",
     "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false",
-    "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
+    "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
     "app.payment-reconcile-ms=86400000",
     // Product default (application.yml); src/test/resources turns it off for older suites.
     "app.contract-acceptance-enabled=true",
