@@ -400,3 +400,24 @@ test('R02 QR opened before the ledger GET resolves stays open when the ledger ar
   assert.equal(requests.filter(r => r.url.endsWith('/deposit/qr-payload')).length, 1);
   assert.equal(requests.filter(r => r.method === 'post').length, 0);
 });
+
+test('N-E1 nothing above the QR button changes when the ledger GET resolves, so an early click cannot miss the button', async () => {
+  for (const failLedger of [false, true]) {
+    const ledgerGate = deferred();
+    await mount(undefined, async c => {
+      if (c.url.endsWith('/deposit')) { await ledgerGate.promise; if (failLedger) throw httpError(500); }
+      return defaultHandler(c);
+    });
+    const above = () => text().split('Hiển thị mã QR cọc')[0];
+    const pending = above();
+    // The ledger state is still reported while it loads, just not above the button.
+    assert.match(text(), /Đang tải tình trạng thu\/hoàn…/);
+    assert.doesNotMatch(pending, /Đang tải tình trạng thu\/hoàn…/, 'loading line sits above the QR button');
+    await act(async () => ledgerGate.resolve()); await settle();
+    assert.doesNotMatch(text(), /Đang tải tình trạng thu\/hoàn…/);
+    if (failLedger) assert.match(text(), /Thử|Tải lại/, 'ledger error still offers a reload');
+    assert.equal(above(), pending, `content above the QR button changed after the ledger ${failLedger ? 'failed' : 'loaded'}`);
+    await click('Hiển thị mã QR cọc');
+    assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"] img'), 'QR opens after the ledger settled');
+  }
+});

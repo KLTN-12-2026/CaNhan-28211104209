@@ -231,8 +231,6 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
       <button className="btn mt-3" disabled={busy} onClick={() => action('deposit/session')}>Thanh toán cọc thử nghiệm</button>
     )}
 
-    {request.loading ? <p>Đang tải tình trạng thu/hoàn…</p> : null}
-    {request.error ? <Notice error>{request.error}<button className="btn-secondary" onClick={request.reload}>Tải lại</button></Notice> : null}
     {error ? <Notice error>{error}</Notice> : null}
 
     {isQr && depositApproved && role === 'USER' && booking.status === 'PENDING' && userTransferOpen && (
@@ -300,6 +298,11 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
     )}
 
     <NoShowForm booking={booking} role={role} assignedPickup={assignedPickup} now={now} depositNote onDone={() => { request.reload(); reload(); }} />
+
+    {/* Ledger state sits with the ledger rows, below the actions: a line that vanishes above the QR button would move it
+        under an early click (N-E1). */}
+    {request.loading ? <p className="mt-3">Đang tải tình trạng thu/hoàn…</p> : null}
+    {request.error ? <Notice error>{request.error}<button className="btn-secondary" onClick={request.reload}>Tải lại</button></Notice> : null}
 
     {data?.payments?.map(p => <div key={p.id} className="mt-2 panel">
       <p className="font-medium">Giao dịch {p.id.slice(0, 8)} · {money(p.amount)} · {paymentLabels[p.status] || 'Cần kiểm tra'}</p>
