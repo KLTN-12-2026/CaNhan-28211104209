@@ -164,8 +164,13 @@ class ChatClarifyTest {
 
     @Test
     void noInformationKeepsTheApprovedReplyAndOffersTheClosestEntries() throws Exception {
+        // L3: "Đổi xe được không?" is now asked back (K-D03 and K-D06 "dời ngày" are equally close), so the
+        // no-information path is exercised with a fuller question.
+        var asked = service.answer(renter, "Đổi xe được không?", List.of(), null, deadline());
+        assertEquals("CLARIFY", asked.intent());
+        assertEquals(6, remaining(), "asking back does not use a question");
         modelAnswers(KB.fallbackReply());
-        var a = service.answer(renter, "Đổi xe được không?", List.of(), null, deadline());
+        var a = service.answer(renter, "Đổi xe giữa chuyến được không?", List.of(), null, deadline());
         assertEquals("ANSWER", a.intent());
         assertEquals(KB.fallbackReply(), a.reply(), "the approved wording is unchanged");
         assertEquals(List.of(), a.citations());

@@ -110,8 +110,37 @@ public class KnowledgeRetriever {
         return out;
     }
 
+    /**
+     * L3: folded phrases that mean the same thing, rewritten to one form on both sides (sample questions and the
+     * customer's question) before features are taken. Longest phrases first; whole syllables only. Chosen from the
+     * v3 development set; ambiguous short forms ("bot", which is also "bớt") are deliberately left out.
+     */
+    static final List<String[]> SYNONYMS = List.of(
+        new String[] {"giay phep lai xe", "bang gplx"},
+        new String[] {"bang lai xe", "bang gplx"},
+        new String[] {"bang lai", "bang gplx"},
+        new String[] {"tro ly ao", "tro ly"},
+        new String[] {"chatbot", "tro ly"},
+        new String[] {"hinh anh", "anh"},
+        new String[] {"hinh", "anh"},
+        new String[] {"tro chuyen", "chat"},
+        new String[] {"hoi thoai", "chat"},
+        new String[] {"cay so", "km"},
+        new String[] {"review", "danh gia"},
+        new String[] {"nhan xet", "danh gia"},
+        new String[] {"truc tuyen", "online"},
+        new String[] {"qua mang", "online"});
+
+    static List<String> canonical(List<String> syllables) {
+        String s = " " + String.join(" ", syllables) + " ";
+        for (String[] p : SYNONYMS) s = s.replace(" " + p[0] + " ", " " + p[1] + " ");
+        var out = new ArrayList<String>();
+        for (String w : s.trim().split(" ")) if (!w.isEmpty()) out.add(w);
+        return out;
+    }
+
     static Set<String> features(String text) {
-        var t = syllables(text);
+        var t = canonical(syllables(text));
         var f = new LinkedHashSet<String>();
         for (String w : t) if (!STOP.contains(w) && w.length() > 1) f.add(w);
         for (int i = 0; i + 1 < t.size(); i++) {

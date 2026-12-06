@@ -64,16 +64,54 @@ class RetrievalMetricsTest {
         v1.addAll(chat("chat-v1", "heldout"));
         sets.put("chat-v1(regression)", v1);
         sets.put("chat-v2-dev", chat("chat-v2", "dev"));
+        sets.put("v3-dev", tsv("v3-dev.tsv"));
+        sets.put("v3-heldout", tsv("v3-heldout.tsv"));
         // Minimum recall@4. Baseline at 54cf623 was 34 / 31 / 32 / 4; knowledge 2026-11-12-v2 (owner-approved sample
         // questions, R6) reaches 34 / 34 / 34 / 10 on these already-seen sets and may not fall below that.
-        var baseline = Map.of("c22-dev", 34, "c22-heldout(regression)", 34, "chat-v1(regression)", 34, "chat-v2-dev", 10);
+        // L3 (2026-11-16-v3, synonyms + sample questions): v3-dev 59 → 68 of 68 (tuned on it); v3-heldout was frozen
+        // before tuning (commit 399aa9c) and measured once with the final source (59 / 62 of 68, 5 without a passage);
+        // that result is the floor from then on.
+        var baseline = Map.of("c22-dev", 34, "c22-heldout(regression)", 34, "chat-v1(regression)", 34, "chat-v2-dev", 10,
+            "v3-dev", 68, "v3-heldout", 62);
         var report = new StringBuilder();
         for (var e : sets.entrySet()) {
             var m = measure(retriever, e.getValue());
             report.append(m.line(e.getKey())).append('\n');
             assertTrue(m.at4() >= baseline.get(e.getKey()), e.getKey() + " fell below baseline: " + m);
         }
+        List<String> offTopic;
+        try (var in = getClass().getClassLoader().getResourceAsStream("ai/retrieval/offtopic.txt")) {
+            offTopic = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().filter(l -> !l.isBlank()).toList();
+        }
+        long leaked = offTopic.stream().filter(q -> !retriever.retrieve(q).isEmpty()).count();
+        report.append("off-topic with a passage: ").append(leaked).append('/').append(offTopic.size()).append('\n');
+        assertEquals(0, leaked, "an off-topic question got a passage");
         System.out.println("R6-RETRIEVAL\n" + report);
+    }
+
+    /**
+     * L3 tuning aid (-Dai.v3.report=true): every v3-dev question whose expected entry is not first, with what was
+     * retrieved. Reads only v3-dev; the v3 held-out set is never printed question by question.
+     */
+    @Test
+    void v3DevMissReport() throws IOException {
+        org.junit.jupiter.api.Assumptions.assumeTrue(Boolean.getBoolean("ai.v3.report"), "report not requested");
+        var retriever = new KnowledgeRetriever(KB);
+        var report = new StringBuilder();
+        var cases = new ArrayList<Case>(tsv("v3-dev.tsv"));
+        cases.addAll(chat("chat-v2", "dev"));
+        cases.addAll(tsv("dev.tsv"));
+        for (var c : cases) {
+            var got = retriever.retrieve(c.question());
+            if (!got.isEmpty() && got.get(0).entry().id().equals(c.expected())) continue;
+            report.append(c.expected()).append(" | ").append(c.question()).append(" -> ");
+            got.forEach(m -> report.append(m.entry().id()).append(String.format(Locale.ROOT, "(%.2f) ", m.score())));
+            var near = retriever.nearest(c.question(), 3, 0.0);
+            report.append(" near: ");
+            near.forEach(m -> report.append(m.entry().id()).append(String.format(Locale.ROOT, "(%.2f) ", m.score())));
+            report.append('\n');
+        }
+        System.out.println("L3-DEV-MISSES " + measure(retriever, tsv("v3-dev.tsv")).line("v3-dev") + "\n" + report);
     }
 
     /**

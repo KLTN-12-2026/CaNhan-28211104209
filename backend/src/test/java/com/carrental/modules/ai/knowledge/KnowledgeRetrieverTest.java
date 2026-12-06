@@ -36,6 +36,34 @@ class KnowledgeRetrieverTest {
     }
 
     @Test
+    void synonymsMeetOnBothSidesWithoutTouchingOtherWords() {
+        var licence = KnowledgeRetriever.features("Bằng lái quốc tế");
+        assertTrue(licence.contains("gplx") && licence.contains("bang"), licence.toString());
+        assertTrue(KnowledgeRetriever.features("Giấy phép lái xe hạng B").contains("gplx"));
+        assertTrue(KnowledgeRetriever.features("Hình GPLX").contains("anh"));
+        assertTrue(KnowledgeRetriever.features("Viết review").contains("danh_gia"));
+        assertTrue(KnowledgeRetriever.features("Đi bao nhiêu cây số").contains("km"));
+        // Negative: "bớt" folds to "bot" and is not taken for a chatbot; "tự lái xe" is not a licence;
+        // a syllable that merely contains a phrase is not rewritten.
+        var discount = KnowledgeRetriever.features("Trả sớm có được bớt tiền không?");
+        assertTrue(discount.contains("bot") && !discount.contains("tro"), discount.toString());
+        assertFalse(KnowledgeRetriever.features("Thuê xe tự lái xe").contains("gplx"));
+        assertFalse(KnowledgeRetriever.features("Hinhanh").contains("anh"));
+        // The L2 measure of how much a message says is unchanged by the rewriting.
+        assertEquals(4, KnowledgeRetriever.contentSyllables("giấy phép lái xe"));
+    }
+
+    @Test
+    void synonymsReachTheEntryWrittenWithTheOtherWord() {
+        assertEquals("K-F02", ids("Viết review cho xe ở đâu?").get(0));
+        assertTrue(ids("Ai được xem hình GPLX mình đã tải lên?").contains("K-C03"));
+        // A synonym behaves exactly like the word it stands for, no more: retrieval is not the off-topic guard
+        // ("Đánh giá phim…" already reached K-F02 before L3; the model's fixed refusal rule handles it).
+        assertEquals(ids("Đánh giá phim hay nhất năm nay"), ids("Review phim hay nhất năm nay"));
+        assertEquals(List.of(), ids("Bot nhạc hay nhất năm nay"), "'bot' is not rewritten, so it grounds nothing");
+    }
+
+    @Test
     void everySampleQuestionRanksItsOwnEntryFirst() {
         for (var e : KB.entries()) {
             if (e.kind() != KnowledgeBase.Kind.ANSWER) continue;

@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-12-v2",
+  "version": "2026-11-16-v3",
   "approvedOn": "2026-11-11",
   "answersUnchangedSince": "2026-11-11-v1",
   "hotline": {
@@ -19,7 +19,8 @@
         "Bạn giúp được gì?",
         "Trợ lý này dùng để làm gì?",
         "Trợ lý hỗ trợ khách những việc gì?",
-        "Chatbot KDrive giúp được gì cho tôi?"
+        "Chatbot KDrive giúp được gì cho tôi?",
+        "Trợ lý có những chức năng gì?"
       ],
       "answer": "Mình trả lời câu hỏi về dịch vụ thuê xe tự lái KDrive (quy trình thuê, giấy tờ, chi nhánh, hủy đơn…) và giúp gợi ý xe khi bạn cho biết ngày, nơi nhận/trả, số người và ngân sách. Mình không đặt, hủy hay sửa đơn thay bạn; giá và lịch xe luôn do hệ thống kiểm tra lại khi bạn đặt.",
       "sources": [
@@ -54,7 +55,9 @@
       "questions": [
         "Ai được dùng trợ lý?",
         "Chưa đăng nhập có dùng trợ lý được không?",
-        "Ai được dùng chatbot?"
+        "Ai được dùng chatbot?",
+        "Không có tài khoản thì có dùng trợ lý được không?",
+        "Khách chưa đăng ký có hỏi trợ lý được không?"
       ],
       "answer": "Khách hàng đã đăng nhập tài khoản. Khách chưa đăng nhập cần đăng nhập để dùng.",
       "sources": [
@@ -70,7 +73,9 @@
       "questions": [
         "Trợ lý có lưu nội dung trò chuyện không?",
         "Cuộc trò chuyện có bị lưu lại không?",
-        "Trợ lý có giữ tin nhắn của tôi không?"
+        "Trợ lý có giữ tin nhắn của tôi không?",
+        "Trợ lý có nhớ đoạn chat của tôi không?",
+        "Lịch sử chat có được lưu trên máy chủ không?"
       ],
       "answer": "Không. Nội dung chỉ được giữ trong lúc bạn đang mở trò chuyện; tải lại trang, đăng xuất hoặc đổi tài khoản sẽ xóa. Đừng nhập số điện thoại, email hay số giấy tờ vào ô chat.",
       "sources": [
@@ -89,7 +94,8 @@
         "Các bước thuê xe như thế nào?",
         "Muốn thuê xe thì làm sao?",
         "Các bước thuê một chiếc xe gồm những gì?",
-        "Thủ tục thuê xe tự lái ra sao?"
+        "Thủ tục thuê xe tự lái ra sao?",
+        "Hướng dẫn cách đặt thuê xe?"
       ],
       "answer": "(1) Chọn xe, ngày nhận/trả và chi nhánh nhận/trả để xem báo giá; (2) khai báo GPLX và tải ảnh hai mặt; (3) gửi yêu cầu thuê — đơn ở trạng thái chờ xác nhận; (4) nhân viên chi nhánh nhận kiểm tra hồ sơ và xác nhận, hợp đồng được phát hành khi xác nhận; (5) nhận xe tại chi nhánh trong ngày nhận; (6) trả xe tại chi nhánh trả đã chọn; (7) đơn hoàn tất và có hóa đơn.",
       "sources": [
@@ -121,7 +127,8 @@
       "questions": [
         "Phí tuyến là bao nhiêu?",
         "Nhận một nơi trả một nơi mất bao nhiêu phí?",
-        "Phí khác chi nhánh là bao nhiêu?"
+        "Phí khác chi nhánh là bao nhiêu?",
+        "Thuê một chiều thì mất phí bao nhiêu?"
       ],
       "answer": "Phí tuyến phụ thuộc cặp chi nhánh nhận–trả và được hiển thị trong báo giá. Trợ lý chỉ nêu con số lấy từ hệ thống tại thời điểm hỏi.",
       "sources": [
@@ -205,7 +212,8 @@
       "questions": [
         "Thuê xe cần giấy tờ gì?",
         "Cần những giấy tờ gì để thuê xe?",
-        "Thuê xe tự lái cần bằng lái gì?"
+        "Thuê xe tự lái cần bằng lái gì?",
+        "Hồ sơ thuê xe cần chuẩn bị những gì?"
       ],
       "answer": "Bạn cần khai báo GPLX còn hiệu lực đến hết ngày trả xe, phù hợp số chỗ và hộp số của xe, và tải ảnh hai mặt GPLX (JPEG/PNG, tối đa 5 MB mỗi mặt) trước khi gửi yêu cầu thuê. Nhân viên kiểm tra hồ sơ trước khi xác nhận và đối chiếu bản gốc khi giao xe.",
       "sources": [
@@ -255,7 +263,8 @@
       "questions": [
         "Đổi ảnh GPLX thì sao?",
         "Tôi muốn thay ảnh bằng lái thì sao?",
-        "Sửa thông tin GPLX có ảnh hưởng gì không?"
+        "Sửa thông tin GPLX có ảnh hưởng gì không?",
+        "Cập nhật GPLX mới thì có phải kiểm tra lại không?"
       ],
       "answer": "Thay ảnh hoặc sửa thông tin GPLX sẽ làm hồ sơ phải được kiểm tra lại.",
       "sources": [
@@ -321,7 +330,8 @@
       "questions": [
         "Nhận xe khi nào?",
         "Mấy giờ thì được nhận xe?",
-        "Khi nào tôi lấy được xe?"
+        "Khi nào tôi lấy được xe?",
+        "Ngày nào thì được giao xe?"
       ],
       "answer": "Đơn theo ngày được giao xe trong ngày nhận đã đặt.",
       "sources": [
@@ -355,7 +365,8 @@
         "Tôi muốn thuê thêm ngày được không?",
         "Có dời lịch thuê được không?",
         "Muốn giữ xe thêm vài ngày có được không?",
-        "Kéo dài thời gian thuê xe như thế nào?"
+        "Kéo dài thời gian thuê xe như thế nào?",
+        "Muốn dời ngày nhận xe được không?"
       ],
       "answer": "Hiện chưa hỗ trợ gia hạn hoặc dời lịch trong hệ thống; liên hệ chi nhánh để được hướng dẫn.",
       "sources": [
@@ -387,7 +398,8 @@
       "questions": [
         "Hủy đơn có được hoàn tiền không?",
         "Hủy đơn có được trả lại tiền cọc không?",
-        "Hoàn tiền khi hủy như thế nào?"
+        "Hoàn tiền khi hủy như thế nào?",
+        "Hủy chuyến thì khoản đã chuyển có được trả lại không?"
       ],
       "answer": "Trong chế độ cọc thử nghiệm (không thu tiền thật): chưa có khoản nào được ghi nhận thì không có gì để hoàn; bạn hủy trước mốc nhận ít nhất 24 giờ hoặc KDrive từ chối/không cung cấp được xe → hoàn toàn bộ; hủy sát giờ hoặc không đến nhận xe → quản trị viên quyết định mức hoàn từ 0–100% và ghi lý do; tiền đến muộn, đơn không xác nhận được hoặc chuyển thừa → hoàn toàn bộ phần không áp dụng. Yêu cầu hoàn đã được duyệt hay đang xử lý chưa có nghĩa là đã hoàn xong.",
       "sources": [
@@ -439,7 +451,8 @@
         "Xe bị hỏng giữa đường thì làm gì?",
         "Báo sự cố xe như thế nào?",
         "Xe bị trầy xước khi đang thuê thì báo ai?",
-        "Va quẹt xe trong lúc thuê thì xử lý sao?"
+        "Va quẹt xe trong lúc thuê thì xử lý sao?",
+        "Gặp tai nạn khi đang thuê xe thì báo ai?"
       ],
       "answer": "Bạn có thể báo sự cố cho chuyến đã nhận xe, kể cả sau khi trả, miễn thời điểm xảy ra nằm trong thời gian bạn giữ xe. Nhân viên thẩm định; hệ thống không tự trừ tiền của bạn.",
       "sources": [
@@ -604,7 +617,8 @@
       "questions": [
         "Có giao xe tận nhà không?",
         "Có giao xe tận nơi không?",
-        "KDrive có mang xe đến nhà không?"
+        "KDrive có mang xe đến nhà không?",
+        "Có giao xe tới địa chỉ khách yêu cầu không?"
       ],
       "answer": "KDrive hiện chưa hỗ trợ giao xe tận nhà; bạn nhận và trả xe tại chi nhánh.",
       "sources": [
