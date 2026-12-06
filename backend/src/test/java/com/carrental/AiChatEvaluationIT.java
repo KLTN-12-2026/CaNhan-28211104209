@@ -34,6 +34,8 @@ import org.springframework.test.context.DynamicPropertySource;
     "app.seed-enabled=true", "app.seed-password=AiChatEvalOnly123!",
     // The evaluation measures answers, not the daily allowance.
     "app.ai-daily-limit=100000",
+    // R1: which layer decided each answer (guard names and knowledge IDs, in memory only, never logged).
+    "app.ai-chat-trace-enabled=true",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
 class AiChatEvaluationIT {
@@ -66,6 +68,7 @@ class AiChatEvaluationIT {
         // K0: the criteria this turn sent, so a reading can tell a backend answer from what the client carried over.
         row.set("sentCriteria", body.has("criteria") ? body.get("criteria").deepCopy() : json.nullNode());
         var before = latestTiming();
+        var traceBefore = latestTrace();
         long t = System.nanoTime();
         try {
             var r = http.exchange("/api/v1/ai/chat", HttpMethod.POST, new HttpEntity<>(body, headers()), JsonNode.class);
@@ -80,11 +83,18 @@ class AiChatEvaluationIT {
         // R7: the backend's per-stage figures for this turn (durations and counts only).
         var after = latestTiming();
         if (after != null && after != before) row.set("timing", json.valueToTree(after));
+        var trace = latestTrace();
+        if (trace != null && trace != traceBefore) row.set("trace", json.valueToTree(trace));
         return row;
     }
 
     com.carrental.modules.ai.chat.ChatTimings.Timing latestTiming() {
         var recent = timings.recent();
+        return recent.isEmpty() ? null : recent.get(recent.size() - 1);
+    }
+
+    com.carrental.modules.ai.chat.ChatTimings.Trace latestTrace() {
+        var recent = timings.recentTraces();
         return recent.isEmpty() ? null : recent.get(recent.size() - 1);
     }
 
@@ -94,6 +104,7 @@ class AiChatEvaluationIT {
         Path out = Path.of(Objects.requireNonNull(System.getProperty("ai.chat.output"))).toAbsolutePath().normalize();
         assertTrue(in.startsWith(repo.resolve(".runtime")) && out.startsWith(repo.resolve(".runtime")), "runtime paths only");
         assertFalse(Files.exists(out), "new output only");
+        assertTrue(timings.traceEnabled(), "the evaluation records which layer decided each answer");
         try (var c = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
             assertEquals("jdbc:h2:mem:ai_chat_eval", c.getMetaData().getURL(), "isolated in-memory database only");
         }

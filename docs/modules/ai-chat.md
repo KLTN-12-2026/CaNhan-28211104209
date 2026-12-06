@@ -75,6 +75,20 @@ Theo [hạn mức hằng ngày](ai-assistant.md#hạn-mức-câu-hỏi-ai-mỗi-
 
 Mỗi câu chat ghi một dòng log `ai_chat_timing`: kết quả (`intent` hoặc mã lỗi), có gọi model hay backend tự trả lời, thời gian truy xuất, đọc danh mục chi nhánh (một lần mỗi câu), gọi model, tìm xe và tổng; kèm số liệu Ollama trả về nếu có (thời gian nạp model, số token và thời gian đọc prompt, sinh câu trả lời). Dòng log chỉ có thời lượng và số đếm, không có câu hỏi, câu trả lời, tiêu chí hay tài khoản. Bản chạy đánh giá live ghi các số này vào từng lượt và `scripts/ai/evaluation/chat_timing_summary.py` tóm tắt p50/p95 theo loại câu, tách lượt model đang nạp (cold).
 
+Trace chẩn đoán (chỉ dùng khi đánh giá):
+- Bật bằng `app.ai-chat-trace-enabled=true`, mặc định tắt. `AiChatEvaluationIT` bật cờ này và ghi `trace` cạnh `timing` cho từng lượt.
+- Chỉ câu được trả lời (HTTP 200) mới có trace; câu bị chặn (400) hay lỗi chỉ có `timing`.
+- Mỗi trace ghi:
+  - các ID đoạn kiến thức đã đưa vào prompt;
+  - intent và ID mà model tự trả, trước khi backend kiểm tra;
+  - tên các guard đã đổi kết quả;
+  - câu được hỏi là cả tin nhắn (`full`) hay chỉ câu đầu (`part1`).
+- Mục đích: phân biệt lỗi do truy xuất, do model chọn câu trả lời, hay do bước hậu kiểm.
+- Ràng buộc dữ liệu:
+  - trace chỉ nằm trong bộ nhớ (200 bản gần nhất) và không được ghi log;
+  - trace không chứa câu hỏi, câu trả lời hay tài khoản;
+  - ID do model trả mà không đúng dạng mã kiến thức được ghi là `INVALID`.
+
 ## Thống kê câu chưa trả lời được (Admin)
 
 `GET /api/v1/admin/ai/chat-gaps` (chỉ ADMIN; USER/STAFF 403, chưa đăng nhập 401) trả số đếm theo ngày Việt Nam, mới nhất trước:

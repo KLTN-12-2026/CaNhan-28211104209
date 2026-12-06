@@ -267,9 +267,11 @@ public class ChatService {
                     if (!followUps.isEmpty()) asked = parts.get(0);
                 }
             }
+            clock.firstPartAsked = !asked.equals(message);
             var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
                 .withFollowUps(followUps);
             timings.add(clock.finish(answer.intent(), 200));
+            timings.trace(clock.trace(answer.intent(), answer.guards()));
             gaps.record(answer, knowledge.fallbackReply());
             return answer;
         } catch (DomainException e) {
@@ -322,6 +324,7 @@ public class ChatService {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
         clock.retrieveNanos = ChatTimings.Clock.since(t);
+        clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
         var prompt = builder.build(message, history, passages); // 400 for blank, oversized or sensitive input
         var guards = new ArrayList<Guard>();
         if (choice != null) {
@@ -425,6 +428,7 @@ public class ChatService {
         try {
             var reply = engine.ask(prompt, deadline, hints);
             clock.usage = reply.usage();
+            clock.drafted(reply.intent(), reply.citations());
             return reply;
         } finally {
             clock.modelNanos = ChatTimings.Clock.since(t);
