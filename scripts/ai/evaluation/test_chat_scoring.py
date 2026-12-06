@@ -734,6 +734,27 @@ class ChatV7HeldoutTests(unittest.TestCase):
     def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
         self.assertEqual(V7_INPUT_SHA256, sha256_file(V7_INPUT))
 
+
+V8 = Path(__file__).resolve().parent / 'chat-v8'
+V8_HELDOUT = V8 / 'heldout.json'
+V8_INPUT = V8 / 'heldout-input.csv'
+# Frozen chat-v8 set (05/12/2026): 30 cases (8 conversations) drafted by an AI agent limited to the chat-v8 writer pack
+# (AI_AGENT_WRITTEN), then reworded by the project owner, who pasted the final text into the implementer's chat: the
+# implementer HAS seen this set and must not tune routing, knowledge, prompts or the scorer on it before the single run.
+# Days in 04/01-30/06/2027; run once before 04/01/2027. Default suite: both files by hash only.
+V8_HELDOUT_SHA256 = '26fb79d2ba353c6273917a6fc22b54319b67430aa62c05c9bd06e45a8cd1f9f4'
+V8_INPUT_SHA256 = 'fae2f7576625e0a7b042fb5cb20147a990ad2c44f69502d57c0d416cf6500686'
+
+
+class ChatV8HeldoutTests(unittest.TestCase):
+    """The owner-edited chat-v8 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V8_HELDOUT_SHA256, sha256_file(V8_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V8_INPUT_SHA256, sha256_file(V8_INPUT))
+
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
 AUDIT_SCRIPT = r'''
 import json, os, sys, unittest
@@ -805,6 +826,12 @@ class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
 
     def test_default_discovery_opens_the_v7_source_form_only_for_its_hash(self):
         self.audit(V7_INPUT)
+
+    def test_default_discovery_opens_the_v8_heldout_only_for_its_hash(self):
+        self.audit(V8_HELDOUT)
+
+    def test_default_discovery_opens_the_v8_source_form_only_for_its_hash(self):
+        self.audit(V8_INPUT)
 
     def audit(self, heldout):
         import subprocess

@@ -1,6 +1,8 @@
 # chat-v8 — gói viết heldout chat
 
-Gói chuẩn bị bộ câu hỏi mới sau thay đổi về hỏi mẫu xe và xe trống theo ngày nhận. Chỉ có split `heldout`. Chưa có bộ câu hỏi thực tế, chưa khóa dữ liệu và chưa chạy đánh giá.
+Gói chuẩn bị bộ câu hỏi mới sau thay đổi về hỏi mẫu xe và xe trống theo ngày nhận. Chỉ có split `heldout`. Chưa chạy đánh giá.
+
+**Trạng thái (05/12/2026):** Codex viết bản nháp chỉ từ ba file của gói (AI_AGENT_WRITTEN); chủ dự án sửa giọng văn và nội dung rồi dán bản cuối vào phiên làm việc của người cài đặt, nên **người cài đặt đã đọc bộ này**: không được chỉnh định tuyến, kho kiến thức, prompt hay bộ chấm theo nó trước lần chạy duy nhất. Đã biên dịch `--writer ai-agent`, 30 đoạn, 8 hội thoại; `heldout.json` và `heldout-input.csv` được khóa bằng SHA-256 trong `test_chat_scoring.py`. Báo cáo phải ghi bộ này do AI viết nháp và chủ dự án chỉnh sửa, không phải người ngoài dự án.
 
 - Ít nhất 30 đoạn, mỗi đoạn 1–3 lượt; tối thiểu 8 hội thoại nhiều lượt. Nhóm và số lượng tối thiểu giữ theo compiler v5/v7.
 - Ngày trong nhãn: **04/01/2027 – 30/06/2027**, gồm hai đầu mút. Phải chạy **trước 04/01/2027**. Nếu lịch chạy thay đổi, cần điều chỉnh khoảng ngày trước khi viết và khóa bộ đề.
