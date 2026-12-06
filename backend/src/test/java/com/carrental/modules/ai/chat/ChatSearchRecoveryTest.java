@@ -152,6 +152,19 @@ class ChatSearchRecoveryTest {
         verifyNoInteractions(recommendations);
     }
 
+    /** ACC-ALL A2 (live chat-v2 dev ni2-03): a yes/no question naming no criterion keeps the model's answer. */
+    @Test
+    void aRentalQuestionWithNoCriterionKeepsTheModelsNoInformationReply() throws Exception {
+        for (String message : List.of("Có cho thuê xe theo giờ không?", "Bên mình có thuê xe tháng không?", "Tìm xe ở đâu trên web?")) {
+            modelSays("ANSWER", KB.fallbackReply());
+            var a = ask(message);
+            assertEquals("ANSWER", a.intent(), message);
+            assertEquals(KB.fallbackReply(), a.reply(), message);
+            assertFalse(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
+        }
+        verifyNoInteractions(recommendations);
+    }
+
     @Test
     void aSeatCountOrANeedForACarWithADateIsStillASearch() throws Exception {
         for (String message : List.of("cần xe 7 chỗ cho 6 người ngày 25 tháng 12 năm 2026", "xe 4 chỗ ngày 25/12/2026 ở Đà Nẵng",

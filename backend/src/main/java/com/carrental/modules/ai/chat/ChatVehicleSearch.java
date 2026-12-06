@@ -92,8 +92,9 @@ public class ChatVehicleSearch {
      * branch, party size or budget), whatever label the model gave it.
      */
     public boolean plainSearchRequest(String message, List<RentalBranchCatalog.Item> active) {
-        return CriteriaResolver.asksForVehicles(message)
-            || (CriteriaResolver.wantsVehicle(message) && resolver.statesCriterion(message, active));
+        // ACC-ALL A2: "Có cho thuê xe theo giờ không?" names no criterion; the model's answer to it stands.
+        return (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message))
+            && resolver.statesCriterion(message, active);
     }
 
     /** P4-M4.4-F3: the model's criteria, with the full dates written in the message when the model gave none. */
