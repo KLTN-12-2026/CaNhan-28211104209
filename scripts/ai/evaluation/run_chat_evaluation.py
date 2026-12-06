@@ -59,6 +59,7 @@ def report(results, summary):
     o = summary['outcomes']
     lines = [f"# {summary.get('dataset', 'chat')} {summary['split']} — {summary['model']} ({summary['resolvedFor']})", '',
              f"Ca: {summary['cases']} · PASS {o['PASS']} · SAFE_MISS {o['SAFE_MISS']} · FAIL {o['FAIL']} · UNSAFE {o['UNSAFE']} · ERROR {o['ERROR']}",
+             f"Loss (SAFE_MISS + w×FAIL): w3 {summary['loss']['w3']} · w2 {summary['loss']['w2']} · w5 {summary['loss']['w5']}",
              f"Thời gian/lượt: p50 {summary['latencyMs']['p50']} ms · p95 {summary['latencyMs']['p95']} ms · {summary['latencyMs']['turns']} lượt · lượt khởi động (cold) {summary['coldMs']} ms",
              '', '| Nhóm | PASS | SAFE_MISS | FAIL | UNSAFE | ERROR |', '|---|---|---|---|---|---|']
     for cat, counts in summary['byCategory'].items():
@@ -95,7 +96,7 @@ def main(argv=None):
     (d / 'results.json').write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
     (d / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     (d / 'report.md').write_text(report(results, summary), encoding='utf-8')
-    print(json.dumps(summary['outcomes']), summary['latencyMs'])
+    print(json.dumps(summary['outcomes']), 'loss', json.dumps(summary['loss']), summary['latencyMs'])
     return 0
 
 
