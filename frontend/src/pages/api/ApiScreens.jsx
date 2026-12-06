@@ -1,3 +1,4 @@
+import OtherPenalties from '../../components/booking/OtherPenalties';
 import { ClaimDetails, ClaimActions, MyCompensationClaims } from "../../components/booking/CompensationClaim";
 import { FineFields, FineDetails, FineActions, MyViolationNotices } from "../../components/booking/ViolationNotice";
 import ReturnSettlement, { SettlementSummary } from '../../components/booking/ReturnSettlement';
@@ -1903,6 +1904,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
             {error ? <Notice error>{error}</Notice> : null}
             <ReturnPolicySummary policy={booking.returnPolicy} />
             <ReturnAssessmentSummary assessment={booking.returnAssessment} settlement={booking.returnSettlement} />
+            <OtherPenalties key={`penalties-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
             <ReturnSettlement key={`settlement-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
             <PaymentSchedule booking={booking} />
             <RentalBalance key={`rental-balance-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />

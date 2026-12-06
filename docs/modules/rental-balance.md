@@ -33,3 +33,7 @@ Hóa đơn phát hành khi hoàn tất sao chép bản ghi vào snapshot `rental
 ## Giao diện desktop
 
 Chi tiết đơn có khối **Phần tiền thuê còn lại**: số còn lại và cách tính, trạng thái, nhãn mô phỏng. Staff chi nhánh nhận thấy form ghi nhận (số tiền khóa theo backend, phương thức, tham chiếu, ô xác nhận); Admin thấy form đảo có lý do. Khi chọn Bàn giao xe mà chưa ghi nhận, nút bị khóa kèm lý do. Lỗi mạng không rõ kết quả: đọc lại đơn trước; gửi lại dùng đúng khóa thao tác cũ, không tạo bản ghi thứ hai. Khách thấy khoản cần thanh toán tại chi nhánh nhận trước khi nhận xe và khoản đã ghi nhận. Đơn đã hủy: không còn khoản đã nhận thì khối ẩn; có khoản đã nhận thì hiện "Cần hoàn cho khách"/"Đã hoàn cho khách", Admin thấy form **Ghi nhận hoàn tiền thuê** (số tiền khóa, phương thức, tham chiếu, ô xác nhận).
+
+## Khoản trả muộn và phạt khác
+
+Phần tiền thuê còn lại trước bàn giao giữ nguyên công thức và sổ ghi nhận riêng. Chính sách `return-v2` tính 110% giá/ngày đã lưu cho mỗi ngày Việt Nam vượt ngày trả, kể cả một chiều; không cộng khoản này vào `rentalBalance`. Phạt khác Staff đề nghị phải có lý do và Admin duyệt mới cộng vào `returnSettlement`. Còn phạt chờ duyệt hoặc khoản đã duyệt chưa thu/miễn đủ cũng chặn hoàn tất, độc lập điều kiện ghi nhận tiền thuê. Xem [chính sách trả xe](return-policy.md). Không khấu trừ cọc tự động.

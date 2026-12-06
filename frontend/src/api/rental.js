@@ -128,3 +128,12 @@ export async function refundRentalBalance(id, input) {
   const { data } = await apiClient.post(`/bookings/${encodeURIComponent(id)}/rental-balance/refund`, input);
   return data;
 }
+
+export async function proposeOtherPenalty(id, input) {
+  const { data } = await apiClient.post(`/bookings/${encodeURIComponent(id)}/other-penalties`, input);
+  return data;
+}
+export async function decideOtherPenalty(id, penaltyId, input) {
+  const { data } = await apiClient.post(`/bookings/${encodeURIComponent(id)}/other-penalties/${encodeURIComponent(penaltyId)}/decision`, input);
+  return data;
+}

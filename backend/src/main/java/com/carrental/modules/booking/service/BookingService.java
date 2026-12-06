@@ -281,7 +281,7 @@ public class BookingService {
         b.vehicleName = v.name;
         b.status = "PENDING";
         b.policyVersion = calendar ? RentalTerms.CALENDAR_POLICY : "rental-2026-09-28";
-        if (returnPolicyEnabled && calendar && b.pickupBranchId.equals(b.returnBranchId)) {
+        if (returnPolicyEnabled && calendar) {
             b.returnPolicyVersion = ReturnPolicy.VERSION;
             b.returnPolicySnapshot = returnPolicies.snapshot(b.dailyPrice);
         }
@@ -373,7 +373,7 @@ public class BookingService {
     }
     private ReturnPolicy.Assessment assessReturn(Booking b) {
         if (b.returnPolicyVersion == null || !RentalTerms.CALENDAR_POLICY.equals(b.policyVersion)
-            || !b.pickupBranchId.equals(b.returnBranchId))
+            || (!ReturnPolicy.VERSION.equals(b.returnPolicyVersion) && !b.pickupBranchId.equals(b.returnBranchId)))
             throw DomainException.conflict("Đơn không áp dụng chính sách nhận trả mới.");
         return returnPolicies.assess(returnPolicies.view(b.returnPolicyVersion, b.returnPolicySnapshot, b.returnPolicyAcceptedAt), b.endAt, clock.instant());
     }
@@ -489,6 +489,8 @@ public class BookingService {
                 compensation.requireSettledBooking(b.id);
                 if (!"RETURNED".equals(old)) throw DomainException.conflict("Cần nhận xe trước khi hoàn tất.");
                 var assessment = returnPolicies.assessment(b.returnAssessment);
+                if (assessment != null && assessment.pendingApproval())
+                    throw DomainException.conflict("Còn khoản phạt khác chờ Admin duyệt. Chưa thể hoàn tất đơn.");
                 if (assessment != null && settlements.summary(b.id, assessment).outstandingAmount() > 0)
                     throw DomainException.conflict("Khoản vượt hạn chưa thu. Chưa thể hoàn tất đơn; cần xử lý khoản còn phải thu.");
                 if (rentalBalances.missing(b))
@@ -559,7 +561,7 @@ public class BookingService {
         else if(Set.of("WAIVER","REVERSAL").contains(Objects.toString(input.kind(),""))) actor.require("ADMIN");
         else throw DomainException.bad("Thao tác khoản vượt hạn không hợp lệ.");
         var assessment=returnPolicies.assessment(b.returnAssessment);
-        if(assessment==null || assessment.amountVnd()<=0 || !b.pickupBranchId.equals(b.returnBranchId))
+        if(assessment==null || assessment.approvedAmount()<=0)
             throw DomainException.conflict("Đơn không có khoản vượt hạn cần xử lý.");
         var summary=settlements.summary(id,assessment);
         if(settlements.duplicate(actor,summary,input)) return view(b);
@@ -570,6 +572,65 @@ public class BookingService {
         jdbc.update("update bookings set version=version+1 where id=?",id);
         entityManager.refresh(b);
         return view(b);
+    }
+
+    public record PenaltyInput(java.math.BigDecimal amountVnd, String reason, long expectedVersion) {}
+    public record PenaltyDecision(String status, String reason, long expectedVersion) {}
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public View proposePenalty(Actor actor, String id, PenaltyInput input) {
+        var b = lockDepositBooking(id);
+        branches.requireStaff(actor, b.returnBranchId);
+        var assessment = penaltyAssessment(b, input.expectedVersion());
+        reason(input.reason());
+        long amount;
+        try { amount = input.amountVnd().longValueExact(); }
+        catch (ArithmeticException | NullPointerException e) { throw DomainException.bad("Số tiền phạt phải là VND nguyên dương."); }
+        if (amount <= 0) throw DomainException.bad("Số tiền phạt phải là VND nguyên dương.");
+        var penalties = new ArrayList<>(assessment.otherPenalties());
+        penalties.add(new ReturnPolicy.OtherPenalty(UUID.randomUUID().toString(), amount, input.reason(), "PENDING_APPROVAL",
+            actor.id(), clock.instant(), null, null, null));
+        b.returnAssessment = returnPolicies.snapshot(assessment.withPenalties(penalties));
+        repo.flush();
+        return view(b);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public View decidePenalty(Actor actor, String id, String penaltyId, PenaltyDecision input) {
+        actor.require("ADMIN");
+        var b = lockDepositBooking(id);
+        var assessment = penaltyAssessment(b, input.expectedVersion());
+        if (!Set.of("APPROVED", "REJECTED").contains(Objects.toString(input.status(), "")))
+            throw DomainException.bad("Chọn duyệt hoặc từ chối khoản phạt.");
+        if ("REJECTED".equals(input.status()) || input.reason() != null) reason(input.reason());
+        var penalties = new ArrayList<>(assessment.otherPenalties());
+        int index = -1;
+        for (int i = 0; i < penalties.size(); i++) if (penalties.get(i).id().equals(penaltyId)) index = i;
+        if (index < 0) throw DomainException.missing();
+        var original = penalties.get(index);
+        if (!"PENDING_APPROVAL".equals(original.status())) throw DomainException.conflict("Khoản phạt đã được quyết định.");
+        penalties.set(index, new ReturnPolicy.OtherPenalty(original.id(), original.amountVnd(), original.reason(), input.status(),
+            original.proposedBy(), original.proposedAt(), actor.id(), clock.instant(), input.reason()));
+        var updated = assessment.withPenalties(penalties);
+        try { updated.approvedAmount(); } catch (ArithmeticException e) { throw DomainException.bad("Tổng khoản phạt vượt giới hạn cho phép."); }
+        b.returnAssessment = returnPolicies.snapshot(updated);
+        repo.flush();
+        return view(b);
+    }
+
+    private ReturnPolicy.Assessment penaltyAssessment(Booking b, long version) {
+        if (!"RETURNED".equals(b.status)) throw DomainException.conflict("Chỉ xử lý khoản phạt của đơn đã nhận trả, chưa hoàn tất.");
+        if (b.version != version) throw DomainException.conflict("Đơn đã thay đổi. Tải lại trước khi xử lý.");
+        var assessment = returnPolicies.assessment(b.returnAssessment);
+        if (assessment == null) {
+            // Explicit Staff proposal also works for old bookings; no automatic late fee is backfilled.
+            var returnedAt = jdbc.queryForObject("select occurred_at from vehicle_handover_records where booking_id=? and kind='RETURN'",
+                java.sql.Timestamp.class, b.id).toInstant();
+            assessment = new ReturnPolicy.Assessment(b.endAt.atZone(RentalTerms.VIETNAM).toLocalDate(),
+                returnedAt.atZone(RentalTerms.VIETNAM).toLocalDate(), returnedAt, "UNASSESSED", 0, b.dailyPrice,
+                0, "NOT_DUE", null, null, null, List.of());
+        }
+        return assessment;
     }
 
     static final long MAX_ODOMETER_KM = 10_000_000L;

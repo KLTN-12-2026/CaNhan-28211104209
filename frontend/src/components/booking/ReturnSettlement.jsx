@@ -9,11 +9,11 @@ export function SettlementSummary({ settlement, history = true }) {
   if (!settlement || settlement.originalAmount === 0) return null;
   const reversed = new Set(settlement.entries.filter(e => e.reversesId).map(e => e.reversesId));
   return <section className="panel space-y-3" aria-label="Xử lý khoản vượt hạn">
-    <h2 className="text-lg font-semibold">Khoản vượt hạn — {statusLabels[settlement.status]}</h2>
+    <h2 className="text-lg font-semibold">Khoản trả muộn và phạt khác — {statusLabels[settlement.status]}</h2>
     {settlement.demo && <Notice>Mô phỏng — Không chuyển tiền thật. Các khoản ghi nhận dưới đây là DEMO.</Notice>}
     <p>Khoản gốc: {money(settlement.originalAmount)} · Đã thu: {money(settlement.receivedAmount)}</p>
     <p>Miễn/giảm: {money(settlement.waivedAmount)} · <strong>Còn phải thu: {money(settlement.outstandingAmount)}</strong></p>
-    <p>Chỉ phản ánh khoản vượt hạn, không xác nhận toàn bộ tiền thuê đã thanh toán. Không tự trừ cọc.</p>
+    <p>Chỉ phản ánh khoản trả muộn và phạt khác đã duyệt, không xác nhận toàn bộ tiền thuê đã thanh toán. Không tự trừ cọc.</p>
     {history && <ul className="space-y-3">{settlement.entries.map(e => <li key={e.id} className="border-t pt-3">
       <strong>{kindLabels[e.kind]}: {money(e.amount)}</strong>{reversed.has(e.id) && ' — Đã đảo'}
       <p>{e.actorName} · {dateTime(e.createdAt)}{e.method && ` · ${e.method === 'CASH' ? 'Tiền mặt' : 'Chuyển khoản'}`}</p>

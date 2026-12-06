@@ -20,7 +20,7 @@ Duyệt yêu cầu đóng cọc kiểm tra xe ACTIVE trước khi lưu duyệt, 
 
 `RETURN_POLICY_ENABLED` mặc định `false` (`app.return-policy-enabled`). Chỉ bật trên fixture thử; giữ tắt ở môi trường sử dụng cho đến khi nhận trả, công nợ và bảo vệ lịch hoàn chỉnh. Cờ điều khiển áp chính sách khi tạo đơn mới; đơn đã chấp nhận chính sách vẫn sử dụng snapshot nếu tắt cờ. Ghi thu thủ công khoản vượt hạn có nhật ký riêng; chưa thay lịch.
 
-Khi bật, chỉ đơn theo ngày, nhận/trả cùng chi nhánh nhận chính sách `same-branch-return-v1`. Không thay `policyVersion` tính ngày thuê. Trả sớm không tự giảm giá/hoàn cọc và giữ lịch gốc; trả muộn theo số ngày Việt Nam vượt ngày trả, nhân giá/ngày đã lưu, không thêm tiền phạt. Cọc giữ chỗ thuộc tiền thuê, không phải cọc bảo đảm; khoản vượt hạn không tự được coi là đã thu.
+Khi bật, đơn theo ngày nhận chính sách `return-v2`, áp dụng cả nhận/trả cùng chi nhánh và một chiều. Đơn đã lưu `same-branch-return-v1` giữ nguyên cách tính cũ. Không thay `policyVersion` tính ngày thuê. Trả sớm không tự giảm giá/hoàn cọc và giữ lịch gốc; v2 tính tiền thuê ngày trễ bằng số ngày Việt Nam vượt ngày trả nhân giá/ngày đã lưu, cộng phạt 10% làm tròn HALF_UP đến VND nguyên. V1 chỉ tính tiền thuê ngày trễ, không phạt. Cọc giữ chỗ thuộc tiền thuê, không phải cọc bảo đảm; khoản vượt hạn không tự được coi là đã thu.
 
 ## API
 
@@ -28,9 +28,10 @@ Quote thêm `returnPolicy`, hoặc `null` nếu không áp dụng:
 
 ```json
 {
-  "version": "same-branch-return-v1",
+  "version": "return-v2",
   "terms": {
     "dailyPriceVnd": 600000,
+    "lateRatePercent": 110,
     "timeZone": "Asia/Ho_Chi_Minh",
     "lateDayRule": "VIETNAM_CALENDAR_DAYS_AFTER_RETURN_DATE",
     "earlyReturnRule": "KEEP_BOOKED_PRICE_AND_RESERVED_END",
@@ -50,15 +51,15 @@ V10 thêm ba cột nullable trong `bookings`: `return_policy_version`, `return_p
 
 Chi tiết đơn đọc snapshot đã lưu. Cả xác nhận thường và xác nhận từ cọc sao chép cùng `returnPolicy` vào snapshot hợp đồng; thay giá/cờ/nội dung về sau không sửa đơn hoặc hợp đồng cũ. Không phát hành lại chứng từ.
 
-## Ghi nhận trả xe cùng chi nhánh
+## Ghi nhận trả xe
 
-Staff chi nhánh trả gọi `GET /api/v1/bookings/{id}/return-preview` cho đơn `IN_PROGRESS` có snapshot chính sách hỗ trợ. Kết quả `{version, assessment}` là xem trước, không ghi biên bản hoặc khoản tiền. `assessment` gồm `bookedReturnDate`, `actualReturnDate`, `actualReturnedAt`, `timing` (`EARLY/ON_TIME/LATE`), `lateDays`, `dailyPriceVnd`, `amountVnd`, `collectionStatus`. Ngày Việt Nam và thời điểm dự kiến lấy từ Clock backend; Staff không tự chọn ngày để tránh phí. Số ngày vượt hạn là chênh lệch dương giữa ngày ghi nhận và ngày trả đăng ký, không phải số block24giờ; giá lấy từ snapshot chính sách.
+Staff chi nhánh trả gọi `GET /api/v1/bookings/{id}/return-preview` cho đơn `IN_PROGRESS` có snapshot chính sách hỗ trợ. Kết quả `{version, assessment}` là xem trước, không ghi biên bản hoặc khoản tiền. `assessment` gồm `bookedReturnDate`, `actualReturnDate`, `actualReturnedAt`, `timing` (`EARLY/ON_TIME/LATE`), `lateDays`, `dailyPriceVnd`, `amountVnd`, `collectionStatus`; v2 thêm `lateRent`, `latePenalty`, `lateTotal` (bằng `amountVnd`). Ngày Việt Nam và thời điểm dự kiến lấy từ Clock backend; Staff không tự chọn ngày để tránh phí. Số ngày vượt hạn là chênh lệch dương giữa ngày ghi nhận và ngày trả đăng ký, không phải số block24giờ; giá lấy từ snapshot chính sách.
 
 POST `/{id}/actions` với `next: RETURNED` tiếp tục nhận `version`, `condition`, `maintenance`; đơn áp chính sách phải thêm `returnPreviewDate` và `expectedLateAmount` từ preview. Đây là dữ liệu đối chiếu, không có thẩm quyền quyết định tiền. Backend khóa xe/đơn, tính lại, từ chối409 nếu version/ngày/số tiền không khớp, kể cả qua nửa đêm. Lưu kết quả và RETURN record trong cùng transaction; rollback nếu ghi biên bản lỗi. Thời điểm thực tế là thời điểm backend xác nhận, lưu UTC; chưa hỗ trợ ghi nhận lùi ngày.
 
-V11 thêm `bookings.return_assessment` TEXT nullable, không thêm bảng/backfill. Chi tiết/list đơn trả `returnAssessment` đã lưu. RETURN record `occurred_at` trùng thời điểm trong assessment. Legacy/khác chi nhánh/đơn không có policy giữ quy trình cũ, không tự tính phí mới.
+V11 thêm `bookings.return_assessment` TEXT nullable, không thêm bảng/backfill. Chi tiết/list đơn trả `returnAssessment` đã lưu. RETURN record `occurred_at` trùng thời điểm trong assessment. Legacy/đơn không có policy giữ quy trình cũ, không tự tính phí mới; đơn một chiều có v2 được tính như cùng chi nhánh.
 
-Trả sớm/đúng ngày: `amountVnd=0`, `collectionStatus=NOT_DUE`; tiền thuê gốc và lịch giữ đến hết ngày trả không đổi. Trả muộn: `collectionStatus=UNPAID` (Chưa thu), không tự trừ cọc, không đánh dấu đã thanh toán. Ví dụ trả đăng ký28/10, ghi nhận31/10, giá650.000đ/ngày →3ngày,1.950.000đ. Đơn có khoản còn phải thu không được COMPLETED hoặc phát hành hóa đơn. Thu/miễn/đảo và số dư hiện tại theo nhật ký mô tả bên dưới; không sửa kết quả tính phí gốc. Đơn không phát sinh khoản vượt hạn vẫn có thể hoàn tất theo luồng hóa đơn cũ.
+Trả sớm/đúng ngày: `amountVnd=0`, `collectionStatus=NOT_DUE`; tiền thuê gốc và lịch giữ đến hết ngày trả không đổi. Trả muộn: `collectionStatus=UNPAID` (Chưa thu), không tự trừ cọc, không đánh dấu đã thanh toán. Ví dụ trả đăng ký 28/10, ghi nhận 31/10, giá 650.000 đ/ngày: v2 có 3 ngày trễ, tiền thuê trễ 1.950.000 đ, phạt 195.000 đ, tổng 2.145.000 đ; v1 giữ 1.950.000 đ. Đến 23:59:59.999999 ngày trả tại Việt Nam vẫn chưa trễ. Đơn có khoản còn phải thu không được COMPLETED hoặc phát hành hóa đơn. Thu/miễn/đảo và số dư hiện tại theo nhật ký mô tả bên dưới; không sửa kết quả tính phí gốc. Đơn không phát sinh khoản vượt hạn vẫn có thể hoàn tất theo luồng hóa đơn cũ.
 
 Desktop tách xem trước và xác nhận nhận xe; đổi ghi chú/tình trạng bảo trì bỏ preview. Gửi lặp bị chặn tại UI và kiểm soát version/unique record backend; khi kết quả POST không rõ, chỉ đọc lại trước thao tác tiếp. User/Staff/Admin được đọc kết quả theo quyền đọc đơn hiện có; Admin không được nhận trả thay Staff. Cảnh báo lịch dành cho Staff/Admin được mô tả bên dưới; chưa có thao tác đổi xe hoặc tự hủy đơn kế tiếp khi xe trả muộn. Không được suy đây là luồng trả muộn hoàn chỉnh để bật trên môi trường sử dụng.
 
@@ -66,13 +67,13 @@ Desktop tách xem trước và xác nhận nhận xe; đổi ghi chú/tình tr�
 ## Xử lý khoản vượt hạn
 V12 thêm booking_return_settlements (tổng 30 bảng kể cả Flyway). Booking sở hữu khoản vượt hạn và nhật ký xử lý; không đưa khoản này vào payment_transactions của cọc. Nhật ký bất biến gồm RECEIPT, WAIVER, REVERSAL; đảo toàn bộ một bản ghi thu/miễn trước đó một lần, không đảo bản ghi đảo. Đảo sai ghi nhận không xác nhận hoàn tiền thực tế. Không sửa ngày, giá, khoản vượt hạn gốc, hợp đồng hoặc hóa đơn cũ.
 
-POST /api/v1/bookings/{id}/return-settlements nhận kind, amountVnd (VND nguyên dương cho thu/miễn), method (CASH/BANK_TRANSFER cho thu), reference (tham chiếu thu), reason, reversesId (chỉ đảo), idempotencyKey, expectedVersion, confirmed=true. Staff đúng chi nhánh trả chỉ ghi thu đã đối chiếu; Admin chỉ miễn/giảm/đảo. USER chỉ đọc. Phải RETURNED có khoản vượt hạn dương cùng chi nhánh. Đảo không nhận số tiền client. Transaction ghi công nợ và action hoàn tất dùng READ_COMMITTED để đọc được nhật ký vừa commit sau khi chờ khóa. Khóa xe rồi đơn cùng thứ tự hoàn tất, ghi nhật ký và tăng version trong cùng transaction; lỗi rollback cả hai. Cùng khóa idempotency/nội dung/người gửi trả readback không ghi trùng; đổi nội dung cùng khóa trả409. Từ chối số tiền vượt số dư, tiền lẻ/âm/0, tham chiếu thu đang dùng trong cùng đơn, sai quyền/version; không tự retry mutation sau timeout.
+POST /api/v1/bookings/{id}/return-settlements nhận kind, amountVnd (VND nguyên dương cho thu/miễn), method (CASH/BANK_TRANSFER cho thu), reference (tham chiếu thu), reason, reversesId (chỉ đảo), idempotencyKey, expectedVersion, confirmed=true. Staff đúng chi nhánh trả chỉ ghi thu đã đối chiếu; Admin chỉ miễn/giảm/đảo. USER chỉ đọc. Phải RETURNED có khoản vượt hạn hoặc phạt khác đã duyệt còn cần xử lý, áp dụng cả đơn một chiều. Đảo không nhận số tiền client. Transaction ghi công nợ và action hoàn tất dùng READ_COMMITTED để đọc được nhật ký vừa commit sau khi chờ khóa. Khóa xe rồi đơn cùng thứ tự hoàn tất, ghi nhật ký và tăng version trong cùng transaction; lỗi rollback cả hai. Cùng khóa idempotency/nội dung/người gửi trả readback không ghi trùng; đổi nội dung cùng khóa trả409. Từ chối số tiền vượt số dư, tiền lẻ/âm/0, tham chiếu thu đang dùng trong cùng đơn, sai quyền/version; không tự retry mutation sau timeout.
 
-returnSettlement trên đơn gồm originalAmount, receivedAmount, waivedAmount, outstandingAmount, status, demo, entries. Số dư = gốc - thu hợp lệ - miễn hợp lệ; bản bị đảo không tính. Trạng thái UNPAID/PARTIAL/PAID/WAIVED/SETTLED/NOT_DUE phân biệt miễn và thu. returnAssessment.collectionStatus là kết quả ban đầu khi nhận xe; số dư/trạng thái hiện tại lấy returnSettlement. Khi số dư0 Staff được hoàn tất riêng; Admin không có quyền này. Chỉ khoản vượt hạn đã xử lý, không xác nhận phần tiền thuê còn lại.
+returnSettlement trên đơn gồm originalAmount, receivedAmount, waivedAmount, outstandingAmount, status, demo, entries. Gốc = khoản trả muộn + phạt khác đã duyệt; khoản chờ duyệt/từ chối không cộng gốc. Số dư = gốc - thu hợp lệ - miễn hợp lệ; bản bị đảo không tính. Trạng thái UNPAID/PARTIAL/PAID/WAIVED/SETTLED/NOT_DUE phân biệt miễn và thu. returnAssessment.collectionStatus là kết quả ban đầu khi nhận xe; số dư/trạng thái hiện tại lấy returnSettlement. Khi số dư 0 và không còn phạt khác chờ duyệt, Staff được hoàn tất riêng; Admin không có quyền này. Chỉ khoản vượt hạn đã xử lý, không xác nhận phần tiền thuê còn lại.
 
 RETURN_SETTLEMENT_DEMO mặc định true: nhật ký và giao diện gắn nhãn mô phỏng; QA không chuyển tiền thật. Chế độ lưu trên từng bản ghi, không trộn chế độ trong một đơn. Không bật chính sách hoặc chế độ thu thật trên môi trường sử dụng khi chưa có nghiệm thu vận hành đầy đủ.
 
-Hóa đơn mới lưu snapshot assessment và settlement; tổng = tiền gốc + vượt hạn gốc - miễn/giảm. Invoice item vượt hạn lưu số ròng không âm để giữ ràng buộc schema cũ; khối giải thích riêng hiển thị khoản gốc, thu, miễn và còn thiếu. Hóa đơn không chứng minh toàn bộ tiền thuê đã thanh toán. Sau COMPLETED không ghi/đảo mới; retry cùng thao tác đã có chỉ đọc lại.
+Hóa đơn mới lưu snapshot assessment và settlement; tổng = tiền gốc + vượt hạn gốc - miễn/giảm. Invoice item lưu số ròng không âm để giữ ràng buộc schema cũ; khối giải thích riêng hiển thị khoản gốc, thu, miễn và còn thiếu. Hóa đơn không chứng minh toàn bộ tiền thuê đã thanh toán. Sau COMPLETED không ghi/đảo mới; retry cùng thao tác đã có chỉ đọc lại.
 
 ## API cảnh báo lịch cho Staff/Admin
 
@@ -85,3 +86,15 @@ Danh sách đọc lịch bằng một truy vấn theo nhóm vehicleId của các
 Desktop Staff/Admin hiển thị cảnh báo trong danh sách và chi tiết đơn: “Cần theo dõi” khi có đơn nhận xe ngày kế tiếp, “Xe quá hạn — chưa nhận trả”, hoặc “Xe của đơn trước chưa về”. Ngày trả dự kiến hiển thị dd/mm/yyyy; thời điểm kiểm tra lấy từ backend theo giờ Việt Nam. Liên kết đơn liên quan chỉ có khi API cung cấp mã; vẫn chịu quyền đọc của API chi tiết. USER không có khối hoặc bộ lọc này.
 
 Bộ lọc “Cảnh báo lịch xe” gồm Tất cả, Cần theo dõi, Xe quá hạn / chưa về; kết hợp với tìm kiếm, trạng thái và hàng đợi ngày hiện có, không xóa lựa chọn khác. Thay bộ lọc đưa bảng Admin về trang đầu. Nút tải lại lấy cảnh báo mới; frontend không tự tính quá hạn theo đồng hồ trình duyệt. API thiếu trường/không có cảnh báo thì không hiển thị khối; lỗi API không dùng dữ liệu demo. Cảnh báo chỉ hỗ trợ liên hệ khách/báo quản lý, không tự đổi trạng thái, hủy đơn, cấp quyền hoặc thay thế kiểm tra backend khi thao tác.
+
+## Phạt khác do Staff đề nghị
+
+Staff chi nhánh trả chỉ đề nghị khi đơn `RETURNED`: `POST /api/v1/bookings/{id}/other-penalties` với `amountVnd` nguyên dương, `reason` bắt buộc (tối đa 2000 ký tự), `expectedVersion`. Kết quả lưu `PENDING_APPROVAL`, chưa cộng vào khoản phải thu nhưng chặn hoàn tất (409).
+
+Admin quyết định bằng `POST /api/v1/bookings/{id}/other-penalties/{penaltyId}/decision` với `status: APPROVED|REJECTED`, `expectedVersion`; từ chối bắt buộc `reason`. Chỉ quyết định một lần. USER không ghi được; Staff sai chi nhánh hoặc Staff/Admin làm sai vai trò nhận 403. Version cũ, trạng thái không còn RETURNED hoặc khoản đã quyết định nhận 409. Khóa xe rồi đơn, READ_COMMITTED và version của booking bảo vệ đề nghị/quyết định/thu/hoàn tất.
+
+Danh sách `returnAssessment.otherPenalties` lưu id, amountVnd, reason, status, proposedBy/proposedAt và decidedBy/decidedAt/decisionReason. Dùng JSON trong cột TEXT `return_assessment` hiện có, không thêm bảng/cột hoặc sửa migration. Phần assessment tiền trễ ban đầu giữ nguyên; chỉ danh sách phạt được bổ sung và quyết định. Với đơn cũ chưa có assessment, chỉ đề nghị Staff tạo hồ sơ có tiền trễ bằng 0, không tính hồi tố; thời điểm trả lấy biên bản RETURN đã lưu.
+
+Khoản APPROVED cộng vào gốc của `returnSettlement`; thu/miễn/đảo dùng nhật ký hiện có. REJECTED giữ lý do/audit, không cộng nợ. Còn pending hoặc số dư dương thì không hoàn tất. Khi phản hồi không rõ, UI yêu cầu đọc lại đơn, không tự gửi lại với version mới.
+
+Hóa đơn v2 tách **Tiền thuê ngày trễ**, **Phạt trả muộn 10%**, và từng **Phạt khác (đã duyệt): lý do**. V1 giữ dòng **Khoản vượt hạn sau miễn/giảm**, cộng dòng phạt khác nếu có đề nghị đã duyệt. Số tiền gốc và lý do đầy đủ được giữ trong snapshot; nhãn dòng tối đa 200 ký tự. Để tổng các dòng bằng tổng hóa đơn và không có dòng âm, khoản miễn chung được phân bổ lần lượt vào tiền thuê trễ, phạt trả muộn rồi các phạt khác theo thứ tự lưu; đây là cách trình bày số ròng, không thay đổi số dư hay coi miễn là thu. Không trừ cọc và hóa đơn không chứng minh thanh toán.

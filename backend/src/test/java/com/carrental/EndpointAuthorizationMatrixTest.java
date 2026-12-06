@@ -151,6 +151,8 @@ class EndpointAuthorizationMatrixTest {
         r("API-075", "POST", "/bookings/{id}/rental-balance", "/bookings/{b2}/rental-balance", "CONFIRMED dn->dn; rental-balance policy; full rent", "401 401 403 403 403 200 403 403 403"),
         r("API-076", "POST", "/bookings/{id}/rental-balance/refund", "/bookings/{b2}/rental-balance/refund", "rent recorded by SP, then business cancellation", "401 401 403 403 403 403 403 403 200"),
         r("API-077", "POST", "/bookings/{id}/rental-balance/reverse", "/bookings/{b2}/rental-balance/reverse", "rent recorded by SP", "401 401 403 403 403 403 403 403 200"),
+        r("TS6-PROPOSE", "POST", "/bookings/{id}/other-penalties", "/bookings/{b2}/other-penalties", "RETURNED hn; Staff proposal", "401 401 403 403 403 403 200 403 403"),
+        r("TS6-DECIDE", "POST", "/bookings/{id}/other-penalties/{penaltyId}/decision", "/bookings/{b2}/other-penalties/{t}/decision", "pending penalty; Admin approval", "401 401 403 403 403 403 403 403 200"),
         r("API-079", "POST", "/bookings/{id}/return-settlements", "/bookings/{b2}/return-settlements", "late hn->hn RETURNED by SR; RECEIPT of the outstanding amount", "401 401 403 403 403 403 200 403 403"),
         r("API-085", "POST", "/incidents", "/incidents", "IN_PROGRESS dn->hn with handover record", "401 401 200 200 404 200 200 404 200"),
         r("API-086", "POST", "/incidents/{id}/actions", "/incidents/{b2incident}/actions", "OPEN incident on COMPLETED dn->hn; ASSESSED", "401 401 403 403 404 200 200 404 200"),
@@ -375,12 +377,12 @@ class EndpointAuthorizationMatrixTest {
             }
         });
         List<String> declared = ALL.stream().map(Row::key).toList();
-        assertEquals(111, actual.size()); assertEquals(111, declared.size());
+        assertEquals(113, actual.size()); assertEquals(113, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
-        assertEquals(50, B1.size()); assertEquals(24, B2.size()); assertEquals(31, B3.size());
+        assertEquals(50, B1.size()); assertEquals(26, B2.size()); assertEquals(31, B3.size());
         assertEquals(3, B4.size());
-        assertEquals(111, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
+        assertEquals(113, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
         for (Row row : ALL) assertEquals(9, row.statuses.split(" ").length, row.id);
         assertTrue(WRITES.stream().allMatch(row -> !row.method.equals("GET")), "B2/B3 hold writes only");
         assertTrue(B3.stream().allMatch(row -> row.pattern.startsWith("/admin/") && row.statuses.startsWith(ADMIN_ONLY)), "B3 is admin-only");
@@ -669,7 +671,7 @@ class EndpointAuthorizationMatrixTest {
 
     // ---------------------------------------------------------------- TS1-B2
     static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
-    static final Set<String> BOOKING_ROWS = Set.of("API-061", "API-063", "API-065", "API-068", "API-069", "API-070", "API-072",
+    static final Set<String> BOOKING_ROWS = Set.of("TS6-PROPOSE", "TS6-DECIDE", "API-061", "API-063", "API-065", "API-068", "API-069", "API-070", "API-072",
         "API-074", "API-075", "API-076", "API-077", "API-079", "API-085", "API-086", "API-099");
     static final Set<String> APPROVED_PHOTOS = Set.of("API-065", "API-068", "API-069", "API-070");
     final java.util.concurrent.atomic.AtomicInteger b2Serial = new java.util.concurrent.atomic.AtomicInteger();
@@ -705,7 +707,7 @@ class EndpointAuthorizationMatrixTest {
                 vehicle = vehicle("dn", n);
                 body.put("vehicleId", vehicle); body.put("pickupBranchId", "dn"); body.put("returnBranchId", "dn");
                 body.put("pickupDate", trip.toString()); body.put("returnDate", trip.plusDays(2).toString());
-                body.put("expectedTotal", 1300000); body.put("returnPolicyVersion", "same-branch-return-v1"); body.put("returnPolicyAccepted", true);
+                body.put("expectedTotal", 1300000); body.put("returnPolicyVersion", "return-v2"); body.put("returnPolicyAccepted", true);
             }
             case "API-089" -> {
                 body.put("title", "Matrix B2 itinerary"); body.put("fingerprint", "matrix-unverified"); body.put("tripDate", trip.toString());
@@ -755,7 +757,7 @@ class EndpointAuthorizationMatrixTest {
                 if (id.equals("API-077")) { body.put("reason", "Matrix: nhập nhầm"); body.put("idempotencyKey", UUID.randomUUID().toString()); body.put("expectedVersion", version(b.id)); body.put("confirmed", true); }
                 else body.putAll(balance(1300000, id.equals("API-075") ? "PT-" + n : null, version(b.id)));
             }
-            case "API-079" -> {
+            case "API-079", "TS6-PROPOSE", "TS6-DECIDE" -> {
                 b = booking(owner, "IN_PROGRESS", "hn", "hn"); b.vehicleId = vehicle("hn", n);
                 b.startAt = t.minus(Duration.ofDays(4)); b.endAt = t.minus(Duration.ofDays(2));
                 b.returnPolicyVersion = ReturnPolicy.VERSION; b.returnPolicySnapshot = returnPolicy.snapshot(650000);
@@ -767,6 +769,15 @@ class EndpointAuthorizationMatrixTest {
                 send(Who.SR, HttpMethod.POST, "/bookings/" + b.id + "/actions", Map.of("next", "RETURNED", "version", preview.path("version").asLong(),
                     "condition", "Matrix return", "returnPreviewDate", preview.at("/assessment/actualReturnDate").asText(),
                     "expectedLateAmount", late, "fuelLevel", 5, "odometerKm", 12150), 200);
+                if (id.startsWith("TS6-")) {
+                    body.put("expectedVersion", version(b.id)); body.put("amountVnd", 100000); body.put("reason", "Matrix penalty reason");
+                    if (id.equals("TS6-DECIDE")) {
+                        JsonNode proposed=send(Who.SR,HttpMethod.POST,"/bookings/"+b.id+"/other-penalties",body,200);
+                        target=proposed.at("/returnAssessment/otherPenalties/0/id").asText();
+                        body.clear();body.put("status","APPROVED");body.put("expectedVersion",version(b.id));
+                    }
+                    break;
+                }
                 body.put("kind", "RECEIPT"); body.put("amountVnd", late); body.put("reason", "Matrix: thu khoản vượt hạn");
                 body.put("expectedVersion", version(b.id)); body.put("idempotencyKey", UUID.randomUUID().toString()); body.put("confirmed", true);
                 body.put("method", "CASH"); body.put("reference", "MXS-" + n);
@@ -922,6 +933,12 @@ class EndpointAuthorizationMatrixTest {
             case "API-075" -> { assertEquals("RECORDED", r.at("/rentalBalance/status").asText()); assertEquals(1300000L, ((Number) col(bid, "rental_balance_amount")).longValue()); }
             case "API-076" -> { assertEquals("REFUNDED", r.at("/rentalBalance/status").asText()); assertEquals("CANCELLED", col(bid, "status")); }
             case "API-077" -> { assertEquals("DUE", r.at("/rentalBalance/status").asText()); assertNull(col(bid, "rental_balance_amount")); }
+            case "TS6-PROPOSE", "TS6-DECIDE" -> {
+                var stored=json.readTree((String)col(bid,"return_assessment"));
+                assertEquals(id.equals("TS6-PROPOSE")?"PENDING_APPROVAL":"APPROVED",stored.at("/otherPenalties/0/status").asText());
+                assertEquals(100000,stored.at("/otherPenalties/0/amountVnd").asLong());
+                assertEquals(stored.at("/otherPenalties"),r.at("/returnAssessment/otherPenalties"));
+            }
             case "API-079" -> {
                 var row = jdbc.queryForMap("select kind,amount,actor_id from booking_return_settlements where booking_id=?", bid);
                 assertEquals("RECEIPT", row.get("kind")); assertEquals(((Number) body.get("amountVnd")).longValue(), ((Number) row.get("amount")).longValue()); assertEquals(caller.id, row.get("actor_id"));

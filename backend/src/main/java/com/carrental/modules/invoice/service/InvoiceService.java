@@ -18,6 +18,7 @@ import java.util.*;
   String id=UUID.randomUUID().toString();
   var assessment=returnPolicy.assessment(b.returnAssessment);
   var settlement=settlements.summary(b.id,assessment);
+  if(assessment!=null && assessment.pendingApproval()) throw com.carrental.exception.DomainException.conflict("Còn khoản phạt khác chờ Admin duyệt.");
   if(settlement!=null && settlement.outstandingAmount()>0) throw com.carrental.exception.DomainException.conflict("Khoản vượt hạn chưa được xử lý đủ.");
   long total=settlement==null?b.total:Math.addExact(b.total,Math.subtractExact(settlement.originalAmount(),settlement.waivedAmount()));
   var snapshot=new LinkedHashMap<String,Object>(Map.of("customer",b.customerName,"vehicle",b.vehicleName,"pickup",b.pickupName,"return",b.returnName,"startAt",b.startAt,"endAt",b.endAt,"note","Tiền thuê và phí tuyến theo báo giá. Không xác nhận đã thanh toán; cọc, phụ phí hoặc sự cố theo hồ sơ riêng."));
@@ -37,9 +38,19 @@ import java.util.*;
   catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
   item(id,"Tiền thuê xe",b.rentalDays,b.dailyPrice,b.rentalTotal);item(id,"Phí tuyến nhận/trả",1,b.oneWayFee,b.oneWayFee);
   if(settlement!=null && settlement.originalAmount()>0) {
-   item(id,"Khoản vượt hạn sau miễn/giảm",1,settlement.originalAmount()-settlement.waivedAmount(),settlement.originalAmount()-settlement.waivedAmount());
+   long waiver=settlement.waivedAmount();
+   if(assessment.lateTotal()!=null) {
+    waiver=netItem(id,"Tiền thuê ngày trễ",assessment.lateRent(),waiver);
+    waiver=netItem(id,"Phạt trả muộn 10%",assessment.latePenalty(),waiver);
+   } else waiver=netItem(id,"Khoản vượt hạn sau miễn/giảm",assessment.amountVnd(),waiver);
+   for(var penalty:assessment.otherPenalties()) if("APPROVED".equals(penalty.status())) {
+    String label="Phạt khác (đã duyệt): "+penalty.reason();
+    waiver=netItem(id,label.length()>200?label.substring(0,197)+"...":label,penalty.amountVnd(),waiver);
+   }
   }
  }
+ // Invoice rows store net nonnegative amounts; full reasons and gross values remain in the snapshot.
+ private long netItem(String id,String name,long gross,long waiver){long used=Math.min(gross,waiver);item(id,name,1,gross-used,gross-used);return waiver-used;}
  private void item(String id,String name,int qty,long price,long amount){jdbc.update("insert into invoice_items(id,invoice_id,name,quantity,unit_price,amount) values(?,?,?,?,?,?)",UUID.randomUUID().toString(),id,name,qty,price,amount);}
  public Object get(String bookingId){
   var rows=jdbc.queryForList("select id,issued_at,total,snapshot from invoices where booking_id=?",bookingId);
