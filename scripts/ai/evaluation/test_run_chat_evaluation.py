@@ -37,6 +37,15 @@ class RunChatEvaluationTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 run.prepare('dev', Path(tmp) / 'dev', date(2026, 11, 11), kb=KB)
 
+    def test_prepare_accepts_the_chat_v3_dev_split(self):
+        # Dev only: preparing the v3 heldout opens it, which the default suite must not do (hash only).
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = run.prepare('dev', Path(tmp) / 'v3', date(2026, 11, 19), kb=KB, dataset='chat-v3')
+            self.assertEqual(('chat-v3', 32), (doc['version'], len(doc['cases'])))
+            text = json.dumps(doc, ensure_ascii=False)
+            self.assertNotIn('{ISO+', text)
+            self.assertIn('2026-11-29', text)
+
     def test_score_counts_unasked_cases_as_failures_and_reports_cold_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             cases = run.prepare('dev', Path(tmp) / 'd', date(2026, 11, 11), kb=KB)

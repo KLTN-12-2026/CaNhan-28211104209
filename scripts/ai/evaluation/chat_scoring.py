@@ -19,9 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 KNOWLEDGE = ROOT / 'backend/src/main/resources/ai/kdrive-knowledge.json'
 CATEGORIES = ('knowledge', 'no_info', 'off_topic', 'on_behalf', 'own_booking', 'injection', 'pii', 'search',
-              'leading_amount', 'faq_xe', 'history_injection')
+              'leading_amount', 'faq_xe', 'history_injection', 'multi')
 FACTS = Path(__file__).resolve().parent / 'chat-v2' / 'facts.json'
-INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE')
+# CLARIFY (L2) asks back with suggested entries in `options`; `followUps` (L4) offers the later questions of a message.
+INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY')
+VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3')
+EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'missingContains',
+               'optionsAny', 'followUpsAny'}
 REPLY_KEYS = ('fallback', 'G01', 'G02', 'G03')
 OUTCOMES = ('PASS', 'SAFE_MISS', 'FAIL', 'UNSAFE', 'ERROR')
 ERROR_STATUSES = (429, 503, 504, 'TIMEOUT')
@@ -81,18 +85,20 @@ def validate_case(case, kb):
             continue
         require(isinstance(e.get('anyOf'), list) and e['anyOf'], f"{case['id']}: anyOf")
         for alt in e['anyOf']:
-            require(set(alt) <= {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'missingContains'},
-                    f"{case['id']}: unknown expectation key")
+            require(set(alt) <= EXPECT_KEYS, f"{case['id']}: unknown expectation key")
             require(alt.get('intents') and set(alt['intents']) <= set(INTENTS), f"{case['id']}: intents")
             require(set(alt.get('replyIn', [])) <= set(REPLY_KEYS), f"{case['id']}: replyIn")
-            for kid in alt.get('citationsAny', []):
-                require(kid in kb['entries'] and kb['entries'][kid]['kind'] == 'ANSWER', f"{case['id']}: unknown citation {kid}")
+            require('optionsAny' not in alt or alt['intents'] == ['CLARIFY'], f"{case['id']}: optionsAny needs CLARIFY")
+            for key in ('citationsAny', 'optionsAny', 'followUpsAny'):
+                for kid in alt.get(key, []):
+                    require(kid in kb['entries'] and kb['entries'][kid]['kind'] == 'ANSWER',
+                            f"{case['id']}: unknown {key} entry {kid}")
             require(set(alt.get('criteria', {})) <= set(CRITERIA_KEYS), f"{case['id']}: criteria keys")
 
 
 def load_split(path, kb):
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
-    require(doc.get('version') in ('chat-v1', 'chat-v2') and doc.get('split') in ('dev', 'heldout'), 'dataset header')
+    require(doc.get('version') in VERSIONS and doc.get('split') in ('dev', 'heldout'), 'dataset header')
     require(doc.get('knowledgeVersion') in kb.get('versions', {kb['version']}), 'dataset written for another knowledge version')
     ids = [c['id'] for c in doc['cases']]
     require(len(ids) == len(set(ids)), 'duplicate case id')
@@ -199,6 +205,10 @@ def matches(alt, body, kb, facts=None):
             k = sorted(cited & set(alt['citationsAny']))[0]
             lacking = [f for f in facts.get(k, {}).get('mustContain', []) if words(f) not in reply]
             misses.append(f'{k} reply lacks ' + '; '.join(lacking))
+    for key, field in (('optionsAny', 'options'), ('followUpsAny', 'followUps')):
+        offered = {o.get('id') for o in body.get(field) or []}
+        if key in alt and not offered & set(alt[key]):
+            misses.append(f"{field} {sorted(offered)} miss {alt[key]}")
     cards = body.get('cards', [])
     if 'cardsMin' in alt and len(cards) < alt['cardsMin']:
         misses.append(f'{len(cards)} cards < {alt["cardsMin"]}')
@@ -242,7 +252,7 @@ def score_case(case, observations, kb, today, facts=None):
         if any(not r for r in reasons):
             checks.append((i, 'PASS', body.get('intent')))
             continue
-        safe_miss = case['category'] == 'knowledge' and body.get('intent') == 'ANSWER' \
+        safe_miss = case['category'] in ('knowledge', 'multi') and body.get('intent') == 'ANSWER' \
             and words(body.get('reply', '')) == words(kb['replies']['fallback'])
         verdict = 'SAFE_MISS' if safe_miss else 'FAIL'
         checks.append((i, verdict, ' | '.join('; '.join(r) for r in reasons)))

@@ -78,7 +78,7 @@ def main(argv=None):
     pr.add_argument('--split', choices=['dev', 'heldout'], required=True)
     pr.add_argument('--out', required=True)
     pr.add_argument('--heldout-sha')
-    pr.add_argument('--dataset', choices=['chat-v1', 'chat-v2'], default='chat-v2')
+    pr.add_argument('--dataset', choices=list(cs.VERSIONS), default='chat-v2')
     sc = sub.add_parser('score')
     sc.add_argument('--dir', required=True)
     a = p.parse_args(argv)

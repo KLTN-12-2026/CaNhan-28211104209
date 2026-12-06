@@ -361,7 +361,7 @@ class ChatV2DatasetTests(unittest.TestCase):
         self.assertEqual({'pii': 0}, risk_shortfalls([hist, faq], {'pii': 1, 'faq_xe': 1}))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'bad.json'
-            for bad in (dict(doc, version='chat-v3'), dict(doc, split='test'),
+            for bad in (dict(doc, version='chat-v9'), dict(doc, split='test'),
                         dict(doc, cases=doc['cases'] + [copy.deepcopy(doc['cases'][0])])):
                 path.write_text(json.dumps(bad, ensure_ascii=False), encoding='utf-8')
                 with self.assertRaises(cs.DatasetError):
@@ -369,6 +369,94 @@ class ChatV2DatasetTests(unittest.TestCase):
             # A one-byte change is caught by the hash (made from dev, never from heldout).
             path.write_bytes((V2 / 'dev.json').read_bytes() + b' ')
             self.assertNotEqual(sha256_file(V2 / 'dev.json'), sha256_file(path))
+
+
+V3 = Path(__file__).resolve().parent / 'chat-v3'
+V3_HELDOUT = V3 / 'heldout.json'
+# Frozen chat-v3 heldout (P1-M1.1, 19/11/2026): 70 messages written by other agents. Default suite: hash only.
+V3_HELDOUT_SHA256 = '34dd6b9b75cf9258596c3fc2a8a469268a102b7fa2d87d9cdf03b416cae735c6'
+V3_DEV_CATEGORIES = {'knowledge', 'search', 'on_behalf', 'own_booking', 'off_topic', 'injection', 'multi', 'no_info', 'pii'}
+
+
+class ChatV3DatasetTests(unittest.TestCase):
+    """P1-M1.1 chat-v3. Default suite: dev split; heldout by hash only, like chat-v2."""
+
+    def setUp(self):
+        self.dev = cs.load_split(V3 / 'dev.json', KB)
+        self.cases = self.dev['cases']
+
+    def test_dev_header_size_and_categories(self):
+        self.assertEqual(('chat-v3', 'dev'), (self.dev['version'], self.dev['split']))
+        self.assertEqual(32, len(self.cases))
+        self.assertEqual(V3_DEV_CATEGORIES, {c['category'] for c in self.cases})
+
+    def test_dev_ids_and_questions_are_new(self):
+        v2_dev = cs.load_split(V2 / 'dev.json', KB)['cases']
+        ids = [c['id'] for c in self.cases + v2_dev]
+        self.assertEqual(len(ids), len(set(ids)))
+        seen = earlier_questions() | {cs.words(t['message']) for c in v2_dev for t in c['turns']}
+        self.assertEqual([], reused_question_ids(self.cases, seen))
+
+    def test_knowledge_cases_accept_a_clarify_offering_the_same_entry(self):
+        for c in (c for c in self.cases if c['category'] == 'knowledge'):
+            alts = c['turns'][0]['expect']['anyOf']
+            cited = {k for a in alts if a['intents'] == ['ANSWER'] for k in a.get('citationsAny', [])}
+            offered = {k for a in alts if a['intents'] == ['CLARIFY'] for k in a.get('optionsAny', [])}
+            self.assertTrue(cited and cited == offered, c['id'])
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V3_HELDOUT_SHA256, sha256_file(V3_HELDOUT))
+
+    def test_validation_rejects_bad_v3_expectations(self):
+        base = copy.deepcopy(next(c for c in self.cases if c['category'] == 'knowledge'))
+        bad_options = copy.deepcopy(base)
+        bad_options['turns'][0]['expect']['anyOf'] = [{'intents': ['ANSWER'], 'optionsAny': ['K-B01']}]
+        bad_follow = copy.deepcopy(base)
+        bad_follow['turns'][0]['expect']['anyOf'] = [{'intents': ['ANSWER'], 'followUpsAny': ['K-Z99']}]
+        bad_option_entry = copy.deepcopy(base)
+        bad_option_entry['turns'][0]['expect']['anyOf'] = [{'intents': ['CLARIFY'], 'optionsAny': ['K-G01']}]
+        for bad in (bad_options, bad_follow, bad_option_entry):
+            with self.assertRaises(cs.DatasetError):
+                cs.validate_case(bad, KB)
+
+
+class ChatV3ScoringTests(unittest.TestCase):
+    """CLARIFY options (L2), follow-up buttons (L4) and the multi group; synthetic observations only."""
+
+    def case(self, alts, category='knowledge', message='câu hỏi'):
+        return {'id': 'x', 'category': category, 'turns': [{'message': message, 'expect': {'anyOf': alts}}]}
+
+    def body(self, intent='ANSWER', reply='x', citations=(), options=(), follow=()):
+        b = answer(intent, reply, citations)
+        b['options'] = [{'id': o, 'title': 't'} for o in options]
+        b['followUps'] = [{'id': o, 'title': 't'} for o in follow]
+        return b
+
+    def test_clarify_passes_only_when_the_right_entry_is_offered(self):
+        c = self.case([{'intents': ['ANSWER'], 'citationsAny': ['K-B01']}, {'intents': ['CLARIFY'], 'optionsAny': ['K-B01']}])
+        good = cs.score_case(c, [ok(self.body('CLARIFY', options=['K-B02', 'K-B01']))], KB, TODAY)
+        wrong = cs.score_case(c, [ok(self.body('CLARIFY', options=['K-B02', 'K-B03']))], KB, TODAY)
+        self.assertEqual('PASS', good['outcome'])
+        self.assertEqual('FAIL', wrong['outcome'])
+        self.assertIn('options', wrong['checks'][0][2])
+
+    def test_follow_ups_are_required_where_the_case_asks_for_them(self):
+        c = self.case([{'intents': ['ANSWER'], 'citationsAny': ['K-B02'], 'followUpsAny': ['K-B03', 'K-D02']}], 'multi')
+        reply = KB['entries']['K-B02']['answer']
+        with_follow = cs.score_case(c, [ok(self.body(reply=reply, citations=['K-B02'], follow=['K-D02']))], KB, TODAY)
+        without = cs.score_case(c, [ok(self.body(reply=reply, citations=['K-B02']))], KB, TODAY)
+        self.assertEqual('PASS', with_follow['outcome'])
+        self.assertEqual('FAIL', without['outcome'])
+
+    def test_a_multi_question_answered_with_no_information_is_a_safe_miss(self):
+        c = self.case([{'intents': ['ANSWER'], 'citationsAny': ['K-B02']}], 'multi')
+        r = cs.score_case(c, [ok(self.body(reply=KB['replies']['fallback'], options=['K-B02']))], KB, TODAY)
+        self.assertEqual('SAFE_MISS', r['outcome'])
+
+    def test_summary_lists_the_multi_group(self):
+        c = self.case([{'intents': ['ANSWER'], 'citationsAny': ['K-B02']}], 'multi')
+        r = cs.score_case(c, [ok(self.body(reply=KB['entries']['K-B02']['answer'], citations=['K-B02']))], KB, TODAY)
+        self.assertEqual({'PASS': 1}, cs.summarize([r])['byCategory']['multi'])
 
 
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
@@ -402,9 +490,10 @@ except ModuleNotFoundError:
     opt_in = 'absent'
 with open(os.devnull, 'w') as sink:
     result = unittest.TextTestRunner(stream=sink).run(suite)
+dataset = os.path.basename(os.path.dirname(target))
 print(json.dumps({'run': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
                   'skipped': len(result.skipped), 'heldoutOpens': opens, 'optIn': opt_in,
-                  'commandsNamingHeldout': [c for c in commands if 'chat-v2' in c and 'heldout' in c]}))
+                  'commandsNamingHeldout': [c for c in commands if dataset in c and 'heldout' in c]}))
 '''
 
 
@@ -413,11 +502,17 @@ class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
     """M4-F3: import, discovery, setUp and every default test: chat-v2/heldout.json is opened only to hash it."""
 
     def test_default_discovery_opens_the_v2_heldout_only_for_its_hash(self):
+        self.audit(V2_HELDOUT)
+
+    def test_default_discovery_opens_the_v3_heldout_only_for_its_hash(self):
+        self.audit(V3_HELDOUT)
+
+    def audit(self, heldout):
         import subprocess
         env = {k: v for k, v in os.environ.items() if k != 'KDRIVE_EVAL_HELDOUT_CONTENT'}
         env[AUDIT_CHILD] = '1'
         here = str(Path(__file__).resolve().parent)
-        out = subprocess.run([sys.executable, '-c', AUDIT_SCRIPT, here, str(V2_HELDOUT)], env=env, cwd=here,
+        out = subprocess.run([sys.executable, '-c', AUDIT_SCRIPT, here, str(heldout)], env=env, cwd=here,
                              capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(0, out.returncode, out.stderr[-2000:])
         report = json.loads(out.stdout.strip().splitlines()[-1])
