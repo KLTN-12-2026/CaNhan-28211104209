@@ -277,6 +277,27 @@ public class IncidentReportIntegrationTest {
     }
 
     @Test
+    void f01TheHandoverMinuteTheFormOffersIsAccepted() throws Exception {
+        // P4-M4.1 (QA 15/11 F-01): handover stored with seconds (13:00:42.5); the form offers 13:00, the minute itself.
+        FixtureContext fix = createBookingFixture("IN_PROGRESS", "hn", "dn", "hn", true, false);
+        Instant handover = fix.handoverTime.plusMillis(42_500);
+        jdbc.update("update vehicle_handover_records set occurred_at=? where booking_id=? and kind='HANDOVER'", java.sql.Timestamp.from(handover), fix.bookingId);
+        Instant sameMinute = handover.truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        mvc.perform(post("/api/v1/incidents").header("Authorization", userToken).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"bookingId": "%s", "kind": "DAMAGE", "occurredAt": "%s", "description": "Trầy xước lúc vừa nhận xe", "blockVehicle": false}
+                    """.formatted(fix.bookingId, sameMinute.toString())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.occurredAt").value(sameMinute.toString()));
+        // The minute before the handover minute is still outside custody.
+        assertNegativePost(userToken, """
+            {"bookingId": "%s", "kind": "DAMAGE", "occurredAt": "%s", "description": "Trước khi nhận xe", "blockVehicle": false}
+            """.formatted(fix.bookingId, sameMinute.minusSeconds(1).toString()),
+            status().isBadRequest(), "Thời điểm sự việc phải trong thời gian khách giữ xe thực tế.");
+        assertEquals(1, jdbc.queryForObject("select count(*) from incident_cases where booking_id=?", Integer.class, fix.bookingId));
+    }
+
+    @Test
     void testCustodyBoundary_LateReportOnReturnedOrCompleted() throws Exception {
         // Chuyến đi đã RETURNED, bàn giao ở quá khứ, trả xe lúc 2 giờ trước, hiện tại là clock.instant()
         FixtureContext fix = createBookingFixture("RETURNED", "hn", "dn", "dn", true, true);

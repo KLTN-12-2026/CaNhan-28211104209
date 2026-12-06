@@ -28,7 +28,8 @@ import java.util.*;
   if(handoverRecord.isEmpty())throw DomainException.conflict("Chưa có biên bản bàn giao xe.");
   Instant custodyStart=((java.sql.Timestamp)handoverRecord.get().get("occurred_at")).toInstant();
   Instant custodyEnd=returnRecord.isPresent()?((java.sql.Timestamp)returnRecord.get().get("occurred_at")).toInstant():clock.instant();
-  if(i.kind()==null||!Set.of("ACCIDENT","DAMAGE","VIOLATION").contains(i.kind())||i.occurredAt()==null||i.occurredAt().isAfter(clock.instant())||i.occurredAt().isBefore(custodyStart)||i.occurredAt().isAfter(custodyEnd))throw DomainException.bad("Thời điểm sự việc phải trong thời gian khách giữ xe thực tế.");
+  // P4-M4.1 (F-01): the form gives minutes only, so the handover minute itself counts as inside custody.
+  if(i.kind()==null||!Set.of("ACCIDENT","DAMAGE","VIOLATION").contains(i.kind())||i.occurredAt()==null||i.occurredAt().isAfter(clock.instant())||i.occurredAt().isBefore(custodyStart.truncatedTo(java.time.temporal.ChronoUnit.MINUTES))||i.occurredAt().isAfter(custodyEnd))throw DomainException.bad("Thời điểm sự việc phải trong thời gian khách giữ xe thực tế.");
   text(i.description());if(i.evidenceReference()!=null&&i.evidenceReference().length()>2000)throw DomainException.bad("Tham chiếu tài liệu quá dài.");
   if(i.blockVehicle()){
    if(a.is("USER"))throw DomainException.forbidden();
