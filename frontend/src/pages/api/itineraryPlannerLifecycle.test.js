@@ -219,6 +219,12 @@ test("ApiItineraryPlannerPage: criteria change aborts pending preview and reject
   // Verify initial date is rendered
   const dateInput = container.querySelector("input[type='date']");
   assert.ok(dateInput, "Phải có trường ngày");
+  // P2-BRANCH labels (owner 04/12/2026): the pickup station comes before the first sightseeing stop.
+  const labels = [...container.querySelectorAll("label.field > span:first-child")].map((el) => el.textContent);
+  const station = labels.indexOf("Trạm nhận xe – xuất phát (không bắt buộc)");
+  const firstStop = labels.indexOf("Điểm tham quan đầu tiên");
+  assert.ok(station >= 0 && firstStop > station, `station before first stop: ${labels.join(" / ")}`);
+  assert.equal(labels.includes("Điểm xuất phát"), false, "the old ambiguous label is gone");
   assert.match(dateInput.value, /^\d{4}-\d{2}-\d{2}$/, "Ngày khởi tạo phải theo format YYYY-MM-DD");
 
   // 2. Bấm submit Xem trước kế hoạch (Preview)

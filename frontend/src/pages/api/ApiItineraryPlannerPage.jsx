@@ -295,7 +295,7 @@ export default function ApiItineraryPlannerPage() {
           <li>Thời gian di chuyển từng chặng là ước tính lái xe của OSRM trên bản đồ đường bộ OpenStreetMap (làm tròn lên phút), chưa tính tắc đường hay giao thông lúc đi.</li>
           <li>Không bịa đặt giờ mở cửa, giá vé, hay tuyến đường giả định.</li>
           <li className="font-medium text-amber-900">
-            Lưu ý: Lộ trình và thời gian được tính từ điểm xuất phát tới lần lượt các điểm tham quan. Nếu chọn chi nhánh xuất phát, tổng hành trình gồm chặng từ chi nhánh (và chặng quay về nếu chọn); hành trình này chỉ xem trước, chưa lưu được.
+            Lưu ý: Lộ trình và thời gian được tính từ điểm xuất phát tới lần lượt các điểm tham quan. Nếu chọn trạm nhận xe, tổng hành trình gồm chặng từ trạm đến điểm tham quan đầu tiên (và chặng quay về trạm nếu chọn); hành trình này chỉ xem trước, chưa lưu được.
           </li>
         </ul>
       </div>
@@ -338,7 +338,33 @@ export default function ApiItineraryPlannerPage() {
             </Field>
           </div>
 
-          <Field label="Điểm xuất phát">
+          <Field label="Trạm nhận xe – xuất phát (không bắt buộc)" hint="Nếu chọn, hệ thống tính thêm chặng từ trạm đến điểm tham quan đầu tiên.">
+            <select
+              value={startBranchId}
+              data-testid="start-branch"
+              onChange={(e) => {
+                handleCriteriaChange(setStartBranchId, e.target.value);
+                if (!e.target.value) setReturnToBranch(false);
+              }}
+            >
+              <option value="">Không tính chặng từ trạm</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          </Field>
+          {startBranchId && (
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={returnToBranch}
+                onChange={(e) => handleCriteriaChange(setReturnToBranch, e.target.checked)}
+              />
+              Quay về trạm này sau điểm tham quan cuối
+            </label>
+          )}
+
+          <Field label="Điểm tham quan đầu tiên" hint="Hành trình đi lần lượt từ điểm này qua các điểm tham quan khác.">
             {loadingLocations ? (
               <select disabled value="">
                 <option value="">Đang tải danh mục địa điểm...</option>
@@ -361,32 +387,6 @@ export default function ApiItineraryPlannerPage() {
               </select>
             )}
           </Field>
-
-          <Field label="Chi nhánh xuất phát (không bắt buộc)">
-            <select
-              value={startBranchId}
-              data-testid="start-branch"
-              onChange={(e) => {
-                handleCriteriaChange(setStartBranchId, e.target.value);
-                if (!e.target.value) setReturnToBranch(false);
-              }}
-            >
-              <option value="">Không xuất phát từ chi nhánh</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>{b.name}</option>
-              ))}
-            </select>
-          </Field>
-          {startBranchId && (
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={returnToBranch}
-                onChange={(e) => handleCriteriaChange(setReturnToBranch, e.target.checked)}
-              />
-              Quay về chi nhánh này sau điểm cuối
-            </label>
-          )}
 
           <Field label="Sở thích ưu tiên (không bắt buộc)">
             <select
