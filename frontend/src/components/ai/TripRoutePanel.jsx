@@ -1,5 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { useApiData } from '../../hooks/useApiData';
+import { Field } from '../common/PageKit';
 import { MAX_TRIP_STOPS, suggestTripRoute } from '../../api/tripRoutes';
 import { getErrorMessage } from '../../utils/roles';
 import { MOBILE_LINK_WAYPOINTS, googleEmbedKey, googleEmbedUrl } from '../../utils/googleEmbed';
@@ -162,15 +163,15 @@ export default function TripRoutePanel({ bookingId = null }) {
     <h2 className="font-semibold">Gợi ý lộ trình</h2>
     <p className="text-sm text-slate-600">Tuyến ô tô giữa chi nhánh nhận và trả, kèm điểm tham quan trong danh mục nằm gần tuyến, giờ mở cửa cả tuần và giờ đến dự kiến. Phạm vi đồ thị hiện có: Đà Nẵng, Hội An, Huế.</p>
     {manual && (branchesRequest.loading ? <p role="status">Đang tải chi nhánh…</p> : branchesRequest.error ? <p role="alert">{branchesRequest.error}</p> :
-      <form className="grid gap-2 sm:grid-cols-3" aria-label="Chọn chuyến" onSubmit={(event) => { event.preventDefault(); run([]); }}>
-        <label>Chi nhánh nhận<select required value={form.pickupBranchId} onChange={(e) => change('pickupBranchId', e.target.value)}><option value="">Chọn</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-        <label>Chi nhánh trả<select required value={form.returnBranchId} onChange={(e) => change('returnBranchId', e.target.value)}><option value="">Chọn</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
-        <label>Ngày đi<input type="date" required value={form.date} onChange={(e) => change('date', e.target.value)} /></label>
-        <label className="sm:col-span-3">Giờ khởi hành (không bắt buộc, để xem giờ đến từng điểm)<input type="time" value={form.departureTime} onChange={(e) => change('departureTime', e.target.value)} /></label>
+      <form className="grid gap-4 sm:grid-cols-3" aria-label="Chọn chuyến" onSubmit={(event) => { event.preventDefault(); run([]); }}>
+        <Field label="Chi nhánh nhận"><select required value={form.pickupBranchId} onChange={(e) => change('pickupBranchId', e.target.value)}><option value="">Chọn</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
+        <Field label="Chi nhánh trả"><select required value={form.returnBranchId} onChange={(e) => change('returnBranchId', e.target.value)}><option value="">Chọn</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
+        <Field label="Ngày đi"><input type="date" required value={form.date} onChange={(e) => change('date', e.target.value)} /></Field>
+        <div className="sm:col-span-3"><Field label="Giờ khởi hành (không bắt buộc, để xem giờ đến từng điểm)"><input type="time" value={form.departureTime} onChange={(e) => change('departureTime', e.target.value)} /></Field></div>
         <button type="submit" className="btn sm:col-span-3" disabled={busy}>{busy && !plan ? 'Đang gợi ý…' : 'Xem gợi ý lộ trình'}</button>
       </form>)}
     {!manual && <div className="grid gap-2">
-      <label>Giờ khởi hành ngày nhận xe (không bắt buộc, để xem giờ đến từng điểm)<input type="time" value={form.departureTime} onChange={(e) => change('departureTime', e.target.value)} /></label>
+      <Field label="Giờ khởi hành ngày nhận xe (không bắt buộc, để xem giờ đến từng điểm)"><input type="time" value={form.departureTime} onChange={(e) => change('departureTime', e.target.value)} /></Field>
       {!plan && <button type="button" className="btn" disabled={busy} onClick={() => run([])}>{busy ? 'Đang gợi ý…' : 'Xem gợi ý lộ trình cho chuyến này'}</button>}
     </div>}
     {error && <p role="alert">{error}</p>}
