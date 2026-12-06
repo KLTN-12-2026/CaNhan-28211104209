@@ -542,7 +542,7 @@ class EndpointAuthorizationMatrixTest {
                 assertTrue(b.path("payments").isArray()); assertTrue(b.path("refunds").isArray());
                 if (c.who == Who.U1) assertFalse(b.has("events"));
             }
-            case "API-067" -> { assertEquals(390000, b.path("amount").asLong()); assertFalse(b.path("payload").asText().isBlank()); assertEquals("Mô phỏng — Không chuyển tiền thật", b.path("warning").asText()); }
+            case "API-067" -> { assertEquals(390000, b.path("amount").asLong()); assertFalse(b.path("payload").asText().isBlank()); assertFalse(b.has("warning"), "RT-QRREAL: no simulation warning"); }
             case "API-071" -> { assertEquals(1, b.size()); assertEquals(2800000, b.get(0).path("total").asLong()); assertEquals(2, b.get(0).path("items").size()); }
             case "API-078" -> { assertEquals(0, b.at("/assessment/amountVnd").asLong(-1)); assertEquals("EARLY", b.at("/assessment/timing").asText()); assertTrue(b.has("version")); }
             case "API-080" -> { assertEquals(ownerFixture(c.who, "completed"), b.path("booking_id").asText()); assertEquals(5, b.path("rating").asInt()); }
@@ -1069,7 +1069,7 @@ class EndpointAuthorizationMatrixTest {
                 case "API-045" -> "Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.";
                 case "API-049" -> "Gợi ý xe chưa được bật.";
                 case "API-050", "TS8-TRIP" -> "Tính năng xem tuyến chưa được bật.";
-                case "API-069" -> "Phương thức QR DEMO không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
+                case "API-069" -> "Phương thức chuyển khoản QR không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
                 case "API-023", "API-025" -> "VNPAY Sandbox chưa được cấu hình. Chưa phát sinh thanh toán.";
                 default -> null;
             };

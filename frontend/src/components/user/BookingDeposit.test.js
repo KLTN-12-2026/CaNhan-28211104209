@@ -310,24 +310,24 @@ test('G5-F01 pickup Staff can record late money on an expired QR booking, with a
   const approved = { ...baseBooking, deposit: { ...baseBooking.deposit, method: 'DEMO_QR_MANUAL', approvedAt: '2026-10-24T03:00:00Z', paymentDueAt: '2026-10-24T03:30:00Z', reviewDueAt: '2026-10-24T04:00:00Z' }, qrReconciliation: { stage: 'EXPIRED', urgency: 'EXPIRED', receivedAmount: 0, appliedAmount: 0, timingIssues: [] } };
   const render = (status, role = 'STAFF', assignedPickup = true, booking = approved) => renderToStaticMarkup(React.createElement(Deposit, { booking: { ...booking, status }, role, assignedPickup, reload() {} }));
   const expired = render('EXPIRED');
-  assert.match(expired, /aria-label="Ghi nhận cọc QR DEMO"/);
+  assert.match(expired, /aria-label="Ghi nhận cọc chuyển khoản"/);
   assert.match(expired, /Đơn đã hết hạn giữ chỗ\. Chỉ ghi nhận khoản tiền đến muộn đã thực nhận: khoản này không xác nhận đơn, không giành lại lịch và được đưa vào hoàn theo chính sách\./);
   const pending = render('PENDING');
-  assert.match(pending, /aria-label="Ghi nhận cọc QR DEMO"/);
+  assert.match(pending, /aria-label="Ghi nhận cọc chuyển khoản"/);
   assert.doesNotMatch(pending, /Cảnh báo đơn hết hạn/);
-  for (const status of ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'RETURNED']) assert.doesNotMatch(render(status), /Ghi nhận cọc QR DEMO/, status);
+  for (const status of ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'RETURNED']) assert.doesNotMatch(render(status), /Ghi nhận cọc chuyển khoản/, status);
   // D3: đơn đã hủy/từ chối có form với cảnh báo phân xử theo thời điểm chuyển; không dùng cảnh báo hết hạn.
   for (const status of ['CANCELLED', 'REJECTED']) {
     const closedHtml = render(status);
-    assert.match(closedHtml, /aria-label="Ghi nhận cọc QR DEMO"/, status);
+    assert.match(closedHtml, /aria-label="Ghi nhận cọc chuyển khoản"/, status);
     assert.match(closedHtml, /Khoản chuyển trước thời điểm hủy\/từ chối được xử lý theo chính sách hủy của đơn.*Khoản chuyển từ thời điểm đó trở đi được hoàn toàn bộ/, status);
     assert.doesNotMatch(closedHtml, /Cảnh báo đơn hết hạn/, status);
-    for (const [role, assigned] of [['STAFF', false], ['ADMIN', true], ['USER', true]]) assert.doesNotMatch(render(status, role, assigned), /Ghi nhận cọc QR DEMO/, `${status} ${role}/${assigned}`);
+    for (const [role, assigned] of [['STAFF', false], ['ADMIN', true], ['USER', true]]) assert.doesNotMatch(render(status, role, assigned), /Ghi nhận cọc chuyển khoản/, `${status} ${role}/${assigned}`);
   }
   assert.doesNotMatch(expired, /Cảnh báo đơn đã hủy/);
-  for (const [role, assigned] of [['STAFF', false], ['ADMIN', true], ['USER', true]]) assert.doesNotMatch(render('EXPIRED', role, assigned), /Ghi nhận cọc QR DEMO/, `${role}/${assigned}`);
+  for (const [role, assigned] of [['STAFF', false], ['ADMIN', true], ['USER', true]]) assert.doesNotMatch(render('EXPIRED', role, assigned), /Ghi nhận cọc chuyển khoản/, `${role}/${assigned}`);
   const notApproved = { ...approved, deposit: { ...approved.deposit, approvedAt: null } };
-  assert.doesNotMatch(render('EXPIRED', 'STAFF', true, notApproved), /Ghi nhận cọc QR DEMO/);
+  assert.doesNotMatch(render('EXPIRED', 'STAFF', true, notApproved), /Ghi nhận cọc chuyển khoản/);
   const vnpay = { ...approved, deposit: { ...approved.deposit, method: 'VNPAY_SANDBOX' } };
-  assert.doesNotMatch(render('EXPIRED', 'STAFF', true, vnpay), /Ghi nhận cọc QR DEMO/);
+  assert.doesNotMatch(render('EXPIRED', 'STAFF', true, vnpay), /Ghi nhận cọc chuyển khoản/);
 });

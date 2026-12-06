@@ -55,7 +55,7 @@ test("component lists total, deposit and remainder, and says the invoice is not 
   assert.match(html, /1\. Cọc giữ chỗ \(tính vào tiền thuê\) — Đã ghi nhận vào đơn/);
   assert.match(html, /2\. Phần còn lại — Thanh toán tại chi nhánh nhận trước khi nhận xe/);
   assert.match(html, /910\.000/);
-  assert.match(html, /không thu tiền thật/);
+  assert.doesNotMatch(html, /không thu tiền thật|thử nghiệm/);
   assert.match(html, /Hóa đơn phát hành khi hoàn tất không chứng minh đã thanh toán/);
   assert.equal(renderToStaticMarkup(h(Schedule, { booking: { ...base, status: "CANCELLED" } })), "");
 });

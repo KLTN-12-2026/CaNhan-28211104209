@@ -42,8 +42,12 @@ app:
   rental-balance-demo: ${RENTAL_BALANCE_DEMO:true}
   deposit-method: ${DEPOSIT_METHOD:VNPAY_SANDBOX}
   deposit-enabled: ${DEPOSIT_ENABLED:false}
-  # TS1-QRIMG: optional PNG/JPEG of a bank QR shown for illustration on the DEMO deposit page (kept outside Git).
+  # TS1-QRIMG: optional PNG/JPEG of the bank QR shown on the QR deposit page (kept outside Git).
   deposit-qr-image: ${DEPOSIT_QR_IMAGE:}
+  # RT-QRREAL: receiving account printed in the transfer details (values kept outside Git; empty = "theo mã QR").
+  deposit-receiver-name: ${DEPOSIT_RECEIVER_NAME:}
+  deposit-receiver-bank: ${DEPOSIT_RECEIVER_BANK:}
+  deposit-receiver-account: ${DEPOSIT_RECEIVER_ACCOUNT:}
   vnpay-tmn-code: ${VNPAY_TMN_CODE:}
   vnpay-hash-secret: ${VNPAY_HASH_SECRET:}
   vnpay-return-url: ${VNPAY_RETURN_URL:http://localhost:5173/user/payment-return}

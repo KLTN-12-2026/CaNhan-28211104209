@@ -1,6 +1,6 @@
 # Cọc giữ chỗ — QR DEMO thủ công và VNPAY Sandbox
 
-Chỉ thử nghiệm, không thu tiền thật. Mặc định `DEPOSIT_ENABLED=false`. QR DEMO không cần merchant; VNPAY Sandbox cần merchant riêng. URL VNPAY cố định ở sandbox, không tự chuyển production.
+Cập nhật 03/12/2026: QR là kênh chuyển khoản thật; giao diện không còn nhãn DEMO/giả lập (xem mục QR bên dưới). VNPAY vẫn là Sandbox. Mặc định `DEPOSIT_ENABLED=false`. QR DEMO không cần merchant; VNPAY Sandbox cần merchant riêng. URL VNPAY cố định ở sandbox, không tự chuyển production.
 
 ## Quy tắc
 
@@ -35,9 +35,9 @@ Nguồn: [thanh toán](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay
 
 ## QR DEMO thủ công
 
-Cấu hình backend `DEPOSIT_METHOD=DEMO_QR_MANUAL`, `DEPOSIT_ENABLED=true` chỉ trong môi trường thử được phép. Mã QR cục bộ có payload `KDRIVE_DEMO|mã yêu cầu|số tiền`, không phải QR chuyển khoản ngân hàng. Bên nhận là dữ liệu giả lập chung; không chuyển tiền thật. Phương thức/giá/chính sách lưu theo đơn; đổi cấu hình không đổi đơn cũ.
+Cấu hình backend `DEPOSIT_METHOD=DEMO_QR_MANUAL`, `DEPOSIT_ENABLED=true` chỉ trong môi trường thử được phép. Khách thấy ảnh QR ngân hàng cấu hình qua `DEPOSIT_QR_IMAGE`; thiếu ảnh thì backend tự sinh mã QR có payload `KDRIVE_DEMO|mã yêu cầu|số tiền` (không phải QR ngân hàng). Thông tin tài khoản nhận lưu vào đơn lúc duyệt, lấy từ `DEPOSIT_RECEIVER_NAME`, `DEPOSIT_RECEIVER_BANK`, `DEPOSIT_RECEIVER_ACCOUNT` (không lưu trong Git); thiếu cả ba thì ghi "Tài khoản nhận: theo mã QR ở trên". Payload QR không còn trường `warning`. Phương thức/giá/chính sách lưu theo đơn; đổi cấu hình không đổi đơn cũ.
 
-Staff pickup duyệt hồ sơ → USER xem QR và báo đã chuyển → Staff đối chiếu đúng mã yêu cầu/bên nhận/số tiền/nguồn tiền giả lập, ghi từng khoản. Báo của USER không phải tiền đã nhận. Hạn đóng cọc là min(duyệt+30 phút, hạn giữ gốc). Báo lần đầu trước hạn cho thêm tối đa30 phút đối soát, vẫn cap hạn giữ gốc; báo/duyệt lặp không gia hạn. Khoản chuyển tại/sau hạn không áp dụng, kể cả còn thời gian đối soát.
+Staff pickup duyệt hồ sơ → USER xem QR và báo đã chuyển → Staff đối chiếu đúng mã yêu cầu/bên nhận/số tiền/tài khoản nguồn, ghi từng khoản. Báo của USER không phải tiền đã nhận. Hạn đóng cọc là min(duyệt+30 phút, hạn giữ gốc). Báo lần đầu trước hạn cho thêm tối đa30 phút đối soát, vẫn cap hạn giữ gốc; báo/duyệt lặp không gia hạn. Khoản chuyển tại/sau hạn không áp dụng, kể cả còn thời gian đối soát.
 
 Cho cộng dồn khoản thiếu; backend áp dụng FIFO theo thời điểm chuyển/ID khi đủ, xác nhận đơn và phát hành đúng một hợp đồng. Lưu khoản nhận bền trước bước này. Lỗi hợp đồng/hạ tầng để lại khoản cần đối soát; GPLX/lịch không còn hợp lệ hoặc quá hạn không giành lại lịch, tạo hoàn phần không áp dụng. Tiền dư và khoản thiếu khi hết giữ lịch được đưa vào hoàn. Tham chiếu giao dịch và khóa yêu cầu chống ghi trùng; không sửa/xóa khoản đã ghi nhận qua thao tác thường.
 

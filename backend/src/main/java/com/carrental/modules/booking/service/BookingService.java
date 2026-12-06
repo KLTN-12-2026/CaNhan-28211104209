@@ -24,6 +24,10 @@ public class BookingService {
     private final BranchService branches;
     @org.springframework.beans.factory.annotation.Value("${app.deposit-enabled:false}") private boolean depositEnabled;
     @org.springframework.beans.factory.annotation.Value("${app.deposit-method:VNPAY_SANDBOX}") private String depositMethod;
+    // RT-QRREAL (03/12/2026): the account the QR deposit is paid to, from configuration only (values stay outside Git).
+    @org.springframework.beans.factory.annotation.Value("${app.deposit-receiver-name:}") private String receiverName;
+    @org.springframework.beans.factory.annotation.Value("${app.deposit-receiver-bank:}") private String receiverBank;
+    @org.springframework.beans.factory.annotation.Value("${app.deposit-receiver-account:}") private String receiverAccount;
     @org.springframework.beans.factory.annotation.Value("${app.return-policy-enabled:false}") private boolean returnPolicyEnabled;
     @org.springframework.beans.factory.annotation.Value("${app.rental-balance-enabled:false}") private boolean rentalBalanceEnabled;
     @org.springframework.beans.factory.annotation.Autowired private RentalBalanceService rentalBalances;
@@ -763,16 +767,26 @@ public class BookingService {
     }
 
     private String buildReceiverSnapshot(Booking b) {
-        return """
-            Mô phỏng — Không chuyển tiền thật
-            Mã yêu cầu: %s
-            Số tiền: %d VND
-            Chi nhánh nhận: %s
-            Tên người nhận: KDrive Demo Receiver
-            Ngân hàng: DEMO BANK
-            Số tài khoản: 0000000000
-            Nội dung chuyển khoản: %s %s
-            """.formatted(requestCode(b.id), b.depositAmount, b.pickupName, requestCode(b.id), b.customerName).trim();
+        return receiverSnapshot(requestCode(b.id), b.depositAmount, b.pickupName, b.customerName, receiverName, receiverBank, receiverAccount);
+    }
+
+    /**
+     * RT-QRREAL: transfer details saved on the booking when the deposit is approved. The receiving account comes from
+     * configuration; without one, the customer is pointed to the QR picture instead of a made-up account.
+     */
+    static String receiverSnapshot(String code, long amount, String branch, String customer, String name, String bank, String account) {
+        var lines = new ArrayList<>(List.of("Mã yêu cầu: " + code, "Số tiền: " + amount + " VND", "Chi nhánh nhận: " + branch));
+        String n = configured(name), k = configured(bank), a = configured(account);
+        if (n == null && k == null && a == null) lines.add("Tài khoản nhận: theo mã QR ở trên");
+        if (n != null) lines.add("Tên người nhận: " + n);
+        if (k != null) lines.add("Ngân hàng: " + k);
+        if (a != null) lines.add("Số tài khoản: " + a);
+        lines.add("Nội dung chuyển khoản: " + code + " " + customer);
+        return String.join("\n", lines);
+    }
+
+    private static String configured(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -833,7 +847,7 @@ public class BookingService {
         b.depositTxnRef = ref;
         b.status = "CONFIRMED";
         repo.flush();
-        history(b, "PENDING", null, "Staff xác minh đủ cọc QR DEMO");
+        history(b, "PENDING", null, "Staff xác minh đủ cọc chuyển khoản QR");
         return view(b);
     }
 

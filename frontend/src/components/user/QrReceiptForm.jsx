@@ -53,16 +53,16 @@ export default function QrReceiptForm({ booking, onRefresh, onRecorded, late = f
       operation.acknowledged = true;
       setPhase('recorded'); setCanRetry(false);
       if (order.status !== 'fulfilled') {
-        setNotice('Đã tìm thấy khoản DEMO đã nhận, nhưng chưa tải lại được đơn. Không ghi nhận lại khoản này.');
+        setNotice('Đã tìm thấy khoản chuyển đã nhận, nhưng chưa tải lại được đơn. Không ghi nhận lại khoản này.');
         return;
       }
       const updated = order.value.data.booking || order.value.data;
-      const recordedText = `Đã ghi nhận khoản DEMO ${money(receipt.amount)} · Tham chiếu ${receipt.providerTransaction}. ${updated.status === 'CONFIRMED' ? 'Đơn đã xác nhận.' : ['EXPIRED', 'CANCELLED', 'REJECTED', 'RETURNED', 'COMPLETED'].includes(updated.status) ? 'Đơn đã hết hạn hoặc kết thúc; không yêu cầu khách đóng thêm. Kiểm tra chi tiết đối soát.' : 'Khoản nhận đã được tìm thấy; kiểm tra tình trạng đối soát và điều kiện đơn. Không ghi nhận lại khoản này.'}`;
+      const recordedText = `Đã ghi nhận khoản chuyển ${money(receipt.amount)} · Tham chiếu ${receipt.providerTransaction}. ${updated.status === 'CONFIRMED' ? 'Đơn đã xác nhận.' : ['EXPIRED', 'CANCELLED', 'REJECTED', 'RETURNED', 'COMPLETED'].includes(updated.status) ? 'Đơn đã hết hạn hoặc kết thúc; không yêu cầu khách đóng thêm. Kiểm tra chi tiết đối soát.' : 'Khoản nhận đã được tìm thấy; kiểm tra tình trạng đối soát và điều kiện đơn. Không ghi nhận lại khoản này.'}`;
       setNotice(recordedText);
       // TS1-RECEIPTOK: đơn đủ cọc chuyển CONFIRMED và form bị ẩn; báo lên khung cọc để thông báo không mất theo form.
       try { onRecorded?.(recordedText); } catch { /* chỉ là thông báo */ }
       pending.current = null; setForm(emptyForm()); setVerified(false); setCandidate(null); setPhase('idle');
-      try { onRefresh(); } catch { setNotice('Khoản DEMO đã được ghi nhận. Cần tải lại đơn; không nhập lại khoản này.'); }
+      try { onRefresh(); } catch { setNotice('Khoản chuyển đã được ghi nhận. Cần tải lại đơn; không nhập lại khoản này.'); }
       return;
     }
     if (payments.some(p => p.idempotencyKey === operation.payload.idempotencyKey || p.providerTransaction === operation.payload.transactionRef)) {
@@ -116,9 +116,9 @@ export default function QrReceiptForm({ booking, onRefresh, onRecorded, late = f
     try { await readBack(pending.current); } finally { locked.current = false; }
   }
 
-  return <section className="mt-4 space-y-3 border-t pt-3" aria-label="Ghi nhận cọc QR DEMO">
+  return <section className="mt-4 space-y-3 border-t pt-3" aria-label="Ghi nhận cọc chuyển khoản">
     <h3 className="font-medium">Xác minh khoản cọc (Staff chi nhánh nhận)</h3>
-    <p className="text-sm">Chỉ ghi nhận khoản DEMO đã đối chiếu. Không chuyển tiền thật.</p>
+    <p className="text-sm">Chỉ ghi nhận khoản chuyển đã đối chiếu với sao kê tài khoản nhận.</p>
     {late && <p className="text-sm font-medium text-amber-700" role="note" aria-label="Cảnh báo đơn hết hạn">{lateWarning}</p>}
     {closed && <p className="text-sm font-medium text-amber-700" role="note" aria-label="Cảnh báo đơn đã hủy">{closedWarning}</p>}
     <fieldset disabled={phase !== 'idle'} className="space-y-3">
@@ -129,20 +129,20 @@ export default function QrReceiptForm({ booking, onRefresh, onRecorded, late = f
       <label className="field"><span>Thời điểm chuyển (giờ VN)</span><input type="datetime-local" step="1" value={form.transferTime} onChange={e => edit('transferTime', e.target.value)} /></label>
       <button type="button" className="btn-secondary" onClick={() => edit('transferTime', vietnamNowInput())}>Điền thời điểm hiện tại (giờ Việt Nam)</button>
       <p className="text-sm text-muted">Đối chiếu thời điểm thực tế trên chứng từ và sửa lại nếu cần; đây không phải thời điểm tự xác minh.</p>
-      <label className="field"><span>Tài khoản nguồn (giả lập)</span><input maxLength={100} value={form.sourceAccount} onChange={e => edit('sourceAccount', e.target.value)} /></label>
-      <label className="block"><input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)} /> Đã đối chiếu đúng đơn, nội dung, bên nhận DEMO và số tiền</label>
+      <label className="field"><span>Tài khoản nguồn</span><input maxLength={100} value={form.sourceAccount} onChange={e => edit('sourceAccount', e.target.value)} /></label>
+      <label className="block"><input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)} /> Đã đối chiếu đúng đơn, nội dung, bên nhận và số tiền</label>
       <button type="button" className="btn" onClick={confirm}>Xác minh và ghi nhận</button>
     </fieldset>
-    {phase === 'confirming' && <div role="dialog" aria-label="Xác nhận khoản DEMO" className="panel space-y-2">
-      <h4>Xác nhận ghi nhận khoản DEMO</h4>
-      <p className="text-sm font-medium text-amber-700">Chưa ghi nhận. Bấm “Xác nhận ghi nhận DEMO” bên dưới để hoàn tất.</p>
+    {phase === 'confirming' && <div role="dialog" aria-label="Xác nhận khoản chuyển" className="panel space-y-2">
+      <h4>Xác nhận ghi nhận khoản chuyển</h4>
+      <p className="text-sm font-medium text-amber-700">Chưa ghi nhận. Bấm “Xác nhận ghi nhận khoản cọc” bên dưới để hoàn tất.</p>
       <p>Đơn {booking.id.slice(0, 8)} · {booking.customerName} · {booking.vehicleName}</p>
       <p>Số tiền: {money(candidate.amountVnd)} · Tham chiếu: {candidate.transactionRef}</p>
       <p>Thời điểm chuyển (giờ Việt Nam): {candidate.transferTime && new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23' }).format(new Date(candidate.transferTime))}</p>
-      <p>Tài khoản nguồn giả lập: {candidate.sourceAccount} · Bên nhận DEMO theo yêu cầu cọc của đơn.</p>
+      <p>Tài khoản nguồn: {candidate.sourceAccount} · Bên nhận theo yêu cầu cọc của đơn.</p>
       {late && <p className="font-medium text-amber-700">{lateWarning}</p>}
       {closed && <p className="font-medium text-amber-700">{closedWarning}</p>}
-      <button className="btn" onClick={submitConfirmed}>Xác nhận ghi nhận DEMO</button>
+      <button className="btn" onClick={submitConfirmed}>Xác nhận ghi nhận khoản cọc</button>
       <button className="btn-secondary" onClick={() => { setCandidate(null); setPhase('idle'); }}>Quay lại chỉnh sửa</button>
     </div>}
     {phase === 'sending' && <p role="status">Đang ghi nhận… Không gửi lại yêu cầu.</p>}

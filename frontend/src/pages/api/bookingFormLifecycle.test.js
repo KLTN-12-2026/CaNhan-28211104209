@@ -173,7 +173,8 @@ test('quote renders backend deposit excluding fee and remaining without adding d
   await mount('&pickupBranchId=dn&returnBranchId=hn'); await getQuote();
   const preview = container.querySelector('[aria-label="Cọc giữ chỗ dự kiến"]');
   assert.ok(preview); assert.match(preview.textContent, /600.000/); assert.match(preview.textContent, /1.900.000/);
-  assert.match(preview.textContent, /Không chuyển tiền thật/);
+  assert.match(preview.textContent, /Đặt cọc bằng chuyển khoản QR sau khi hồ sơ được duyệt\./);
+  assert.doesNotMatch(preview.textContent, /Không chuyển tiền thật|QR DEMO|Mô phỏng/);
   assert.match(container.querySelector('[aria-label="Báo giá chuyến đi"]').textContent, /2.500.000/);
   assert.doesNotMatch(container.textContent, /Tiền cọc hoặc khoản chưa được cấu hình/);
   await mount('', c => c.url === '/bookings/quote' ? { ...quote, deposit: { required: true, amount: 600001, method: 'DEMO_QR_MANUAL' } } : defaults(c));

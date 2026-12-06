@@ -71,7 +71,7 @@ POST /api/v1/bookings/{id}/return-settlements nhận kind, amountVnd (VND nguyê
 
 returnSettlement trên đơn gồm originalAmount, receivedAmount, waivedAmount, outstandingAmount, status, demo, entries. Gốc = khoản trả muộn + phạt khác đã duyệt; khoản chờ duyệt/từ chối không cộng gốc. Số dư = gốc - thu hợp lệ - miễn hợp lệ; bản bị đảo không tính. Trạng thái UNPAID/PARTIAL/PAID/WAIVED/SETTLED/NOT_DUE phân biệt miễn và thu. returnAssessment.collectionStatus là kết quả ban đầu khi nhận xe; số dư/trạng thái hiện tại lấy returnSettlement. Khi số dư 0 và không còn phạt khác chờ duyệt, Staff được hoàn tất riêng; Admin không có quyền này. Chỉ khoản vượt hạn đã xử lý, không xác nhận phần tiền thuê còn lại.
 
-RETURN_SETTLEMENT_DEMO mặc định true: nhật ký và giao diện gắn nhãn mô phỏng; QA không chuyển tiền thật. Chế độ lưu trên từng bản ghi, không trộn chế độ trong một đơn. Không bật chính sách hoặc chế độ thu thật trên môi trường sử dụng khi chưa có nghiệm thu vận hành đầy đủ.
+RETURN_SETTLEMENT_DEMO mặc định true: cờ lưu trên bản ghi; từ 03/12/2026 giao diện không còn gắn nhãn mô phỏng. Chế độ lưu trên từng bản ghi, không trộn chế độ trong một đơn. Không bật chính sách hoặc chế độ thu thật trên môi trường sử dụng khi chưa có nghiệm thu vận hành đầy đủ.
 
 Hóa đơn mới lưu snapshot assessment và settlement; tổng = tiền gốc + vượt hạn gốc - miễn/giảm. Invoice item lưu số ròng không âm để giữ ràng buộc schema cũ; khối giải thích riêng hiển thị khoản gốc, thu, miễn và còn thiếu. Hóa đơn không chứng minh toàn bộ tiền thuê đã thanh toán. Sau COMPLETED không ghi/đảo mới; retry cùng thao tác đã có chỉ đọc lại.
 

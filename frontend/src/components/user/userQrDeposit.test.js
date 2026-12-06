@@ -16,7 +16,7 @@ const deposit = (extra = {}) => ({
 });
 const summary = (stage, extra = {}) => ({ stage, urgency: 'NORMAL', receivedAmount: 0, appliedAmount: 0, eligibleAmount: 0, shortfallAmount: 600000, reviewDueAt: '2026-10-24T04:00:00Z', processingIssue: 'NONE', timingIssues: [], checkedAt: '2026-10-24T03:05:00Z', ...extra });
 const makeBooking = (id = 'booking-a', stage = 'AWAITING_TRANSFER', depositExtra = {}) => ({ id, status: 'PENDING', total: 2500000, version: 3, pickupBranchId: 'dn', deposit: deposit(depositExtra), qrReconciliation: summary(stage) });
-const payload = id => ({ payload: `KDRIVE_DEMO|REQ-${id}|600000`, requestCode: `REQ-${id}`, amount: 600000, receiverSnapshot: 'KDRIVE DEMO · 000-DEMO', paymentDueAt: '2026-10-24T03:30:00Z', reviewDueAt: '2026-10-24T04:00:00Z', originalHoldUntil: '2026-10-24T05:00:00Z', warning: 'Mô phỏng — Không chuyển tiền thật' });
+const payload = id => ({ payload: `KDRIVE_DEMO|REQ-${id}|600000`, requestCode: `REQ-${id}`, amount: 600000, receiverSnapshot: 'Tài khoản nhận: theo mã QR ở trên', paymentDueAt: '2026-10-24T03:30:00Z', reviewDueAt: '2026-10-24T04:00:00Z', originalHoldUntil: '2026-10-24T05:00:00Z' });
 
 function httpError(status, message = 'Lỗi thử nghiệm') { const e = Error('fixture error'); if (status) e.response = { status, data: { message } }; return e; }
 const idOf = url => decodeURIComponent(url.split('/')[2]);
@@ -86,13 +86,14 @@ const button = name => [...container.querySelectorAll('button')].find(e => e.tex
 async function click(name) { const b = button(name); assert.ok(b, `missing button ${name}`); await act(async () => b.click()); await settle(); }
 const qrRequests = () => requests.filter(r => /\/deposit\/qr(-payload)?$/.test(r.url));
 
-test('G3.2 QR block shows amount, request code, VN deadline, DEMO warning and next step; image uses authenticated blob', async () => {
+test('G3.2 QR block shows amount, request code, VN deadline, transfer instruction (no demo wording) and next step; image uses authenticated blob', async () => {
   await mount();
   await click('Hiển thị mã QR cọc');
-  const qr = container.querySelector('[aria-label="Mã QR cọc DEMO"]');
+  const qr = container.querySelector('[aria-label="Mã QR cọc"]');
   assert.ok(qr, 'QR block rendered');
   const t = qr.textContent.replaceAll(' ', ' ');
-  assert.match(t, /Mã QR DEMO — không chuyển tiền thật/);
+  assert.match(t, /Quét mã QR để chuyển khoản cọc/);
+  assert.doesNotMatch(t, /DEMO|giả lập|minh họa|Mô phỏng|không chuyển tiền thật/i);
   assert.match(t, /Số tiền cọc600\.000 ₫/);
   assert.match(t, /Nội dung chuyển khoản \(mã yêu cầu\)REQ-booking-a/);
   assert.match(t, /Hạn đóng cọc \(giờ Việt Nam\)10:30 24\/10\/2026/);
@@ -105,20 +106,21 @@ test('G3.2 QR block shows amount, request code, VN deadline, DEMO warning and ne
   assert.doesNotMatch(image.url, /token|Bearer/i);
   assert.ok(button('Gửi báo đã chuyển khoản'));
   await click('Ẩn mã QR');
-  assert.ok(!container.querySelector('[aria-label="Mã QR cọc DEMO"]'));
+  assert.ok(!container.querySelector('[aria-label="Mã QR cọc"]'));
 });
 
-test('TS1-QRIMG an illustrative bank QR keeps the DEMO warning, amount and transfer content and says it is an illustration', async () => {
+test('TS1-QRIMG the configured bank QR keeps amount and transfer content without demo or illustration wording (RT-QRREAL)', async () => {
   await mount(undefined, c => c.url.endsWith('/deposit/qr-payload') ? { ...payload('booking-a'), illustrativeQr: true } : defaultHandler(c));
   await click('Hiển thị mã QR cọc');
-  const qr = container.querySelector('[aria-label="Mã QR cọc DEMO"]');
+  const qr = container.querySelector('[aria-label="Mã QR cọc"]');
   const t = qr.textContent.replace(/\s/g, ' ');
-  assert.match(t, /Mã QR DEMO — không chuyển tiền thật/);
+  assert.match(t, /Quét mã QR để chuyển khoản cọc/);
+  assert.doesNotMatch(t, /DEMO|giả lập|minh họa|Mô phỏng|không chuyển tiền thật/i);
   assert.match(t, /Số tiền cọc600\.000 ₫/);
   assert.match(t, /Nội dung chuyển khoản \(mã yêu cầu\)REQ-booking-a/);
-  assert.match(t, /Ảnh QR tài khoản nhận chỉ để minh họa\. Bản demo không cần chuyển tiền/);
+  assert.match(t, /Mã QR tài khoản nhận của KDrive\. Khi chuyển khoản, ghi đúng số tiền và nội dung chuyển khoản của đơn\./);
   const img = qr.querySelector('img');
-  assert.equal(img.getAttribute('alt'), 'Mã QR tài khoản nhận (minh họa)');
+  assert.equal(img.getAttribute('alt'), 'Mã QR tài khoản nhận');
   assert.equal(img.getAttribute('src'), 'blob:fixture-1');
   assert.equal(qr.querySelectorAll('img').length, 1);
   assert.ok(button('Gửi báo đã chuyển khoản'));
@@ -128,8 +130,8 @@ test('TS1-QRIMG without an illustration the generated DEMO QR keeps its alt text
   for (const flag of [false, undefined]) {
     await mount(undefined, c => c.url.endsWith('/deposit/qr-payload') ? { ...payload('booking-a'), illustrativeQr: flag } : defaultHandler(c));
     await click('Hiển thị mã QR cọc');
-    const qr = container.querySelector('[aria-label="Mã QR cọc DEMO"]');
-    assert.equal(qr.querySelector('img').getAttribute('alt'), 'Mã QR cọc giả lập', String(flag));
+    const qr = container.querySelector('[aria-label="Mã QR cọc"]');
+    assert.equal(qr.querySelector('img').getAttribute('alt'), 'Mã QR cọc', String(flag));
     assert.doesNotMatch(qr.textContent, /minh họa/, String(flag));
   }
 });
@@ -144,7 +146,7 @@ test('G3.2 loading locks the QR button and repeated clicks send no extra GET', a
   assert.equal(qrRequests().length, 1);
   gate.resolve(); await settle();
   assert.equal(qrRequests().length, 2);
-  assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"]'));
+  assert.ok(container.querySelector('[aria-label="Mã QR cọc"]'));
 });
 
 test('G3.2 payload or image failure shows a neutral retry without stale QR, and retry succeeds', async () => {
@@ -157,7 +159,7 @@ test('G3.2 payload or image failure shows a neutral retry without stale QR, and 
     assert.ok(!container.querySelector('img'));
     fail = false;
     await click('Thử tải lại mã QR');
-    assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"]'), failing);
+    assert.ok(container.querySelector('[aria-label="Mã QR cọc"]'), failing);
     assert.doesNotMatch(text(), /Không tải được mã QR/);
   }
   await mount(undefined, c => { if (c.url.endsWith('/deposit/qr-payload')) throw Object.assign(Error('x'), { response: { status: 403, data: { message: 'internal detail' } } }); return defaultHandler(c); });
@@ -173,7 +175,7 @@ test('G3.2 invalid or mismatched payload never renders a QR or fetches the image
   for (const bad of [{}, { ...payload('booking-a'), requestCode: '' }, { ...payload('booking-a'), amount: '600000' }, { ...payload('booking-a'), amount: 590000 }]) {
     await mount(undefined, c => c.url.endsWith('/deposit/qr-payload') ? bad : defaultHandler(c));
     await click('Hiển thị mã QR cọc');
-    assert.ok(!container.querySelector('[aria-label="Mã QR cọc DEMO"]'));
+    assert.ok(!container.querySelector('[aria-label="Mã QR cọc"]'));
     assert.equal(requests.filter(r => r.url.endsWith('/deposit/qr')).length, 0);
     assert.match(text(), bad.amount === 590000 ? /khác số cọc của đơn đang xem/ : /Dữ liệu mã QR không hợp lệ/);
   }
@@ -417,11 +419,11 @@ test('R02 QR opened before the ledger GET resolves stays open when the ledger ar
   });
   const section = container.querySelector('[aria-label="Tình trạng cọc của bạn"]');
   await click('Hiển thị mã QR cọc');
-  assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"]'), 'QR shown while ledger still pending');
+  assert.ok(container.querySelector('[aria-label="Mã QR cọc"]'), 'QR shown while ledger still pending');
   await act(async () => ledgerGate.resolve()); await settle();
   // Ledger mới đổi stage -> panel render lại; QR đã mở không bị mất, khu cọc không bị dựng lại.
   assert.match(text(), /Tình trạng cọc: Đã báo chuyển — chờ nhân viên đối chiếu/);
-  assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"] img'), 'QR still shown after ledger re-render');
+  assert.ok(container.querySelector('[aria-label="Mã QR cọc"] img'), 'QR still shown after ledger re-render');
   assert.ok(container.querySelector('[aria-label="Tình trạng cọc của bạn"]') === section, 'deposit section kept its identity');
   assert.equal(requests.filter(r => r.url.endsWith('/deposit/qr-payload')).length, 1);
   assert.equal(requests.filter(r => r.method === 'post').length, 0);
@@ -444,6 +446,6 @@ test('N-E1 nothing above the QR button changes when the ledger GET resolves, so 
     if (failLedger) assert.match(text(), /Thử|Tải lại/, 'ledger error still offers a reload');
     assert.equal(above(), pending, `content above the QR button changed after the ledger ${failLedger ? 'failed' : 'loaded'}`);
     await click('Hiển thị mã QR cọc');
-    assert.ok(container.querySelector('[aria-label="Mã QR cọc DEMO"] img'), 'QR opens after the ledger settled');
+    assert.ok(container.querySelector('[aria-label="Mã QR cọc"] img'), 'QR opens after the ledger settled');
   }
 });

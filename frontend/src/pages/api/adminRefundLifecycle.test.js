@@ -33,7 +33,7 @@ const field=name=>[...container.querySelectorAll('label')].find(e=>e.firstChild?
 async function change(name,value){await act(async()=>{const e=field(name);const proto=e.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:e.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,value);e.dispatchEvent(new dom.window.Event('input',{bubbles:true}));e.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});}
 async function click(name){await act(async()=>button(name).click());}
 async function approve(){await change('Số tiền hoàn (VND)','40000');await change('Lý do quyết định','Fixture approved');await click('Duyệt khoản hoàn');}
-async function completion(){await change('Tài khoản nhận hoàn','DEMO-SOURCE');await change('Tham chiếu hoàn','REFUND-REF');await click('Điền thời điểm hoàn hiện tại (giờ Việt Nam)');await act(async()=>container.querySelector('input[type="checkbox"]').click());await click('Xác nhận đã hoàn DEMO');}
+async function completion(){await change('Tài khoản nhận hoàn','DEMO-SOURCE');await change('Tham chiếu hoàn','REFUND-REF');await click('Điền thời điểm hoàn hiện tại (giờ Việt Nam)');await act(async()=>container.querySelector('input[type="checkbox"]').click());await click('Xác nhận đã hoàn tiền');}
 const posts=()=>requests.filter(r=>r.method==='post');
 const copy=value=>JSON.parse(JSON.stringify(value));
 
@@ -47,28 +47,28 @@ test('decision preview/cancel and synchronous double click guard; approved is no
   const pending=deferred();await mount(async c=>{if(c.method==='post'){await pending.promise;Object.assign(serverData.refunds[0],{...c.body,status:'APPROVED',version:1});return serverData.refunds[0];}return copy(serverData);});
   await approve();assert.match(container.querySelector('[role="dialog"]').textContent,/40.000/);assert.equal(document.activeElement,container.querySelector('[role="dialog"]'));await click('Quay lại chỉnh sửa');assert.equal(posts().length,0);assert.equal(field('Lý do quyết định').value,'Fixture approved');await click('Duyệt khoản hoàn');
   await act(async()=>{button('Xác nhận thao tác').click();button('Xác nhận thao tác')?.click();});assert.equal(posts().length,1);assert.equal(field('Lý do quyết định').matches(':disabled'),true);
-  await act(async()=>pending.resolve());assert.match(container.textContent,/Đã duyệt chưa có nghĩa/);assert.ok(button('Bắt đầu xử lý hoàn (QR DEMO)'));assert.equal(button('Xác nhận đã hoàn DEMO'),undefined);
+  await act(async()=>pending.resolve());assert.match(container.textContent,/Đã duyệt chưa có nghĩa/);assert.ok(button('Bắt đầu xử lý hoàn (chuyển khoản QR)'));assert.equal(button('Xác nhận đã hoàn tiền'),undefined);
 });
 test('process then verified completion uses separate review and server result',async()=>{
   await mount(c=>{if(c.method==='post'){const r=serverData.refunds[0];if(c.url.endsWith('/process-manual')){r.status='PROCESSING';r.version++;}else{r.status='SUCCEEDED';r.version++;r.providerTransaction=c.body.reference;const vn=new Date(new Date(c.body.transferTime).getTime()+7*3600000);r.requestDate=vn.toISOString().slice(0,19).replace(/\D/g,'');}return {};}return copy(serverData);},d=>{d.refunds[0].status='APPROVED';});
-  await click('Bắt đầu xử lý hoàn (QR DEMO)');await click('Xác nhận thao tác');assert.ok(button('Xác nhận đã hoàn DEMO'));assert.match(container.textContent,/Đang xử lý/);
-  await completion();assert.match(container.querySelector('[role="dialog"]').textContent,/DEMO-SOURCE.*REFUND-REF/);assert.equal(posts().length,1);await click('Xác nhận thao tác');assert.equal(posts().length,2);await change('Trạng thái hoàn','');assert.match(container.querySelector('[aria-label="Yêu cầu hoàn refund-1"]').textContent,/Đã hoàn/);assert.equal(button('Xác nhận đã hoàn DEMO'),undefined);
+  await click('Bắt đầu xử lý hoàn (chuyển khoản QR)');await click('Xác nhận thao tác');assert.ok(button('Xác nhận đã hoàn tiền'));assert.match(container.textContent,/Đang xử lý/);
+  await completion();assert.match(container.querySelector('[role="dialog"]').textContent,/DEMO-SOURCE.*REFUND-REF/);assert.equal(posts().length,1);await click('Xác nhận thao tác');assert.equal(posts().length,2);await change('Trạng thái hoàn','');assert.match(container.querySelector('[aria-label="Yêu cầu hoàn refund-1"]').textContent,/Đã hoàn/);assert.equal(button('Xác nhận đã hoàn tiền'),undefined);
 });
 test('wrong completion source is rejected locally without mutation',async()=>{
-  await mount(null,d=>{d.refunds[0].status='PROCESSING';});await completion();await click('Quay lại chỉnh sửa');await change('Tài khoản nhận hoàn','OTHER');await click('Xác nhận đã hoàn DEMO');assert.match(container.textContent,/Tài khoản nhận phải khớp/);assert.equal(posts().length,0);
+  await mount(null,d=>{d.refunds[0].status='PROCESSING';});await completion();await click('Quay lại chỉnh sửa');await change('Tài khoản nhận hoàn','OTHER');await click('Xác nhận đã hoàn tiền');assert.match(container.textContent,/Tài khoản nhận phải khớp/);assert.equal(posts().length,0);
 });
 test('POST accepted and failed GET stays locked; GET recovery never repeats mutation',async()=>{
   let readFail=false;await mount(c=>{if(c.method==='post'){Object.assign(serverData.refunds[0],{amount:c.body.amount,reason:c.body.reason,status:'APPROVED',version:1});readFail=true;return serverData.refunds[0];}if(readFail)throw failure();return copy(serverData);});
-  await approve();await click('Xác nhận thao tác');assert.match(container.textContent,/Máy chủ đã nhận thao tác nhưng chưa tải lại/);assert.equal(field('Lý do quyết định').matches(':disabled'),true);readFail=false;await click('Kiểm tra kết quả thao tác');assert.equal(posts().length,1);assert.ok(button('Bắt đầu xử lý hoàn (QR DEMO)'));
+  await approve();await click('Xác nhận thao tác');assert.match(container.textContent,/Máy chủ đã nhận thao tác nhưng chưa tải lại/);assert.equal(field('Lý do quyết định').matches(':disabled'),true);readFail=false;await click('Kiểm tra kết quả thao tác');assert.equal(posts().length,1);assert.ok(button('Bắt đầu xử lý hoàn (chuyển khoản QR)'));
 });
 test('timeout after store is recovered by matching refund, without a second POST',async()=>{
-  await mount(c=>{if(c.method==='post'){Object.assign(serverData.refunds[0],{amount:c.body.amount,reason:c.body.reason,status:'APPROVED',version:1});throw failure();}return copy(serverData);});await approve();await click('Xác nhận thao tác');assert.equal(posts().length,1);assert.ok(button('Bắt đầu xử lý hoàn (QR DEMO)'));
+  await mount(c=>{if(c.method==='post'){Object.assign(serverData.refunds[0],{amount:c.body.amount,reason:c.body.reason,status:'APPROVED',version:1});throw failure();}return copy(serverData);});await approve();await click('Xác nhận thao tác');assert.equal(posts().length,1);assert.ok(button('Bắt đầu xử lý hoàn (chuyển khoản QR)'));
 });
 test('timeout before store freezes action; repeated result checks are GET only',async()=>{
   await mount(c=>{if(c.method==='post')throw failure();return copy(serverData);});await approve();await click('Xác nhận thao tác');assert.match(container.textContent,/không thấy kết quả chưa chứng minh/);await click('Kiểm tra kết quả thao tác');assert.equal(posts().length,1);assert.equal(field('Lý do quyết định').matches(':disabled'),true);
 });
 for(const status of [400,403,409])test(`HTTP ${status} is not a refund completion or an automatic retry`,async()=>{
-  await mount(c=>{if(c.method==='post')throw failure(status);return copy(serverData);});await approve();await click('Xác nhận thao tác');assert.equal(posts().length,1);assert.equal(field('Lý do quyết định').matches(':disabled'),status===409);assert.equal(button('Xác nhận đã hoàn DEMO'),undefined);
+  await mount(c=>{if(c.method==='post')throw failure(status);return copy(serverData);});await approve();await click('Xác nhận thao tác');assert.equal(posts().length,1);assert.equal(field('Lý do quyết định').matches(':disabled'),status===409);assert.equal(button('Xác nhận đã hoàn tiền'),undefined);
 });
 test('manual request uses server available amount and cannot be offered for old existing manual request',async()=>{
   await mount(c=>{if(c.method==='post'){serverData.refunds.push({...refund,id:'new',amount:c.body.amount,reason:c.body.reason});serverData.manualRefundPaymentIds=['pay-1'];return {id:'new'};}return copy(serverData);},d=>{d.refunds=[];d.manualRefundPaymentIds=[];d.refundableAmounts['pay-1']=30000;});
@@ -87,8 +87,8 @@ for(const stored of [false,true])test(`completion timeout with server store=${st
     return copy(serverData);
   },d=>{d.refunds[0].status='PROCESSING';});
   await completion();await click('Xác nhận thao tác');assert.equal(posts().length,1);
-  if(stored){await change('Trạng thái hoàn','');assert.match(container.querySelector('[aria-label="Yêu cầu hoàn refund-1"]').textContent,/Đã hoàn/);assert.equal(button('Xác nhận đã hoàn DEMO'),undefined);}
-  else {assert.equal(button('Xác nhận đã hoàn DEMO').matches(':disabled'),true);await click('Kiểm tra kết quả thao tác');assert.equal(posts().length,1);assert.match(container.querySelector('[aria-label="Yêu cầu hoàn refund-1"]').textContent,/Đang xử lý/);}
+  if(stored){await change('Trạng thái hoàn','');assert.match(container.querySelector('[aria-label="Yêu cầu hoàn refund-1"]').textContent,/Đã hoàn/);assert.equal(button('Xác nhận đã hoàn tiền'),undefined);}
+  else {assert.equal(button('Xác nhận đã hoàn tiền').matches(':disabled'),true);await click('Kiểm tra kết quả thao tác');assert.equal(posts().length,1);assert.match(container.querySelector('[aria-label="Yêu cầu hoàn refund-1"]').textContent,/Đang xử lý/);}
 });
 test('G4.2 payment history shows transfer/verification/source, applied share and linked refunds from the loaded list only',async()=>{
   await mount(null,d=>{
@@ -98,7 +98,7 @@ test('G4.2 payment history shows transfer/verification/source, applied share and
   const row=container.querySelector('[aria-label="Khoản nhận pay-1"]').textContent.replaceAll(' ',' ');
   assert.match(row,/Thời điểm chuyển: 25\/10\/2026, 09:50:00/);
   assert.match(row,/Xác minh: 25\/10\/2026, 10:05:00 · mã người xác minh staff-dn/);
-  assert.match(row,/Nguồn tiền \(giả lập\): DEMO-SOURCE/);
+  assert.match(row,/Nguồn tiền: DEMO-SOURCE/);
   assert.match(row,/Đã áp dụng 30\.000 ₫ \/ 100\.000 ₫ · Chưa áp dụng 70\.000 ₫ \(chưa đồng nghĩa được phép hoàn\)/);
   assert.match(container.querySelector('[aria-label="Hoàn liên quan pay-1"]').textContent.replaceAll(' ',' '),/3 yêu cầu · Đã hoàn 20\.000 ₫ · Chưa hoàn \(chờ\/xử lý\) 10\.000 ₫ · Không hoàn\/thất bại 1$/);
   assert.match(container.querySelector('[aria-label="Phạm vi danh sách đã tải"]').textContent,/Hiển thị 1 \/ 1 khoản nhận và 2 \/ 4 yêu cầu hoàn đã tải\. Đây không phải tổng toàn hệ thống\./);

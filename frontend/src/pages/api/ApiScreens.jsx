@@ -1280,7 +1280,7 @@ export function ApiNewBookingPage() {
                         <div className="flex justify-between gap-4"><dt>Còn lại sau khi đóng cọc</dt><dd>{money(Math.max(0, quote.total - quote.deposit.amount))}</dd></div>
                       </dl>
                       <p>Cọc được tính vào tiền thuê xe, không phải cọc bảo đảm hư hỏng. Chỉ đóng cọc sau khi nhân viên kiểm tra hồ sơ và mở yêu cầu thanh toán.</p>
-                      {quote.deposit.method === "DEMO_QR_MANUAL" ? <p className="booking-quote-warning">QR DEMO · Mô phỏng — Không chuyển tiền thật.</p> : <p>Thanh toán cọc qua VNPAY Sandbox · Chỉ thử nghiệm.</p>}
+                      {quote.deposit.method === "DEMO_QR_MANUAL" ? <p className="booking-quote-warning">Đặt cọc bằng chuyển khoản QR sau khi hồ sơ được duyệt.</p> : <p>Thanh toán cọc qua VNPAY Sandbox · Chỉ thử nghiệm.</p>}
                     </div>
                   ) : <p className="text-sm font-medium">Báo giá này không yêu cầu cọc giữ chỗ.</p>}
                   <p className="text-sm" data-testid="quote-remainder">{quoteRemainderSentence(quote, money)}</p>

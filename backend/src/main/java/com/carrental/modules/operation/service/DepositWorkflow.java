@@ -47,7 +47,7 @@ public class DepositWorkflow {
             var b = bookings.approveDeposit(staff, id, version);
             String eventKind = DepositPolicy.isDemoQrMethod(b.deposit().method()) ? "DEPOSIT_APPROVED_QR" : "DEPOSIT_APPROVED";
             String eventNote = DepositPolicy.isDemoQrMethod(b.deposit().method())
-                ? "Duyệt hồ sơ và tạo mã QR cọc giả lập"
+                ? "Duyệt hồ sơ và tạo mã QR cọc"
                 : "Duyệt hồ sơ và yêu cầu đóng cọc VNPAY";
             repo.event(id, null, eventKind, eventNote, staff.id(), clock.instant(), null);
             return b;
@@ -118,7 +118,7 @@ public class DepositWorkflow {
         var p = repo.payment(r.paymentId()).orElseThrow();
         var b = bookings.view(bookings.require(new Actor("system", "ADMIN", "workflow"), r.bookingId()));
         if (DepositPolicy.isDemoQrMethod(b.deposit().method())) {
-            throw DomainException.conflict("Khoản QR giả lập không đối soát qua VNPAY; Admin xử lý thủ công.");
+            throw DomainException.conflict("Khoản chuyển khoản QR không đối soát qua VNPAY; Admin xử lý thủ công.");
         }
         var result = gateway.queryRefund(p, r.amount(), r.requestDate(), clock.instant());
         tx.executeWithoutResult(s -> {
@@ -140,7 +140,7 @@ public class DepositWorkflow {
             var p = repo.lockPayment(r.paymentId());
             var b = bookings.view(bookings.require(new Actor("system", "ADMIN", "workflow"), r.bookingId()));
             if (DepositPolicy.isDemoQrMethod(b.deposit().method())) {
-                throw DomainException.conflict("Khoản QR giả lập không hoàn qua VNPAY; Admin xử lý thủ công.");
+                throw DomainException.conflict("Khoản chuyển khoản QR không hoàn qua VNPAY; Admin xử lý thủ công.");
             }
             if (!"APPROVED".equals(r.status())) throw DomainException.conflict("Chỉ gửi yêu cầu đã duyệt; không tự gửi lại giao dịch chưa rõ kết quả.");
             if (!"SUCCEEDED".equals(p.status()) || r.amount() <= 0 || r.amount() > p.amount() - repo.reserved(p.id(), r.id()))

@@ -70,8 +70,8 @@ async function type(view, label, value) {
 }
 async function fillAndConfirm(view) {
   for (const [label, value] of [['Mã tham chiếu giao dịch', 'DEMO-2320'], ['Số tiền thực nhận (VND)', '600000'],
-    ['Thời điểm chuyển (giờ VN)', '2026-10-24T10:15'], ['Tài khoản nguồn (giả lập)', 'DEMO-KHACH']]) await type(view, label, value);
-  await act(async () => view.querySelector('[aria-label="Ghi nhận cọc QR DEMO"] input[type="checkbox"]').click());
+    ['Thời điểm chuyển (giờ VN)', '2026-10-24T10:15'], ['Tài khoản nguồn', 'DEMO-KHACH']]) await type(view, label, value);
+  await act(async () => view.querySelector('[aria-label="Ghi nhận cọc chuyển khoản"] input[type="checkbox"]').click());
   await act(async () => buttonIn(view, 'Xác minh và ghi nhận').click());
 }
 
@@ -88,19 +88,19 @@ test('TS1-RECEIPTOK the first button only asks; the second records, and success 
   const view = await mount();
   await fillAndConfirm(view);
   assert.equal(requests.filter(r => r.method === 'post').length, 0, 'the first button does not record');
-  assert.match(view.querySelector('[role="dialog"]').textContent, /Chưa ghi nhận\. Bấm “Xác nhận ghi nhận DEMO” bên dưới để hoàn tất\./);
+  assert.match(view.querySelector('[role="dialog"]').textContent, /Chưa ghi nhận\. Bấm “Xác nhận ghi nhận khoản cọc” bên dưới để hoàn tất\./);
   assert.equal(view.querySelector('[aria-label="Kết quả ghi nhận cọc"]'), null);
 
-  await act(async () => buttonIn(view, 'Xác nhận ghi nhận DEMO').click());
+  await act(async () => buttonIn(view, 'Xác nhận ghi nhận khoản cọc').click());
   assert.equal(requests.filter(r => r.method === 'post').length, 1);
   assert.equal(payload.amountVnd, 600000);
-  assert.equal(view.querySelector('[aria-label="Ghi nhận cọc QR DEMO"]'), null, 'the confirmed order no longer shows the receipt form');
+  assert.equal(view.querySelector('[aria-label="Ghi nhận cọc chuyển khoản"]'), null, 'the confirmed order no longer shows the receipt form');
   const result = view.querySelector('[aria-label="Kết quả ghi nhận cọc"]');
   assert.ok(result, 'the success message stays on the deposit card');
   assert.equal(result.getAttribute('role'), 'status');
   const text = result.textContent.replace(/\s/g, ' ');
   assert.match(text, /Ghi nhận cọc thành công/);
-  assert.match(text, /Đã ghi nhận khoản DEMO 600\.000 ₫ · Tham chiếu DEMO-2320\. Đơn đã xác nhận\./);
+  assert.match(text, /Đã ghi nhận khoản chuyển 600\.000 ₫ · Tham chiếu DEMO-2320\. Đơn đã xác nhận\./);
 });
 
 // RT-FIX-RECEIPT (F1): the real order page shows a skeleton while it reloads, which unmounts the deposit card.
@@ -138,14 +138,14 @@ test('RT-FIX-RECEIPT success stays when the page unmounts the deposit card while
   handler = recordingHandler();
   const view = await mountReloading();
   await fillAndConfirm(view);
-  await act(async () => buttonIn(view, 'Xác nhận ghi nhận DEMO').click());
+  await act(async () => buttonIn(view, 'Xác nhận ghi nhận khoản cọc').click());
   await act(async () => { await new Promise(r => setTimeout(r, 20)); });
   assert.equal(requests.filter(r => r.method === 'post').length, 1);
   assert.equal(view.textContent.includes('Đang tải…'), false, 'the reload finished and the card was mounted again');
-  assert.equal(view.querySelector('[aria-label="Ghi nhận cọc QR DEMO"]'), null);
+  assert.equal(view.querySelector('[aria-label="Ghi nhận cọc chuyển khoản"]'), null);
   const result = view.querySelector('[aria-label="Kết quả ghi nhận cọc"]');
   assert.ok(result, 'the success message survives the remount');
-  assert.match(result.textContent.replace(/\s/g, ' '), /Ghi nhận cọc thành công.*Đã ghi nhận khoản DEMO 600\.000 ₫ · Tham chiếu DEMO-2320\. Đơn đã xác nhận\./);
+  assert.match(result.textContent.replace(/\s/g, ' '), /Ghi nhận cọc thành công.*Đã ghi nhận khoản chuyển 600\.000 ₫ · Tham chiếu DEMO-2320\. Đơn đã xác nhận\./);
 });
 
 test('RT-FIX-RECEIPT a message kept for another order is not shown', async () => {
@@ -154,7 +154,7 @@ test('RT-FIX-RECEIPT a message kept for another order is not shown', async () =>
   const container = document.createElement('div'); document.body.append(container);
   const root = createRoot(container); roots.push(root);
   await act(async () => root.render(h(Router, null, h(Deposit, { booking: confirmed, role: 'STAFF', assignedPickup: true, reload: () => {},
-    now: Date.parse('2026-10-24T03:20:00Z'), recorded: { bookingId: 'other-order', text: 'Đã ghi nhận khoản DEMO 1 ₫' }, onRecorded: () => {} }))));
+    now: Date.parse('2026-10-24T03:20:00Z'), recorded: { bookingId: 'other-order', text: 'Đã ghi nhận khoản chuyển 1 ₫' }, onRecorded: () => {} }))));
   assert.equal(container.querySelector('[aria-label="Kết quả ghi nhận cọc"]'), null);
   assert.doesNotMatch(container.textContent, /Ghi nhận cọc thành công/);
 });
@@ -168,10 +168,10 @@ test('TS1-RECEIPTOK a rejected receipt shows the reason and never a success mess
   };
   const view = await mount();
   await fillAndConfirm(view);
-  await act(async () => buttonIn(view, 'Xác nhận ghi nhận DEMO').click());
+  await act(async () => buttonIn(view, 'Xác nhận ghi nhận khoản cọc').click());
   assert.equal(requests.filter(r => r.method === 'post').length, 1);
   assert.match(view.textContent, /Thời điểm chuyển không hợp lệ\./);
-  assert.ok(view.querySelector('[aria-label="Ghi nhận cọc QR DEMO"]'), 'the form stays so Staff can correct it');
+  assert.ok(view.querySelector('[aria-label="Ghi nhận cọc chuyển khoản"]'), 'the form stays so Staff can correct it');
   assert.equal(view.querySelector('[aria-label="Kết quả ghi nhận cọc"]'), null);
   assert.doesNotMatch(view.textContent, /Ghi nhận cọc thành công|Đơn đã xác nhận/);
 });

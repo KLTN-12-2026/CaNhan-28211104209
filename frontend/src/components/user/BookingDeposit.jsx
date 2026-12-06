@@ -184,9 +184,9 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
 
   return <section className="panel mb-5">
     <h2 className="mb-3 text-lg font-semibold">
-      Cọc giữ chỗ {isQr ? '· QR giả lập (DEMO)' : isVnpay ? '· VNPAY Sandbox' : ''}
+      Cọc giữ chỗ {isQr ? '· Chuyển khoản QR' : isVnpay ? '· VNPAY Sandbox' : ''}
     </h2>
-    {isQr && <p className="text-amber-700 font-medium">Mô phỏng — Không chuyển tiền thật. Chỉ nhân viên đối soát thủ công.</p>}
+    {isQr && <p className="text-slate-700">Nhân viên chi nhánh nhận đối soát khoản chuyển khoản trước khi xác nhận đơn.</p>}
     <p>Cọc: <strong>{money(deposit?.amount)}</strong> · Còn lại: {money(booking.total - deposit?.amount)}</p>
     {userQrStatus ? <section className="mt-2" aria-label="Tình trạng cọc của bạn">
       <p className="font-medium" aria-live="polite">Tình trạng cọc: {userQrStatus.label}</p>
@@ -246,8 +246,8 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
         </button>
         {showQr && qrView.status === 'error' && <Notice error>{qrView.error} <button className="btn-secondary" onClick={loadQr}>Thử tải lại mã QR</button></Notice>}
         {showQr && qrData && (
-          <div className="space-y-3 border-t pt-3" aria-label="Mã QR cọc DEMO">
-            <p className="font-medium text-amber-700">Mã QR DEMO — không chuyển tiền thật. Chỉ dùng để thử quy trình đối soát.</p>
+          <div className="space-y-3 border-t pt-3" aria-label="Mã QR cọc">
+            <p className="font-medium">Quét mã QR để chuyển khoản cọc. Chuyển đúng số tiền và nội dung chuyển khoản trong thông tin tài khoản nhận.</p>
             <dl className="grid gap-2 text-sm sm:grid-cols-2">
               <div><dt className="text-slate-500">Số tiền cọc</dt><dd className="font-semibold">{money(qrData.amount)}</dd></div>
               <div><dt className="text-slate-500">Nội dung chuyển khoản (mã yêu cầu)</dt><dd className="font-semibold">{qrData.requestCode}</dd></div>
@@ -262,13 +262,13 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
             {copyText?.text ? <p className={copyText.failed ? 'text-sm text-red-700' : 'text-sm text-slate-600'} role="status">{copyText.text}</p> : null}
             {qrData.illustrativeQr ? (
               <figure className="space-y-1">
-                <img src={qrView.url} alt="Mã QR tài khoản nhận (minh họa)" style={{maxWidth: '260px'}} />
-                <figcaption className="text-xs text-slate-600">Ảnh QR tài khoản nhận chỉ để minh họa. Bản demo không cần chuyển tiền; khi chuyển thật, ghi đúng số tiền và nội dung chuyển khoản ở trên.</figcaption>
+                <img src={qrView.url} alt="Mã QR tài khoản nhận" style={{maxWidth: '260px'}} />
+                <figcaption className="text-xs text-slate-600">Mã QR tài khoản nhận của KDrive. Khi chuyển khoản, ghi đúng số tiền và nội dung chuyển khoản của đơn.</figcaption>
               </figure>
-            ) : <img src={qrView.url} alt="Mã QR cọc giả lập" style={{maxWidth: '200px'}} />}
+            ) : <img src={qrView.url} alt="Mã QR cọc" style={{maxWidth: '200px'}} />}
             {qrData.warning ? <p className="text-xs text-red-600"><strong>{qrData.warning}</strong></p> : null}
             <details className="text-sm">
-              <summary>Thông tin tài khoản nhận (giả lập)</summary>
+              <summary>Thông tin tài khoản nhận</summary>
               <pre className="mt-2 whitespace-pre-wrap bg-slate-50 p-3 rounded">{qrData.receiverSnapshot}</pre>
             </details>
             <hr />

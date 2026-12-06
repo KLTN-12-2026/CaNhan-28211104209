@@ -1,6 +1,6 @@
 # Ghi nhận phần tiền thuê còn lại trước bàn giao
 
-Chủ dự án duyệt ngày 12/11/2026. Chỉ mô phỏng: hệ thống không thu tiền thật; bản ghi là việc nhân viên xác nhận đã thu tại quầy. Hóa đơn vẫn không chứng minh đã thanh toán.
+Chủ dự án duyệt ngày 12/11/2026. Bản ghi là việc nhân viên xác nhận đã thu tại quầy; từ 03/12/2026 giao diện không còn khung "Mô phỏng — Không chuyển tiền thật" (cờ `demo` trong API giữ nguyên). Hóa đơn vẫn không chứng minh đã thanh toán.
 
 ## Quy tắc
 

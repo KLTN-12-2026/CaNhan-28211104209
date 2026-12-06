@@ -18,7 +18,7 @@ public final class ContractTerms {
     public static boolean acceptanceRequired(String termsVersion) {
         return VERSION.equals(termsVersion);
     }
-    public static final String NOTE = "Mẫu hợp đồng phục vụ đồ án, chưa được thẩm định pháp lý; thông tin bên cho thuê và số hotline là thông tin minh họa. Hệ thống đang ở chế độ thử nghiệm, không thu tiền thật.";
+    public static final String NOTE = "Mẫu hợp đồng phục vụ đồ án, chưa được thẩm định pháp lý; thông tin bên cho thuê và số hotline là thông tin minh họa.";
     public static final String LESSOR_NAME = "KDrive (dự án thử nghiệm, chưa đăng ký pháp nhân)";
 
     public record Facts(boolean depositRequired, long depositAmount, String depositPolicy, long remainingRent,
@@ -122,7 +122,7 @@ public final class ContractTerms {
             "Đơn không có tiền cọc: hủy đơn khi chưa thanh toán không phát sinh khoản hoàn.",
             paidRent,
             "Bên thuê tự hủy trên hệ thống khi còn ít nhất 24 giờ trước giờ nhận xe; sau mốc này, liên hệ chi nhánh nhận.",
-            "Khoản hoàn được ghi nhận trên hệ thống; trong chế độ thử nghiệm không chuyển tiền thật." } : new String[] {
+            "Khoản hoàn được chuyển trả cho bên thuê và ghi nhận trên hệ thống." } : new String[] {
             "Đơn không có tiền cọc: hủy đơn không phát sinh khoản hoàn.",
             "Bên thuê tự hủy trên hệ thống khi còn ít nhất 24 giờ trước giờ nhận xe; sau mốc này, liên hệ chi nhánh nhận." };
         var c = new ArrayList<String>(List.of(
@@ -135,7 +135,7 @@ public final class ContractTerms {
             c.add("Hủy dưới 24 giờ trước mốc nhận hoặc không đến nhận xe: quản trị viên quyết định mức hoàn 0–100%, có ghi lý do.");
         }
         if (f.rentalBalancePolicy()) c.add(paidRent);
-        c.add("Khoản hoàn được ghi nhận trên hệ thống; trong chế độ thử nghiệm không chuyển tiền thật.");
+        c.add("Khoản hoàn được chuyển trả cho bên thuê và ghi nhận trên hệ thống.");
         return c.toArray(String[]::new);
     }
 

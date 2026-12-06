@@ -12,7 +12,7 @@ import { customerNoteValue, validateCustomerNote, matchesPaymentSearch, refundDa
 
 const activeRefunds = new Set(['REQUESTED', 'APPROVED', 'PROCESSING', 'UNKNOWN', 'FAILED']);
 const knownRefundStatuses = new Set(['REQUESTED', 'APPROVED', 'PROCESSING', 'UNKNOWN', 'SUCCEEDED', 'FAILED', 'DECLINED']);
-const actionLabels = { create: 'Tạo yêu cầu hoàn', decide: 'Duyệt khoản hoàn', process: 'Bắt đầu xử lý hoàn', complete: 'Xác nhận đã hoàn DEMO', reconcile: 'Truy vấn kết quả' };
+const actionLabels = { create: 'Tạo yêu cầu hoàn', decide: 'Duyệt khoản hoàn', process: 'Bắt đầu xử lý hoàn', complete: 'Xác nhận đã hoàn tiền', reconcile: 'Truy vấn kết quả' };
 
 export function RefundRow({ item, run, busy, depositMethod = item.depositMethod, payment }) {
   const [amount, setAmount] = useState(String(item.amount)), [reason, setReason] = useState(''), [note, setNote] = useState('');
@@ -34,7 +34,7 @@ export function RefundRow({ item, run, busy, depositMethod = item.depositMethod,
     <p><strong>{refundLabels[item.status] || 'Cần kiểm tra'}</strong> · {money(item.amount)} · {item.reason}</p>
     <p className="text-sm">{item.customerNote ? <>Thông báo cho khách: {item.customerNote}</> : 'Chưa có thông báo cho khách — khách chỉ thấy giải thích theo loại và trạng thái hoàn.'}</p>
     <p>Nguyên nhân: {userRefundKind(item.kind)} ({item.kind || '—'})</p>
-    <p>{isQr ? 'QR DEMO · Không chuyển tiền thật' : 'VNPAY Sandbox'} · Tạo lúc {refundDate(item.createdAt)}</p>
+    <p>{isQr ? 'Chuyển khoản QR' : 'VNPAY Sandbox'} · Tạo lúc {refundDate(item.createdAt)}</p>
     {item.status === 'SUCCEEDED' && <p>Đã hoàn — kết quả đã xác minh với tham chiếu {item.providerTransaction || '—'}.</p>}
     {item.status === 'FAILED' && <p>Hoàn thất bại — chưa hoàn tiền. Kiểm tra chứng từ và lịch sử đơn; không tự gửi lại hoặc tạo yêu cầu thay thế.</p>}
     {item.status === 'DECLINED' && <p>Quyết định không hoàn khoản này; xem lý do quyết định ở trên.</p>}
@@ -42,7 +42,7 @@ export function RefundRow({ item, run, busy, depositMethod = item.depositMethod,
     <details><summary>Thông tin đối soát</summary><dl className="mt-2 space-y-2 break-all">
       <div><dt>Mã yêu cầu hoàn</dt><dd>{item.id}</dd></div>
       <div><dt>Tham chiếu thanh toán</dt><dd>{payment?.providerTransaction || item.paymentId}</dd></div>
-      <div><dt>{isQr ? 'Tham chiếu hoàn DEMO' : 'Tham chiếu VNPAY'}</dt><dd>{item.providerTransaction || 'Chưa có kết quả xác minh'}</dd></div>
+      <div><dt>{isQr ? 'Tham chiếu hoàn tiền' : 'Tham chiếu VNPAY'}</dt><dd>{item.providerTransaction || 'Chưa có kết quả xác minh'}</dd></div>
       <div><dt>Người duyệt (mã tài khoản)</dt><dd>{item.approvedBy || (item.status === 'REQUESTED' ? 'Chưa quyết định' : 'Theo chính sách tự động')}</dd></div>
       <div><dt>Thời điểm duyệt</dt><dd>{refundDate(item.approvedAt)}</dd></div>
     </dl></details>
@@ -59,18 +59,18 @@ export function RefundRow({ item, run, busy, depositMethod = item.depositMethod,
       </form>}
       {item.status === 'APPROVED' && <>
         <p>Đã duyệt chưa có nghĩa đã hoàn tiền.</p>
-        <button className="btn-secondary" onClick={() => run(`/admin/refunds/${item.id}/${isQr ? 'process-manual' : 'process'}`, {}, { type: 'process', item })}>{isQr ? 'Bắt đầu xử lý hoàn (QR DEMO)' : 'Gửi hoàn VNPAY Sandbox'}</button>
+        <button className="btn-secondary" onClick={() => run(`/admin/refunds/${item.id}/${isQr ? 'process-manual' : 'process'}`, {}, { type: 'process', item })}>{isQr ? 'Bắt đầu xử lý hoàn (chuyển khoản QR)' : 'Gửi hoàn VNPAY Sandbox'}</button>
       </>}
       {['PROCESSING', 'UNKNOWN'].includes(item.status) && <p>Cần kiểm tra kết quả. Không gửi lại yêu cầu hoàn khi chưa rõ kết quả.</p>}
       {['PROCESSING', 'UNKNOWN'].includes(item.status) && !isQr && <button className="btn-secondary" onClick={() => run(`/admin/refunds/${item.id}/reconcile`, {}, { type: 'reconcile-refund', item })}>Truy vấn kết quả hoàn</button>}
       {isQr && item.status === 'PROCESSING' && <form className="space-y-2" onSubmit={complete}>
-        <p>Chỉ ghi nhận kết quả hoàn DEMO đã đối chiếu. Nguồn tiền gốc: <strong>{payment?.sourceAccount || 'Chưa tải được — cần tải lại'}</strong>.</p>
+        <p>Chỉ ghi nhận kết quả hoàn đã đối chiếu. Nguồn tiền gốc: <strong>{payment?.sourceAccount || 'Chưa tải được — cần tải lại'}</strong>.</p>
         <label className="field">Tài khoản nhận hoàn<input required maxLength={100} value={form.recipientAccount} onChange={e => setForm({ ...form, recipientAccount: e.target.value })} /></label>
         <label className="field">Tham chiếu hoàn<input required maxLength={30} value={form.reference} onChange={e => setForm({ ...form, reference: e.target.value })} /></label>
         <label className="field">Thời điểm hoàn (giờ Việt Nam)<input required type="datetime-local" step="1" value={form.transferTime} onChange={e => setForm({ ...form, transferTime: e.target.value })} /></label>
         <button className="btn-secondary" type="button" onClick={() => setForm({ ...form, transferTime: vietnamNowInput() })}>Điền thời điểm hoàn hiện tại (giờ Việt Nam)</button>
-        <label className="block"><input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)} /> Đã đối chiếu tài khoản, số tiền và chứng từ hoàn DEMO</label>
-        <button className="btn" type="submit" disabled={!payment}>Xác nhận đã hoàn DEMO</button>
+        <label className="block"><input type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)} /> Đã đối chiếu tài khoản, số tiền và chứng từ hoàn</label>
+        <button className="btn" type="submit" disabled={!payment}>Xác nhận đã hoàn tiền</button>
       </form>}
     </fieldset>
   </section>;
@@ -84,7 +84,7 @@ export function ManualRefundForm({ payment, available, run, busy }) {
     run('/admin/refunds/create-manual', { paymentId: payment.id, amount: Number(amount), reason: reason.trim(), customerNote: customerNoteValue(note) }, { type: 'create', item: payment });
   }
   return <section className="panel space-y-3" aria-label="Tạo yêu cầu hoàn thủ công">
-    <p>QR DEMO · Khoản nhận {payment.providerTransaction || payment.id.slice(0, 8)}</p>
+    <p>Chuyển khoản QR · Khoản nhận {payment.providerTransaction || payment.id.slice(0, 8)}</p>
     <p>Có thể yêu cầu tối đa {money(available)} cho phần chưa áp dụng, sau khi trừ khoản hoàn đã dành. Máy chủ kiểm tra lại khi gửi.</p>
     {error && <Notice error>{error}</Notice>}
     <fieldset disabled={busy}><form className="space-y-2" onSubmit={submit}>
@@ -176,18 +176,18 @@ export default function ApiPaymentsPage() {
   const filteredRefunds = refunds.filter(r => (matchesPaymentSearch(r, query) || matchesPaymentSearch(refundPayments.find(p => p.id === r.paymentId) || {}, query)) && (refundStatus === 'active' ? activeRefunds.has(r.status) : !refundStatus || r.status === refundStatus));
   const manual = payments.find(p => p.id === manualPayment);
   return <Page title="Cọc và hoàn tiền · Sandbox" actions={<button className="btn-secondary" disabled={['sending', 'checking', 'confirming'].includes(phase)} onClick={reload}>{phase === 'unknown' ? 'Kiểm tra kết quả thao tác' : 'Tải lại'}</button>}>
-    <p className="mb-4">QR DEMO / VNPAY Sandbox · Không chuyển tiền thật. Duyệt, đang xử lý và đã hoàn là các trạng thái riêng.</p>
+    <p className="mb-4">Chuyển khoản QR / VNPAY Sandbox. Duyệt, đang xử lý và đã hoàn là các trạng thái riêng.</p>
     {(error || (!snapshot && request.error)) && <Notice error>{error || request.error}</Notice>}
     {notice && <p role="status" className="mb-4">{notice}</p>}
     {['sending', 'checking'].includes(phase) && <p role="status">{phase === 'sending' ? 'Đang gửi thao tác… Không gửi lại.' : 'Đang kiểm tra kết quả…'}</p>}
     {phase === 'confirming' && review && <section ref={reviewElement} tabIndex={-1} role="dialog" aria-label="Xác nhận thao tác hoàn tiền" className="panel mb-4 space-y-2">
       <h2>{actionLabels[review.type] || 'Truy vấn kết quả hoàn'}</h2>
       <p>Đơn {review.item.bookingId.slice(0, 8)} · Khoản {review.item.id.slice(0, 8)} · Hiện tại: {(['create', 'reconcile'].includes(review.type) ? paymentLabels : refundLabels)[review.item.status]}</p>
-      <p>Số tiền: {money(review.body.amount ?? review.item.amount)} · {review.item.depositMethod === 'DEMO_QR_MANUAL' ? 'QR DEMO — Không chuyển tiền thật' : 'VNPAY Sandbox'}</p>
+      <p>Số tiền: {money(review.body.amount ?? review.item.amount)} · {review.item.depositMethod === 'DEMO_QR_MANUAL' ? 'Chuyển khoản QR' : 'VNPAY Sandbox'}</p>
       {review.body.reason && <p>Lý do nội bộ (khách không thấy): {review.body.reason}</p>}
       {['decide', 'create'].includes(review.type) && <p>Thông báo cho khách: {review.body.customerNote || 'Không có — khách chỉ thấy giải thích theo loại và trạng thái hoàn.'}</p>}
-      {review.type === 'complete' && <><p>Tài khoản nhận giả lập: {review.body.recipientAccount} · Tham chiếu: {review.body.reference}</p><p>Thời điểm hoàn (giờ Việt Nam): {refundDate(review.body.transferTime)}</p></>}
-      <p>{review.type === 'complete' ? 'Chỉ xác nhận sau khi đã đối chiếu kết quả hoàn DEMO.' : 'Thao tác này chưa xác nhận tiền đã hoàn.'}</p>
+      {review.type === 'complete' && <><p>Tài khoản nhận: {review.body.recipientAccount} · Tham chiếu: {review.body.reference}</p><p>Thời điểm hoàn (giờ Việt Nam): {refundDate(review.body.transferTime)}</p></>}
+      <p>{review.type === 'complete' ? 'Chỉ xác nhận sau khi đã đối chiếu kết quả hoàn.' : 'Thao tác này chưa xác nhận tiền đã hoàn.'}</p>
       <button className="btn" onClick={submit}>Xác nhận thao tác</button>
       <button className="btn-secondary" onClick={() => { setReview(null); setPhase('idle'); }}>Quay lại chỉnh sửa</button>
     </section>}
@@ -213,7 +213,7 @@ export default function ApiPaymentsPage() {
       {data.unresolved.filter(p => matchesPaymentSearch(p, query)).map(p => <section className="panel mb-3" key={p.id}>
         <Link to={`/admin/bookings/${p.bookingId}`}>Đơn {p.bookingId.slice(0, 8)}</Link>
         <p>{p.providerTransaction || p.id.slice(0, 8)} · {money(p.amount)} · {paymentLabels[p.status]}</p>
-        {p.depositMethod === 'DEMO_QR_MANUAL' ? <p>QR DEMO · Kiểm tra khoản nhận, đơn và lịch sử hoàn trước khi xử lý.</p> : <button className="btn-secondary" disabled={busy} onClick={() => prepare(`/admin/payments/${p.id}/reconcile`, {}, { type: 'reconcile', item: p })}>Đối soát với VNPAY</button>}
+        {p.depositMethod === 'DEMO_QR_MANUAL' ? <p>Chuyển khoản QR · Kiểm tra khoản nhận, đơn và lịch sử hoàn trước khi xử lý.</p> : <button className="btn-secondary" disabled={busy} onClick={() => prepare(`/admin/payments/${p.id}/reconcile`, {}, { type: 'reconcile', item: p })}>Đối soát với VNPAY</button>}
       </section>)}
       <h2 className="my-3 text-lg font-semibold">Yêu cầu và lịch sử hoàn tiền</h2>
       {(() => { const s = refundSummary(refunds); return <p className="mb-3 text-sm" aria-label="Tóm tắt vòng đời hoàn">Trong {s.count} yêu cầu hoàn đã tải: đã hoàn (đã xác minh) {money(s.refunded)} · chưa hoàn — chờ/duyệt/xử lý/cần đối soát {money(s.pending)} ({s.pendingCount} yêu cầu) · không hoàn/thất bại {s.closedCount}{s.unknownCount ? ` · cần kiểm tra ${s.unknownCount}` : ''}.</p>; })()}
@@ -228,11 +228,11 @@ export default function ApiPaymentsPage() {
         const hasManualRequest = data.manualRefundPaymentIds?.includes(p.id) || refunds.some(r => r.paymentId === p.id && r.kind === 'MANUAL_EXCESS');
         return <section className="panel mb-3 space-y-2" key={p.id} aria-label={`Khoản nhận ${p.id}`}>
           <Link to={`/admin/bookings/${p.bookingId}`}>Đơn {p.bookingId.slice(0, 8)}</Link>
-          <p>{p.providerTransaction || p.id.slice(0, 8)} · {money(p.amount)} · {paymentLabels[p.status] || 'Cần kiểm tra'} · {p.depositMethod === 'DEMO_QR_MANUAL' ? 'QR DEMO' : 'VNPAY Sandbox'}</p>
+          <p>{p.providerTransaction || p.id.slice(0, 8)} · {money(p.amount)} · {paymentLabels[p.status] || 'Cần kiểm tra'} · {p.depositMethod === 'DEMO_QR_MANUAL' ? 'Chuyển khoản QR' : 'VNPAY Sandbox'}</p>
           <dl className="grid gap-1 text-sm sm:grid-cols-2">
             <div><dt className="inline text-slate-500">Thời điểm chuyển: </dt><dd className="inline">{refundDate(p.transferTime)}</dd></div>
             <div><dt className="inline text-slate-500">Xác minh: </dt><dd className="inline">{p.verifiedAt ? `${refundDate(p.verifiedAt)}${p.verifierId ? ` · mã người xác minh ${p.verifierId}` : ''}` : 'Chưa xác minh'}</dd></div>
-            {p.sourceAccount ? <div><dt className="inline text-slate-500">Nguồn tiền (giả lập): </dt><dd className="inline">{p.sourceAccount}</dd></div> : null}
+            {p.sourceAccount ? <div><dt className="inline text-slate-500">Nguồn tiền: </dt><dd className="inline">{p.sourceAccount}</dd></div> : null}
             <div><dt className="inline text-slate-500">Tạo lúc: </dt><dd className="inline">{refundDate(p.createdAt)}</dd></div>
           </dl>
           <p>Đã áp dụng {money(p.appliedAmount || 0)} / {money(p.amount)}{p.status === 'SUCCEEDED' && p.amount > (p.appliedAmount || 0) ? ` · Chưa áp dụng ${money(p.amount - (p.appliedAmount || 0))} (chưa đồng nghĩa được phép hoàn)` : ''}</p>

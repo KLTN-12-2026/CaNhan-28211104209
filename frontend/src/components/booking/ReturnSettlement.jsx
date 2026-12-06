@@ -10,7 +10,6 @@ export function SettlementSummary({ settlement, history = true }) {
   const reversed = new Set(settlement.entries.filter(e => e.reversesId).map(e => e.reversesId));
   return <section className="panel space-y-3" aria-label="Xử lý khoản vượt hạn">
     <h2 className="text-lg font-semibold">Khoản trả muộn và phạt khác — {statusLabels[settlement.status]}</h2>
-    {settlement.demo && <Notice>Mô phỏng — Không chuyển tiền thật. Các khoản ghi nhận dưới đây là DEMO.</Notice>}
     <p>Khoản gốc: {money(settlement.originalAmount)} · Đã thu: {money(settlement.receivedAmount)}</p>
     <p>Miễn/giảm: {money(settlement.waivedAmount)} · <strong>Còn phải thu: {money(settlement.outstandingAmount)}</strong></p>
     <p>Chỉ phản ánh khoản trả muộn và phạt khác đã duyệt, không xác nhận toàn bộ tiền thuê đã thanh toán. Không tự trừ cọc.</p>
@@ -70,7 +69,7 @@ export default function ReturnSettlement({ booking, role, assignedReturn, onSave
         <p>{booking.vehicleName} · Đơn {booking.id} · {kindLabels[review.kind]}</p>
         <strong>{money(review.amountVnd ?? reversible.find(e => e.id === review.reversesId)?.amount)}</strong>
         <p>{review.reference} · {review.reason}</p>
-        <p>{review.kind === 'RECEIPT' ? 'Chỉ xác nhận khoản đã thực sự đối chiếu; trong DEMO chỉ mô phỏng.' : review.kind === 'REVERSAL' ? 'Đảo ghi nhận sai sẽ mở lại số dư. Không tự hoàn tiền.' : 'Miễn/giảm không phải đã thu tiền.'}</p>
+        <p>{review.kind === 'RECEIPT' ? 'Chỉ xác nhận khoản đã thực sự đối chiếu.' : review.kind === 'REVERSAL' ? 'Đảo ghi nhận sai sẽ mở lại số dư. Không tự hoàn tiền.' : 'Miễn/giảm không phải đã thu tiền.'}</p>
         <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {
           setPending(review);
           try { await recordReturnSettlement(booking.id, review); }

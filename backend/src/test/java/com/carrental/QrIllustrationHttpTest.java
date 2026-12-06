@@ -67,7 +67,7 @@ class QrIllustrationHttpTest {
         return mvc.perform(request).andReturn().getResponse();
     }
 
-    @Test void theConfiguredPictureReplacesTheDemoQrAndTheDetailsStayDemo() throws Exception {
+    @Test void theConfiguredPictureReplacesTheGeneratedQrAndTheDetailsCarryNoDemoWording() throws Exception {
         var created = create();
         var b = (BookingService.View) workflow.approve(staff, created.id(), created.version());
         var image = get(user, "/bookings/" + b.id() + "/deposit/qr");
@@ -76,7 +76,12 @@ class QrIllustrationHttpTest {
         assertArrayEquals(BYTES, image.getContentAsByteArray());
         var details = json.readTree(get(user, "/bookings/" + b.id() + "/deposit/qr-payload").getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
         assertTrue(details.path("illustrativeQr").asBoolean());
-        assertEquals("Mô phỏng — Không chuyển tiền thật", details.path("warning").asText());
+        // RT-QRREAL: the QR deposit is a real payment channel; no simulation warning and no made-up receiving account.
+        assertFalse(details.has("warning"));
+        String receiver = details.path("receiverSnapshot").asText();
+        assertTrue(receiver.contains("Tài khoản nhận: theo mã QR ở trên"), receiver);
+        assertTrue(receiver.contains("Số tiền: 390000 VND"), receiver);
+        for (String old : List.of("Mô phỏng", "Không chuyển tiền thật", "DEMO", "Demo", "0000000000")) assertFalse(receiver.contains(old), old);
         assertEquals(390000, details.path("amount").asLong());
         assertEquals(BookingService.requestCode(b.id()), details.path("requestCode").asText());
         assertEquals("KDRIVE_DEMO|" + BookingService.requestCode(b.id()) + "|390000", details.path("payload").asText());
