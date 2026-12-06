@@ -129,12 +129,15 @@ public final class CriteriaResolver {
         return List.copyOf(found);
     }
 
+    /** CHAT-ROUTING K2-L2: the folded words for a car; "thuê ô tô" is "thuê xe". */
+    private static final String VEHICLE = "(?:xe|o to|oto)";
     /** "Tìm/gợi ý/chọn … xe", "xe nào phù hợp": always a request to find a vehicle. */
     private static final java.util.regex.Pattern FIND_REQUEST = java.util.regex.Pattern.compile(
-        "\\b(?:tim|goi y|kiem(?!\\s+tra\\b)|chon)\\b(?:\\s+\\S+){0,4}\\s+xe\\b|\\bxe\\s+(?:nao|gi)\\s+(?:phu hop|hop|re|tot)\\b");
+        "\\b(?:tim|goi y|kiem(?!\\s+tra\\b)|chon)\\b(?:\\s+\\S+){0,4}\\s+" + VEHICLE + "\\b|\\b" + VEHICLE
+        + "\\s+(?:nao|gi)\\s+(?:phu hop|hop|re|tot)\\b");
     /** "Thuê … xe": a request to find a vehicle unless the message asks how renting works (P1-M1.6, C5.2-F5). */
     private static final java.util.regex.Pattern RENT_REQUEST = java.util.regex.Pattern.compile(
-        "\\bthue\\b(?:\\s+\\S+){0,4}\\s+xe\\b");
+        "\\bthue\\b(?:\\s+\\S+){0,4}\\s+" + VEHICLE + "\\b");
     /** Folded markers of a question about the rules ("cần gì", "được không", "các bước", "thế nào"). */
     private static final java.util.regex.Pattern RULES_QUESTION = java.util.regex.Pattern.compile(
         "\\bcan\\s+(?:gi|nhung gi|lam gi|giay to|nhung buoc|buoc)\\b|\\b(?:nhung|cac|may)\\s+buoc\\b|\\bbuoc nao\\b"
@@ -179,12 +182,20 @@ public final class CriteriaResolver {
     // ACC-ALL A1: "xe" alone is not enough ("bán xe", "xe buýt", "sửa xe", "kẹt xe", "đi xe … mất bao lâu"); the customer
     // must want to get a vehicle ("cần/muốn/nhận/lấy … xe", not selling, repairing, washing or buying one) or name a seat count.
     private static final java.util.regex.Pattern GET_VEHICLE = java.util.regex.Pattern.compile(
-        "\\b(?:can|muon|nhan|lay)\\b(?:\\s+(?!(?:ban|sua|rua|mua|do)\\b)\\S+){0,3}?\\s+xe\\b(?!\\s+(?:buyt|bus|khach)\\b)"
-        + "|\\b[0-9]{1,2}\\s+cho\\b");
+        "\\b(?:can|muon|nhan|lay)\\b(?:\\s+(?!(?:ban|sua|rua|mua|do)\\b)\\S+){0,3}?\\s+" + VEHICLE
+        + "\\b(?!\\s+(?:buyt|bus|khach)\\b)|\\b[0-9]{1,2}\\s+cho\\b");
+    /**
+     * CHAT-ROUTING K2-L1 (ai-chat.md): a vehicle wanted for another purpose ("bán chiếc xe 7 chỗ", "sửa xe", "mua ô tô
+     * cũ", "xe khách") is not a rental, whichever part of GET_VEHICLE matched; a seat count no longer overrides it.
+     * ("đổ" stays out: folded it is also "do", as in "do xe hỏng nên cần thuê xe 7 chỗ".)
+     */
+    private static final java.util.regex.Pattern OTHER_PURPOSE = java.util.regex.Pattern.compile(
+        "\\b(?:ban|sua|rua|mua)\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "\\s+(?:buyt|bus|khach)\\b");
 
     public static boolean wantsVehicle(String text) {
         String words = StatedCriteria.words(text);
-        return GET_VEHICLE.matcher(words).find() && !RULES_QUESTION.matcher(words).find()
+        return GET_VEHICLE.matcher(words).find() && !OTHER_PURPOSE.matcher(words).find()
+            && !RULES_QUESTION.matcher(words).find()
             && !OWN_BOOKING.matcher(words).find() && !OWN_BOOKING_LOOKUP.matcher(words).find();
     }
 

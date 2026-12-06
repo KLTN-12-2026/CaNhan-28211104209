@@ -177,6 +177,44 @@ class ChatSearchRecoveryTest {
         }
     }
 
+    /** CHAT-ROUTING K2-L1/L2: "ô tô" is a car; another purpose for a vehicle stays as the model answered, seat count or not. */
+    @Test
+    void oToIsACarAndAnotherPurposeStaysAsTheModelAnswered() throws Exception {
+        for (String message : List.of("Tôi cần thuê ô tô 7 chỗ ngày 25/12/2026", "mình muốn lấy oto ngày 25/12/2026",
+                "Do xe nhà hỏng nên mình cần thuê xe 7 chỗ ngày 25/12/2026")) {
+            modelSays("OUT_OF_SCOPE", refusal());
+            var a = ask(message);
+            assertEquals("ASK_MISSING", a.intent(), message);
+            assertEquals("2026-12-25", a.criteria().pickupDate(), message);
+            assertTrue(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
+        }
+        for (String message : List.of("Tôi muốn bán chiếc xe 7 chỗ vào ngày 25/12/2026", "Mua ô tô cũ 7 chỗ ngày 25/12/2026 ở đâu?",
+                "Sửa xe 7 chỗ ngày 25/12/2026 ở đâu tốt?", "Đi ô tô từ Đà Nẵng ra Huế ngày 25/12/2026 mất bao lâu?",
+                "Xe khách 16 chỗ ngày 25/12/2026 chạy mấy giờ?")) {
+            for (String reply : List.of(refusal(), KB.fallbackReply())) {
+                modelSays(reply.equals(refusal()) ? "OUT_OF_SCOPE" : "ANSWER", reply);
+                var a = ask(message);
+                assertFalse(a.guards().contains(ChatService.Guard.SEARCH_BY_BACKEND), message);
+                assertNotEquals("ASK_MISSING", a.intent(), message);
+            }
+        }
+        verifyNoInteractions(recommendations);
+    }
+
+    /** CHAT-ROUTING K2-L3: the cancellation rules are part of the rental: "no information", never the off-topic refusal. */
+    @Test
+    void theCancellationRulesAreInTheRentalDomain() throws Exception {
+        for (String message : List.of("Không tìm nữa, tôi chỉ muốn đọc quy định hủy.", "Phí hủy là bao nhiêu?",
+                "Điều kiện hủy thế nào?")) {
+            modelSays("OUT_OF_SCOPE", refusal());
+            var a = ask(message);
+            assertEquals("ANSWER", a.intent(), message);
+            assertEquals(KB.fallbackReply(), a.reply(), message);
+        }
+        modelSays("OUT_OF_SCOPE", refusal());
+        assertEquals(refusal(), ask("Ngày 25/12/2026 là thứ mấy?").reply(), "an off-topic question keeps the refusal");
+    }
+
     @Test
     void aRulesQuestionAboutCarsIsNotTurnedIntoASearch() throws Exception {
         modelSays("OUT_OF_SCOPE", refusal());

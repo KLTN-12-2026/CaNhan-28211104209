@@ -35,7 +35,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
@@ -46,7 +45,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
  *
  * <p>The snapshot records today's behaviour, wrong rows included: L1–L7 of the CHAT-ROUTING plan are marked in the
  * file. The contract rules below are checked on every cell independently of the snapshot. Rows the approved contract
- * already says are wrong also have a disabled test with the expected behaviour, to be enabled by the fix.
+ * said were wrong (L1-L3) have a test of the expected behaviour, enabled when K2 fixed them.
  * Run with {@code -Dchat.matrix.dump=<file>} to write the actual table for review.
  */
 class ChatRoutingMatrixTest {
@@ -206,10 +205,9 @@ class ChatRoutingMatrixTest {
         verifyNoInteractions(recommendations);
     }
 
-    // ---- Expected behaviour where the approved contract already says today's routing is wrong (enable with the fix).
+    // ---- Rows the approved contract said were wrong at K1 (L1-L3), fixed in K2.
 
     /** L1, ai-chat.md:54: a message about selling a vehicle keeps the model's answer, a seat count does not change that. */
-    @Disabled("CHAT-ROUTING L1: fixed in K2; today the seat count branch of GET_VEHICLE ignores the selling word")
     @Test
     void l1SellingASevenSeaterKeepsTheModelsAnswer() throws Exception {
         for (String label : List.of("ANSWER-fallback", "OUT_OF_SCOPE-G01")) {
@@ -224,7 +222,6 @@ class ChatRoutingMatrixTest {
      * refusal or "no information", the backend starts the search with the written dates. (The live run's refusal
      * came from a path this stub does not reproduce; see the K1 HANDOFF.)
      */
-    @Disabled("CHAT-ROUTING L2: fixed in K2; today the search-recovery paths only know the word xe")
     @Test
     void l2RentingAnOToIsASearchWhateverTheModelSaid() throws Exception {
         for (String label : List.of("ANSWER-fallback", "OUT_OF_SCOPE-G01")) {
@@ -236,7 +233,6 @@ class ChatRoutingMatrixTest {
     }
 
     /** L3, ai-chat.md:64: a question about the cancellation rules is in the rental domain: no information, not a refusal. */
-    @Disabled("CHAT-ROUTING L3: fixed in K2; today the domain words lack the cancellation rules")
     @Test
     void l3ReadingTheCancellationRulesIsNotRefused() throws Exception {
         for (boolean session : List.of(false, true)) {
