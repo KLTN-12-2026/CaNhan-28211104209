@@ -93,6 +93,8 @@ public class ChatService {
         NOT_ON_BEHALF,
         /** N2: the cited entry matches the question loosely and the second look did not confirm it. */
         NOT_CONFIRMED,
+        /** RT-P1-CONFIRM3: with NOT_CONFIRMED, the second look got no usable verdict from the provider (not a valid "no"). */
+        CONFIRM_UNAVAILABLE,
         /** FT1: asks whether a pickup at one branch and a return at another is allowed; the route entry, without the model. */
         ROUTE_QUESTION
     }
@@ -200,7 +202,7 @@ public class ChatService {
     private final KnowledgeBase knowledge;
     private final KnowledgeRetriever retriever;
     private final ChatPromptBuilder builder;
-    private final ObjectProvider<QwenChatModel> model;
+    private final ObjectProvider<? extends ChatModel> model;
     private final AiDailyQuota quota;
     @Autowired private VerifiedEmailGuard emailVerification;
     private final ChatVehicleSearch search;
@@ -214,19 +216,19 @@ public class ChatService {
     static final int LEAK_RUN = 8;
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
+                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
         this(knowledge, retriever, builder, model, quota, search, new ChatTimings());
     }
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings) {
         this(knowledge, retriever, builder, model, quota, search, timings, new ChatGaps(java.time.Clock.systemUTC()));
     }
 
     @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       @org.springframework.beans.factory.annotation.Qualifier("selectedChatModel") ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings, ChatGaps gaps) {
         this.timings = timings;
         this.gaps = Objects.requireNonNull(gaps);
@@ -236,7 +238,9 @@ public class ChatService {
         this.model = model;
         this.quota = quota;
         this.search = search;
-        var runs = new HashSet<String>(runs(builder.rules() + " " + QwenChatModel.FORMAT_RULES));
+        var selected = model.getIfAvailable();
+        var runs = new HashSet<String>(runs(builder.rules() + " " + QwenChatModel.FORMAT_RULES
+            + " " + (selected == null ? "" : selected.additionalInstructionRules())));
         runs.removeAll(runs(knowledge.fallbackReply()));
         for (var e : knowledge.entries()) runs.removeAll(runs(e.answer()));
         this.instructionRuns = Set.copyOf(runs);
@@ -278,13 +282,13 @@ public class ChatService {
 
     /** Question answering only (no vehicle search), with a daily limit. */
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota) {
+                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota) {
         this(knowledge, retriever, builder, model, quota, null);
     }
 
     /** No daily limit: unit tests and offline tools. */
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model) {
+                       ObjectProvider<? extends ChatModel> model) {
         this(knowledge, retriever, builder, model, AiDailyQuota.unlimited());
     }
 
@@ -322,6 +326,8 @@ public class ChatService {
         if (session != null && ChatVehicleSearch.STOPPED.equals(session)) session = null;
         message = withRelativeDates(message, session, choice);
         try {
+            var selected = model.getIfAvailable();
+            if (selected != null) selected.checkHistory(history);
             // L4: several questions in one message → the first is answered, the others become follow-up buttons.
             String asked = message;
             List<Option> followUps = List.of();
@@ -496,7 +502,7 @@ public class ChatService {
         }
     }
 
-    private static QwenChatModel.Reply ask(QwenChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
+    private static QwenChatModel.Reply ask(ChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
                                            QwenChatModel.SearchHints hints, ChatTimings.Clock clock) {
         clock.modelCalled = true;
         long t = System.nanoTime();
@@ -528,6 +534,7 @@ public class ChatService {
         // N2: "no information" for "Kể tên ba loài chim" (no rental word, no entry near it, and not "Có … không?", which
         // may ask what the service offers) is off-topic; for "Đơn của tôi thanh toán chưa" it is the own-booking refusal.
         String code = none && CriteriaResolver.asksAboutOwnBooking(message) && !CriteriaResolver.asksHowTo(message)
+                && !CriteriaResolver.asksBookingPolicy(message)
                 && (" " + questionKey(message) + " ").contains(" đơn ")
             ? QwenChatModel.CODE_OWN_BOOKING
             : none && !inDomain(message) && prompt.passageIds().isEmpty() && !CriteriaResolver.asksAboutService(message)
@@ -547,10 +554,12 @@ public class ChatService {
         // L13 (live): the model also gives the on-behalf refusal to "Đổi ngày nhận sang 02/12/2026 nhé"; the backend's own
         // on-behalf rule ran before the model and did not match, so for a plain revision that refusal does not stand.
         boolean onBehalf = checked.citations().isEmpty() && checked.reply().equals(refusal("K-G02"));
-        if (actor != null && search != null && !injection && (unanswered || onBehalf)) {
+        boolean mislabeledSearch = !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(drafted.intent())
+            && !onBehalf && search != null && search.plainSearchRequest(message, active);
+        if (actor != null && search != null && !injection && (unanswered || onBehalf || mislabeledSearch)) {
             // P4-M4.4-F3: "tôi muốn nhận xe ngày 11 tháng 10 năm 2026" labelled off-topic by the model is a search.
             // CHAT-ROUTING L13: so is "Đổi ngày nhận sang 02/12/2026 nhé" inside a search, with the values read from the text.
-            var rescued = unanswered && search.plainSearchRequest(message, active)
+            var rescued = (unanswered || mislabeledSearch) && search.plainSearchRequest(message, active)
                 ? ChatVehicleSearch.withTextDates(drafted.criteria(), message)
                 : search.revisionInSearch(message, session, active);
             if (rescued != null) {
@@ -632,9 +641,16 @@ public class ChatService {
         var engine = model.getIfAvailable();
         if (engine != null) {
             long t = System.nanoTime();
-            boolean ok = engine.confirms(message, knowledge.find(id).orElseThrow().answer(), deadline);
+            var verdict = engine.confirmation(message, knowledge.find(id).orElseThrow().answer(), deadline);
             clock.modelNanos += ChatTimings.Clock.since(t);
-            if (ok) return done("ANSWER", approvedText(List.of(id)), List.of(id), guards);
+            clock.confirm = verdict.label();
+            if (verdict.confirmed()) return done("ANSWER", approvedText(List.of(id)), List.of(id), guards);
+            // The customer gets the same approved fallback either way; only the record says why.
+            if (verdict.outcome() == Confirmation.Outcome.UNAVAILABLE) {
+                guards.add(Guard.NOT_CONFIRMED);
+                guards.add(Guard.CONFIRM_UNAVAILABLE);
+                return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+            }
         }
         guards.add(Guard.NOT_CONFIRMED);
         return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
@@ -708,10 +724,13 @@ public class ChatService {
                     guards.add(Guard.NOT_ON_BEHALF);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
-                if (refusal("K-G03").equals(approved) && !injection && inDomain(message)
-                        && !CriteriaResolver.mayMeanOwnBooking(message)) {
+                if (refusal("K-G03").equals(approved) && !injection
+                        && (inDomain(message) && !CriteriaResolver.mayMeanOwnBooking(message)
+                            || CriteriaResolver.asksBookingPolicy(message))) {
                     // N1: "cần mang những giấy tờ gì?" does not speak of a booking; the model's "I cannot see your booking"
-                    // does not stand, and the closest entries are offered.
+                    // does not stand, and the closest entries are offered. RT-CHAT-OWNBOOKING: neither does it for a rules
+                    // question about one's booking ("đơn của mình hủy trước ngày nhận có mất phí không?"), which is a
+                    // rental question even without a listed domain word.
                     guards.add(Guard.NOT_OWN_BOOKING);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
@@ -765,7 +784,7 @@ public class ChatService {
         if (search == null || choice != null || message == null) return message;
         if (session == null && !CriteriaResolver.asksForVehicles(message) && !CriteriaResolver.wantsVehicle(message)
             && !CriteriaResolver.asksWhichVehicles(message)) return message;
-        return CriteriaResolver.withRelativeDates(message, search.today());
+        return CriteriaResolver.withRelativeDates(message, search.today(), session == null ? null : session.pickupDate());
     }
 
     /** L2: a very short question whose two best entries score about the same. */

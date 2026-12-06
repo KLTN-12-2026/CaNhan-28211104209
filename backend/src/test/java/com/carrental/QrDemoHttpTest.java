@@ -637,4 +637,17 @@ class QrDemoHttpTest {
         var refund=repo.refunds(b.id()).getFirst();assertEquals("APPROVED",refund.status());assertEquals("BUSINESS",refund.kind());assertEquals(390000,refund.amount());
     }
 
+    @Test void overlappingLegacyBookingPreventsQrConfirmationAndPreservesReceipt() throws Exception {
+        var b=approve();
+        jdbc.update("insert into bookings(id,user_id,vehicle_id,customer_name,vehicle_name,pickup_branch_id,return_branch_id,pickup_name,return_name,start_at,end_at,expires_at,daily_price,rental_days,rental_total,one_way_fee,total,status,policy_version,created_at,version) "
+            + "select 'qr-overlap-legacy',user_id,'v3',customer_name,vehicle_name,pickup_branch_id,return_branch_id,pickup_name,return_name,start_at,end_at,expires_at,daily_price,rental_days,rental_total,one_way_fee,total,'CONFIRMED',policy_version,created_at,0 from bookings where id=?",b.id());
+        verify(b.id(),"OVERLAP-RECEIPT",390000);
+        assertEquals("PENDING",current(b.id()).status());
+        assertEquals(0,count("contracts",b.id()));
+        assertEquals(1,count("payment_transactions",b.id()));
+        assertEquals("SUCCEEDED",repo.forBooking(b.id()).getFirst().status());
+        assertEquals(0,repo.forBooking(b.id()).getFirst().appliedAmount());
+        assertEquals(390000,repo.refunds(b.id()).stream().mapToLong(r -> r.amount()).sum());
+    }
+
 }

@@ -28,6 +28,7 @@ public class DepositWorkflow {
     private final VnpayGateway gateway;
     private final PaymentSettings settings;
     private final TransactionTemplate tx;
+    private final TransactionTemplate confirmationTx;
     private final Clock clock;
 
     public DepositWorkflow(BookingService bookings, ContractService contracts, PaymentRepository repo,
@@ -36,6 +37,9 @@ public class DepositWorkflow {
         this.bookings = bookings; this.contracts = contracts; this.repo = repo;
         this.payments = payments; this.gateway = gateway; this.settings = settings;
         this.tx = new TransactionTemplate(manager); this.clock = clock;
+        // Owner lookup precedes the account lock; confirmation must see commits made while waiting.
+        this.confirmationTx = new TransactionTemplate(manager);
+        this.confirmationTx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public Object approve(Actor staff, String id, long version) {
@@ -43,7 +47,7 @@ public class DepositWorkflow {
             var b = bookings.approveDeposit(staff, id, version);
             String eventKind = DepositPolicy.isDemoQrMethod(b.deposit().method()) ? "DEPOSIT_APPROVED_QR" : "DEPOSIT_APPROVED";
             String eventNote = DepositPolicy.isDemoQrMethod(b.deposit().method())
-                ? "Duyệt hồ sơ và tạo mã QR cọc giả lập"
+                ? "Duyệt hồ sơ và tạo mã QR cọc"
                 : "Duyệt hồ sơ và yêu cầu đóng cọc VNPAY";
             repo.event(id, null, eventKind, eventNote, staff.id(), clock.instant(), null);
             return b;
@@ -69,7 +73,7 @@ public class DepositWorkflow {
             return;
         }
         try {
-            tx.executeWithoutResult(s -> {
+            confirmationTx.executeWithoutResult(s -> {
                 bookings.depositLock(payment.bookingId());
                 var p = repo.lockPayment(payment.id());
                 if (p.applied() || repo.refundForPayment(p.id()).isPresent()) return;
@@ -114,7 +118,7 @@ public class DepositWorkflow {
         var p = repo.payment(r.paymentId()).orElseThrow();
         var b = bookings.view(bookings.require(new Actor("system", "ADMIN", "workflow"), r.bookingId()));
         if (DepositPolicy.isDemoQrMethod(b.deposit().method())) {
-            throw DomainException.conflict("Khoản QR giả lập không đối soát qua VNPAY; Admin xử lý thủ công.");
+            throw DomainException.conflict("Khoản chuyển khoản QR không đối soát qua VNPAY; Admin xử lý thủ công.");
         }
         var result = gateway.queryRefund(p, r.amount(), r.requestDate(), clock.instant());
         tx.executeWithoutResult(s -> {
@@ -136,7 +140,7 @@ public class DepositWorkflow {
             var p = repo.lockPayment(r.paymentId());
             var b = bookings.view(bookings.require(new Actor("system", "ADMIN", "workflow"), r.bookingId()));
             if (DepositPolicy.isDemoQrMethod(b.deposit().method())) {
-                throw DomainException.conflict("Khoản QR giả lập không hoàn qua VNPAY; Admin xử lý thủ công.");
+                throw DomainException.conflict("Khoản chuyển khoản QR không hoàn qua VNPAY; Admin xử lý thủ công.");
             }
             if (!"APPROVED".equals(r.status())) throw DomainException.conflict("Chỉ gửi yêu cầu đã duyệt; không tự gửi lại giao dịch chưa rõ kết quả.");
             if (!"SUCCEEDED".equals(p.status()) || r.amount() <= 0 || r.amount() > p.amount() - repo.reserved(p.id(), r.id()))
@@ -170,7 +174,7 @@ public class DepositWorkflow {
 
     public void settleQr(String bookingId,String paymentId) {
         try {
-            tx.executeWithoutResult(s -> {
+            confirmationTx.executeWithoutResult(s -> {
                 var b=bookings.depositLock(bookingId);
                 if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) return;
                 if (Set.of("CANCELLED","REJECTED").contains(b.status())) {

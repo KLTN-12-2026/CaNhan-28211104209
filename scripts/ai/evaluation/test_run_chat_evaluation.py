@@ -66,8 +66,9 @@ class RunChatEvaluationTests(unittest.TestCase):
             'criteria': None, 'missing': [], 'cards': []}}]}]}
         self.assertEqual('FAIL', {r['id']: r['outcome'] for r in run.score(cases, bare, KB)[0]}[knowledge['id']],
                          'a right citation with none of the entry facts is not a pass')
-        self.assertEqual(32 - 2, summary['outcomes']['FAIL'], 'a case never asked is a failure, not a skip')
-        self.assertEqual(30, len(summary['notAsked']))
+        # RT-KB-BREAKDOWN: dev has 33 cases since kn-f04 (K-F04) was added on 04/12/2026.
+        self.assertEqual(33 - 2, summary['outcomes']['FAIL'], 'a case never asked is a failure, not a skip')
+        self.assertEqual(31, len(summary['notAsked']))
         self.assertEqual((30000, 200), (summary['coldMs'], summary['coldStatus']))
         md = run.report(results, summary)
         self.assertIn('PASS 2', md)

@@ -45,7 +45,7 @@ import org.springframework.test.context.DynamicPropertySource;
     "app.jwt-secret=email-verification-http-test-secret-at-least-32-bytes",
     "app.mail.mode=dev-log", "app.email-otp-secret=email-verification-http-test-secret-at-least-32-bytes",
     "app.seed-enabled=true", "app.seed-password=EmailFixtureOnly123!", "app.deposit-enabled=false", "app.ai-recommendation-enabled=false",
-    "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false"
+    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false"
 })
 @AutoConfigureMockMvc
 @Import(EmailVerificationHttpTest.CaptureConfig.class)
@@ -221,6 +221,7 @@ class EmailVerificationHttpTest {
             new Guard("POST", "/ai/criteria/parse", "{\"text\":\"Thuê xe đi Đà Nẵng\"}", 503),
             new Guard("POST", "/ai/recommendations", "{\"requestId\":\"email-guard\"}", 503),
             new Guard("POST", "/ai/routes/preview", "{\"locationIds\":[\"first\",\"second\"]}", 503),
+            new Guard("POST", "/ai/trip-routes/suggest", "{\"pickupBranchId\":\"dn\",\"returnBranchId\":\"hn\",\"date\":\"2027-01-01\"}", 503),
             new Guard("POST", "/ai/itineraries/preview", preview, 400),
             new Guard("POST", "/itineraries", create, 400),
             new Guard("GET", "/itineraries", null, 200),

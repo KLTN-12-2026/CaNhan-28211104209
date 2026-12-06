@@ -173,7 +173,8 @@ test('quote renders backend deposit excluding fee and remaining without adding d
   await mount('&pickupBranchId=dn&returnBranchId=hn'); await getQuote();
   const preview = container.querySelector('[aria-label="Cọc giữ chỗ dự kiến"]');
   assert.ok(preview); assert.match(preview.textContent, /600.000/); assert.match(preview.textContent, /1.900.000/);
-  assert.match(preview.textContent, /Không chuyển tiền thật/);
+  assert.match(preview.textContent, /Đặt cọc bằng chuyển khoản QR sau khi hồ sơ được duyệt\./);
+  assert.doesNotMatch(preview.textContent, /Không chuyển tiền thật|QR DEMO|Mô phỏng/);
   assert.match(container.querySelector('[aria-label="Báo giá chuyến đi"]').textContent, /2.500.000/);
   assert.doesNotMatch(container.textContent, /Tiền cọc hoặc khoản chưa được cấu hình/);
   await mount('', c => c.url === '/bookings/quote' ? { ...quote, deposit: { required: true, amount: 600001, method: 'DEMO_QR_MANUAL' } } : defaults(c));
@@ -296,4 +297,32 @@ test('both date fields invalidate a quote and acceptance; quote failure cannot e
   assert.equal(container.querySelector('[aria-label="Cọc giữ chỗ dự kiến"]'), null);
   assert.equal(button('Gửi yêu cầu thuê'), undefined);
   assert.match(container.textContent, /Quote unavailable|Không thể kiểm tra/);
+});
+
+const overlapMessage = 'Bạn đã có đơn còn hiệu lực trùng thời gian thuê (mã own-123, 26/10/2030 đến 28/10/2030). Mỗi tài khoản chỉ thuê một xe trong cùng khoảng thời gian.';
+test('ACTIVE_BOOKING_OVERLAP quote displays backend message and cannot submit stale quote', async () => {
+  await mount(); await getQuote();
+  handler = c => {
+    if (c.url === '/bookings/quote') throw { response: { status: 409, data: { code: 'ACTIVE_BOOKING_OVERLAP', message: overlapMessage } } };
+    return defaults(c);
+  };
+  await getQuote();
+  assert.ok(container.textContent.includes(overlapMessage));
+  assert.equal(container.querySelector('[aria-label="Báo giá chuyến đi"]'), null);
+  assert.equal(button('Gửi yêu cầu thuê'), undefined);
+  assert.equal(requests.filter(c => c.url === '/bookings').length, 0);
+});
+test('ACTIVE_BOOKING_OVERLAP submit displays backend message and requires another quote', async () => {
+  await mount('', c => {
+    if (c.url === '/bookings') throw { response: { status: 409, data: { code: 'ACTIVE_BOOKING_OVERLAP', message: overlapMessage } } };
+    return defaults(c);
+  });
+  await getQuote();
+  await act(async () => checkbox('Tôi xác nhận thời gian').click());
+  await act(async () => button('Gửi yêu cầu thuê').click());
+  assert.ok(container.textContent.includes(overlapMessage));
+  assert.equal(button('Gửi yêu cầu thuê'), undefined);
+  assert.equal(requests.filter(c => c.url === '/bookings').length, 1);
+  await getQuote();
+  assert.equal(checkbox('Tôi xác nhận thời gian').checked, false);
 });

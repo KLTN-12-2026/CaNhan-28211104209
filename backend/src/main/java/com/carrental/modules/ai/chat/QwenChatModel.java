@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @ConditionalOnProperty(name = "app.qwen-parser-enabled", havingValue = "true")
-public class QwenChatModel {
+public class QwenChatModel implements ChatModel {
     public static final int MAX_REPLY = 800;
     public static final List<String> INTENTS = List.of("ANSWER", "SEARCH_VEHICLES", "ASK_MISSING", "OUT_OF_SCOPE");
     static final String FORMAT_RULES = """
@@ -150,6 +150,8 @@ public class QwenChatModel {
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
+    public String provider() { return "qwen"; }
+
     public String model() { return model; }
 
     /** Response schema: citations can only name the passages offered in this prompt. */
@@ -264,9 +266,18 @@ public class QwenChatModel {
 
     /**
      * N2: a short second look at an entry that only loosely matches the question. True only when the model says the
-     * answer tells the customer what they asked; any failure counts as "not confirmed".
+     * answer tells the customer what they asked.
      */
     public boolean confirms(String question, String answer, AiRequestDeadline deadline) {
+        return confirmation(question, answer, deadline).confirmed();
+    }
+
+    /**
+     * RT-P1-CONFIRM3: "co" confirms and "khong" rejects; a non-200 reply, a content that is not {@code {"kq":"co"|"khong"}},
+     * capacity, the request budget or a transport failure is UNAVAILABLE with the cause.
+     */
+    @Override
+    public Confirmation confirmation(String question, String answer, AiRequestDeadline deadline) {
         try (var permit = capacity.acquire(Provider.QWEN)) {
             deadline.requireRemaining();
             var body = Map.of("model", model, "think", false, "stream", false, "keep_alive", runtime.keepAlive(),
@@ -277,13 +288,28 @@ public class QwenChatModel {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
             var response = LocalHttp.send(client, request, timeout, 32768, deadline);
-            if (response.status() != 200) return false;
-            return "co".equals(json.readTree(json.readTree(response.body()).path("message").path("content").asText()).path("kq").asText());
+            if (response.status() != 200) return Confirmation.unavailable(AiDiagnostics.Cause.PROVIDER_HTTP);
+            JsonNode node;
+            try {
+                node = json.readTree(json.readTree(response.body()).path("message").path("content").asText());
+            } catch (Exception error) {
+                return Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID);
+            }
+            // The declared CONFIRM_SCHEMA, as Gemini checks it: exactly y_chinh (text, at most 60) and kq.
+            if (node == null || !node.isObject() || node.size() != 2 || !node.path("y_chinh").isTextual()
+                    || node.path("y_chinh").textValue().length() > 60)
+                return Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID);
+            String verdict = node.path("kq").isTextual() ? node.path("kq").textValue() : "";
+            if ("co".equals(verdict)) return Confirmation.CONFIRMED;
+            if ("khong".equals(verdict)) return Confirmation.REJECTED;
+            return Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            return false;
+            return Confirmation.unavailable(AiDiagnostics.Cause.INTERRUPTED);
+        } catch (AiProviderCapacity.CapacityExceededException error) {
+            return Confirmation.unavailable(AiDiagnostics.Cause.CAPACITY);
         } catch (Exception error) {
-            return false;
+            return Confirmation.unavailable(AiDiagnostics.transportCause(error));
         }
     }
 
@@ -313,7 +339,7 @@ public class QwenChatModel {
         return new Reply(intent.textValue(), reply.textValue().strip(), List.copyOf(ids));
     }
 
-    private static String branchLine(SearchHints hints) {
+    static String branchLine(SearchHints hints) {
         return hints.branchNames().isEmpty() ? "Tin nhắn không nêu chi nhánh đang hoạt động nào; để tên chi nhánh là null.\n"
             : "Chi nhánh cho phép: " + String.join("; ", hints.branchNames()) + ".\n";
     }

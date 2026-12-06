@@ -29,6 +29,7 @@ class ApiErrorsTest {
         @GetMapping("/iae") Object iae() { throw new IllegalArgumentException(SENTINEL); }
         @GetMapping("/integrity") Object integrity() { throw new DataIntegrityViolationException("Duplicate entry '" + SENTINEL + "'"); }
         @GetMapping("/domain") Object domain() { throw DomainException.conflict("Xe đã có đơn trùng khoảng thuê."); }
+        @GetMapping("/overlap") Object overlap() { throw new ActiveBookingOverlapException("Bạn đã có đơn còn hiệu lực trùng thời gian thuê (mã b-1, 26/10/2026 đến 28/10/2026)."); }
         @PostMapping("/json") Object json(@RequestBody Map<String, Object> body) { return body; }
         // ERR-R02 (P4-M4.3): exceptions nothing else maps, and Spring's own ones that must keep their answers.
         @GetMapping("/checked/{id}") Object checked(@PathVariable String id) throws Exception {
@@ -117,6 +118,17 @@ class ApiErrorsTest {
 
         assertEquals(409, response.getStatus());
         assertEquals("Xe đã có đơn trùng khoảng thuê.", body(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).path("message").asText());
+        assertFalse((output.getOut() + output.getErr()).contains("api_server_error"));
+    }
+
+    @Test
+    void activeBookingOverlapReturns409WithCodeAndMessage(CapturedOutput output) throws Exception {
+        var response = mvc.perform(get("/overlap")).andReturn().getResponse();
+
+        assertEquals(409, response.getStatus());
+        var document = body(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("ACTIVE_BOOKING_OVERLAP", document.path("code").asText());
+        assertEquals("Bạn đã có đơn còn hiệu lực trùng thời gian thuê (mã b-1, 26/10/2026 đến 28/10/2026).", document.path("message").asText());
         assertFalse((output.getOut() + output.getErr()).contains("api_server_error"));
     }
 

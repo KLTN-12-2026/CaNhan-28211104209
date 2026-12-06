@@ -156,6 +156,44 @@ const trip={pickupDate:'2100-10-22',returnDate:'2100-10-26',pickupBranchId:'dn',
 const card=(id,total,fee=0)=>({vehicleId:id,vehicleName:'Xe '+id,seats:5,transmission:'AUTO',rentalDays:4,rentalTotal:total-fee,oneWayFee:fee,total,reasonCodes:['WITHIN_TOTAL_BUDGET','ENOUGH_SEATS','TRANSMISSION_MATCH']});
 const found=(cards,criteria=trip)=>reply('Mình tìm được '+cards.length+' xe phù hợp.',{intent:'SEARCH_VEHICLES',criteria,cards});
 
+test('TS7 grouped question, budget catalog and grounded no-match reason render through chat',async()=>{
+ await mount();await open();await send('Tìm xe');
+ const grouped='Bạn cho mình ngày nhận xe, ngày trả xe, chi nhánh nhận xe để kiểm tra lịch trống nhé?';
+ await respond(take('/ai/chat'),reply(grouped,{intent:'ASK_MISSING',criteria:{askedField:'pickupDate'},missing:['pickupDate','returnDate','pickupBranchId']}));
+ assert.ok(bubbles().some(b=>b.includes(grouped)));
+ await send('Tôi có 3 triệu, gợi ý xe');
+ const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:4,reasonCodes:['CATALOG_PRICE']};
+ await respond(take('/ai/chat'),reply('Giá tham khảo. Chưa kiểm tra lịch trống.',{intent:'SEARCH_VEHICLES',criteria:{budgetVndTotal:3000000,budgetPeriod:'TOTAL',askedField:'pickupDate'},missing:['pickupDate','returnDate','pickupBranchId'],cards:[catalog]}));
+ assert.match(c.textContent,/650.000.*\/ngày/);
+ assert.match(c.textContent,/Ngân sách đủ khoảng 4 ngày tiền thuê/);
+ assert.match(c.textContent,/Chưa kiểm tra lịch trống · chưa gồm phí tuyến/);
+ assert.equal(c.querySelector('.assistant-chat-cards article a').getAttribute('href'),'/vehicles/v1');
+ await send('Nhận và trả tại Đà Nẵng từ 22/12/2026 đến 26/12/2026');
+ const request=take('/ai/chat');assert.equal(JSON.parse(request.config.data).criteria.budgetPeriod,'TOTAL');
+ const reason='Có xe trống đủ chỗ nhưng vượt ngân sách; tiền thuê thấp nhất hiện có là 4.000.000 đ cho cả chuyến (chưa gồm phí tuyến).';
+ await respond(request,reply(reason,{intent:'SEARCH_VEHICLES',criteria:trip}));
+ assert.ok(bubbles().some(b=>b.includes(reason)));
+});
+
+test('TS7 daily catalog does not present daily budget as a total-day estimate',async()=>{
+ await mount();await open();await send('1 triệu mỗi ngày, gợi ý xe');
+ const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:1,reasonCodes:['CATALOG_PRICE']};
+ await respond(take('/ai/chat'),reply('Chưa kiểm tra lịch trống.',{intent:'SEARCH_VEHICLES',criteria:{budgetVndTotal:1000000,budgetPeriod:'DAILY'},cards:[catalog]}));
+ assert.match(c.textContent,/trong ngân sách mỗi ngày/);assert.doesNotMatch(c.textContent,/Ngân sách đủ khoảng/);
+});
+
+test('TS7 rejects malformed catalog facts and unknown budget units',async()=>{
+ await mount();await open();
+ const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:4,reasonCodes:['CATALOG_PRICE']};
+ for(const broken of [{...catalog,dailyPrice:0},{...catalog,affordableDays:1.5},{...catalog,dailyPrice:700000},{...catalog,oneWayFee:1}]){
+  await send('Gợi ý xe 3 triệu');await respond(take('/ai/chat'),found([broken],{budgetVndTotal:3000000,budgetPeriod:'TOTAL'}));
+  assert.equal(c.querySelectorAll('.assistant-chat-cards article').length,0);
+  assert.match(c.textContent,/Phản hồi của trợ lý không hợp lệ/);
+ }
+ await send('Gợi ý xe');await respond(take('/ai/chat'),found([catalog],{budgetVndTotal:3000000,budgetPeriod:'WEEKLY'}));
+ assert.equal(c.querySelectorAll('.assistant-chat-cards article').length,0);
+});
+
 test('C4.2 vehicle cards show backend totals, reasons and trip links; earlier cards survive later turns',async()=>{
  await mount();await open();
  await send('4 người, tổng 3 triệu');
@@ -167,7 +205,8 @@ test('C4.2 vehicle cards show backend totals, reasons and trip links; earlier ca
  assert.match(articles[0].textContent,/Tổng tiền thuê và phí tuyến · 4 ngày/);
  assert.match(articles[0].textContent,/Đủ chỗ cho 4 người · Trong tổng ngân sách · Khớp hộp số ưu tiên/);
  const link=articles[1].querySelector('a').getAttribute('href');
- assert.match(link,/^\/vehicles\/v1\?/);for(const part of ['start=2100-10-22','end=2100-10-26','pickupBranchId=dn','returnBranchId=hn','budget=3000000'])assert.match(link,new RegExp(part));
+ assert.match(link,/^\/vehicles\/v1\?/);for(const part of ['start=2100-10-22','end=2100-10-26','pickupBranchId=dn','returnBranchId=hn'])assert.match(link,new RegExp(part));
+ assert.equal(new URL(link,'http://localhost').searchParams.has('budget'),false,'chat rental budget is not the catalog total including fees');
  assert.match(c.querySelector('.assistant-all').getAttribute('href'),/^\/vehicles\?.*start=2100-10-22/);
  await send('Đổi sang trả tại Đà Nẵng');
  await respond(take('/ai/chat'),found([card('v9',1900000)],{...trip,returnBranchId:'dn'}));
@@ -180,12 +219,12 @@ test('C4.2 vehicle cards show backend totals, reasons and trip links; earlier ca
 test('C4.2 incomplete criteria give plain links; citations show their titles',async()=>{
  await mount();await open();
  await send('Có phải đặt cọc không?');
- await respond(take('/ai/chat'),reply('KDrive đang thử nghiệm cọc giữ chỗ 30%.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'},{id:'K-E02',title:'Hủy đơn có được hoàn tiền không?'}]}));
+ await respond(take('/ai/chat'),reply('KDrive dùng cọc giữ chỗ 30%.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'},{id:'K-E02',title:'Hủy đơn có được hoàn tiền không?'}]}));
  assert.equal(c.querySelector('.assistant-sources').textContent,'Nguồn: Có phải đặt cọc không? · Hủy đơn có được hoàn tiền không?');
  assert.equal(c.querySelector('.assistant-sources a'),null,'sources are text, not internal links');
  await send('Tìm xe');
  await respond(take('/ai/chat'),found([card('v2',2000000)],{...trip,budgetVndTotal:null}));
- assert.equal(c.querySelector('.assistant-chat-cards article a').getAttribute('href'),'/vehicles/v2');
+ assert.match(c.querySelector('.assistant-chat-cards article a').getAttribute('href'),/^\/vehicles\/v2\?start=2100-10-22/,'optional budget does not remove known dates');
 });
 
 test('C4.2 incoherent cards or unknown citation IDs are rejected, never shown',async()=>{
@@ -275,12 +314,41 @@ test('R4 malformed criteria, missing fields or quota in a reply are rejected and
  await send('Ngày mai');assert.deepEqual(JSON.parse(take('/ai/chat').config.data).criteria,{pickupBranchId:'dn',passengers:4});
 });
 
+test('RT-CHAT-MODEL-SEATS the model asked for is carried back; model and group-plan cards say so, never "enough seats" for a car that is not',async()=>{
+ await mount();await open();
+ await send('Thuê Xpander');
+ await respond(take('/ai/chat'),reply('KDrive có mẫu Mitsubishi Xpander.',{intent:'ASK_MISSING',criteria:{askedField:'pickupDate',vehicleModel:'Mitsubishi Xpander'},missing:['pickupDate']}));
+ await send('Đà Nẵng 22/10/2100 đến 26/10/2100');
+ const second=take('/ai/chat');
+ assert.deepEqual(JSON.parse(second.config.data).criteria,{askedField:'pickupDate',vehicleModel:'Mitsubishi Xpander'});
+ const model={...card('v2',2550000),vehicleName:'Mitsubishi Xpander',seats:7,reasonCodes:['MODEL_MATCH']};
+ await respond(second,found([model],{...trip,passengers:null,budgetVndTotal:null,vehicleModel:'Mitsubishi Xpander'}));
+ assert.match(c.querySelector('.assistant-chat-cards article').textContent,/Đúng mẫu bạn hỏi/);
+ await send('Thuê xe cho 8 người');
+ const largest=[{...card('v2',2550000),vehicleName:'Mitsubishi Xpander',seats:7,reasonCodes:['GROUP_OPTION']},
+  {...card('v4',2550000),vehicleName:'Mitsubishi Xpander',seats:7,reasonCodes:['GROUP_OPTION']}];
+ await respond(take('/ai/chat'),found(largest,{...trip,passengers:8,budgetVndTotal:null}));
+ const articles=[...c.querySelectorAll('.assistant-chat-cards')].at(-1).querySelectorAll('article');
+ assert.equal(articles.length,2);
+ assert.match(articles[0].textContent,/Một xe trong phương án thuê nhiều xe · 7 chỗ/);
+ assert.doesNotMatch(articles[0].textContent,/Đủ chỗ cho 8 người/,'a 7-seater is never shown as seating 8');
+});
+
+test('RT-CHAT-MODEL-SEATS a model name that is not plain text is rejected and not stored',async()=>{
+ await mount();await open();
+ for(const vehicleModel of ['<b>Xpander</b>','x'.repeat(61),'X',7]){
+  await send('Thuê Xpander');await respond(take('/ai/chat'),reply('x',{intent:'ASK_MISSING',criteria:{askedField:'pickupDate',vehicleModel},missing:['pickupDate']}));
+  assert.ok(c.querySelector('[role="alert"]'),String(vehicleModel));
+  assert.equal(bubbles().some(b=>b.includes('Trợ lý: x')),false);
+ }
+});
+
 test('R4 the "no information" answer offers the vehicle search page; sourced answers do not',async()=>{
  await mount();await open();
  await send('Xe có ghế trẻ em không?');await respond(take('/ai/chat'),reply('Mình chưa có thông tin về câu hỏi này.'));
  const turn=[...c.querySelectorAll('.assistant-turn')].at(-1);
  assert.equal(turn.querySelector('a').getAttribute('href'),'/vehicles');
- await send('Có cần đặt cọc không?');await respond(take('/ai/chat'),reply('Cọc thử nghiệm.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'}]}));
+ await send('Có cần đặt cọc không?');await respond(take('/ai/chat'),reply('Cọc giữ chỗ.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'}]}));
  const sourced=[...c.querySelectorAll('.assistant-turn')].at(-1);
  assert.equal(sourced.querySelector('a'),null);
 });
@@ -394,4 +462,15 @@ test('L4 follow-ups repeating a source or a suggestion are rejected',async()=>{
   assert.ok(c.querySelector('[role="alert"]'),JSON.stringify(bad));
   assert.equal(bubbles().some(b=>b.includes('Trợ lý: y')),false);
  }
+});
+
+test('RT-CHAT-UNSENT: an answered question, even a different one, removes the old unsent notice',async()=>{
+ await mount();await open();
+ await send('Câu A');const a=take('/ai/chat');await type('Câu nháp');
+ await act(async()=>a.reject({config:a.config,response:{status:503,data:{message:'Trợ lý chưa trả lời được.'}}}));
+ assert.ok(c.querySelector('.assistant-unsent'),'the failed question is offered again');
+ await send('Câu E khác');const e=take('/ai/chat');
+ assert.ok(c.querySelector('.assistant-unsent'),'still offered while the other question waits');
+ await respond(e,reply('Trả lời E'));
+ assert.equal(c.querySelector('.assistant-unsent'),null);
 });

@@ -23,7 +23,6 @@ export default function PaymentSchedule({ booking }) {
         </div>
       </dl>
       <p className="text-sm text-muted">
-        {schedule.demo ? "Bản thử nghiệm: không thu tiền thật. " : ""}
         Hóa đơn phát hành khi hoàn tất không chứng minh đã thanh toán. Cọc giữ chỗ không phải tiền đảm bảo thiệt hại.
       </p>
     </section>

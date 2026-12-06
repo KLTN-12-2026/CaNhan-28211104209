@@ -48,7 +48,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
     "app.mail.mode=dev-log", "app.seed-enabled=true", "app.seed-password=MatrixFixtureOnly123!",
     "app.deposit-enabled=true", "app.deposit-method=DEMO_QR_MANUAL", "app.return-policy-enabled=true",
     "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false",
-    "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
+    "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
     "app.payment-reconcile-ms=86400000",
     // Product default (application.yml); src/test/resources turns it off for older suites.
     "app.contract-acceptance-enabled=true",
@@ -72,6 +72,7 @@ class EndpointAuthorizationMatrixTest {
     // Handwritten expectations. Shared status vectors are deliberately NOT computed from roles.
     static final List<Row> B1 = List.of(
         r("API-001", "GET", "/admin/accounts", "/admin/accounts", "accounts", "401 401 403 403 403 403 403 403 200"),
+        r("TS8-COORDS", "GET", "/admin/branch-coordinates", "/admin/branch-coordinates", "branch coordinates", "401 401 403 403 403 403 403 403 200"),
         r("API-004", "GET", "/admin/ai/chat-gaps", "/admin/ai/chat-gaps", "gaps", "401 401 403 403 403 403 403 403 200"),
         r("API-010", "GET", "/admin/location-categories", "/admin/location-categories", "categories", "401 401 403 403 403 403 403 403 200"),
         r("API-013", "GET", "/admin/locations", "/admin/locations", "locations", "401 401 403 403 403 403 403 403 200"),
@@ -138,6 +139,7 @@ class EndpointAuthorizationMatrixTest {
         r("API-046", "POST", "/ai/itineraries/preview", "/ai/itineraries/preview", "start location without verified schedule metadata", "401 401 403 200 200 403 403 403 403"),
         r("API-049", "POST", "/ai/recommendations", "/ai/recommendations", "recommendation disabled", "401 401 403 503 503 403 403 403 403"),
         r("API-050", "POST", "/ai/routes/preview", "/ai/routes/preview", "routing disabled; two active locations", "401 401 403 503 503 403 403 403 403"),
+        r("TS8-TRIP", "POST", "/ai/trip-routes/suggest", "/ai/trip-routes/suggest", "routing disabled; dn->hn trip date", "401 401 403 503 503 403 403 403 403"),
         r("API-058", "POST", "/bookings", "/bookings", "own vehicle dn->dn; calendar dates; license with photos", "401 401 403 201 201 403 403 403 403"),
         r("API-059", "POST", "/bookings/quote", "/bookings/quote", "own vehicle dn->dn; calendar dates", "401 401 200 200 200 403 403 403 403"),
         r("API-061", "POST", "/bookings/{id}/actions", "/bookings/{b2}/actions", "PENDING dn->dn without deposit; REJECTED", "401 401 403 403 403 200 403 403 403"),
@@ -151,6 +153,8 @@ class EndpointAuthorizationMatrixTest {
         r("API-075", "POST", "/bookings/{id}/rental-balance", "/bookings/{b2}/rental-balance", "CONFIRMED dn->dn; rental-balance policy; full rent", "401 401 403 403 403 200 403 403 403"),
         r("API-076", "POST", "/bookings/{id}/rental-balance/refund", "/bookings/{b2}/rental-balance/refund", "rent recorded by SP, then business cancellation", "401 401 403 403 403 403 403 403 200"),
         r("API-077", "POST", "/bookings/{id}/rental-balance/reverse", "/bookings/{b2}/rental-balance/reverse", "rent recorded by SP", "401 401 403 403 403 403 403 403 200"),
+        r("TS6-PROPOSE", "POST", "/bookings/{id}/other-penalties", "/bookings/{b2}/other-penalties", "RETURNED hn; Staff proposal", "401 401 403 403 403 403 200 403 403"),
+        r("TS6-DECIDE", "POST", "/bookings/{id}/other-penalties/{penaltyId}/decision", "/bookings/{b2}/other-penalties/{t}/decision", "pending penalty; Admin approval", "401 401 403 403 403 403 403 403 200"),
         r("API-079", "POST", "/bookings/{id}/return-settlements", "/bookings/{b2}/return-settlements", "late hn->hn RETURNED by SR; RECEIPT of the outstanding amount", "401 401 403 403 403 403 200 403 403"),
         r("API-085", "POST", "/incidents", "/incidents", "IN_PROGRESS dn->hn with handover record", "401 401 200 200 404 200 200 404 200"),
         r("API-086", "POST", "/incidents/{id}/actions", "/incidents/{b2incident}/actions", "OPEN incident on COMPLETED dn->hn; ASSESSED", "401 401 403 403 404 200 200 404 200"),
@@ -173,6 +177,7 @@ class EndpointAuthorizationMatrixTest {
         r("API-007", "DELETE", "/admin/branches/{id}", "/admin/branches/{t}?expectedVersion=0", "unused fresh branch", ADMIN_ONLY + "204"),
         r("API-008", "PUT", "/admin/branches/{id}", "/admin/branches/{t}", "fresh branch; rename", ADMIN_ONLY + "200"),
         r("API-009", "PUT", "/admin/branches/{id}/status", "/admin/branches/{t}/status", "fresh branch; INACTIVE", ADMIN_ONLY + "200"),
+        r("TS8-LOCATE", "PUT", "/admin/branches/{id}/coordinates", "/admin/branches/{t}/coordinates", "fresh branch; coordinates", ADMIN_ONLY + "200"),
         r("API-011", "POST", "/admin/location-categories", "/admin/location-categories", "unique category name", ADMIN_ONLY + "201"),
         r("API-012", "PUT", "/admin/location-categories/{id}", "/admin/location-categories/{t}", "fresh category; current revision", ADMIN_ONLY + "200"),
         r("API-014", "POST", "/admin/locations", "/admin/locations", "new ACTIVE location", ADMIN_ONLY + "201"),
@@ -199,14 +204,25 @@ class EndpointAuthorizationMatrixTest {
         r("API-043", "PUT", "/admin/{kind:vehicle-brands|vehicle-categories|amenities}/{id}", "/admin/vehicle-brands/{t}", "fresh brand; current revision", ADMIN_ONLY + "200")
     );
     // U0 is refused with EMAIL_NOT_VERIFIED (email-verification.md); other U0 403s are role/branch refusals.
-    static final Set<String> UNVERIFIED = Set.of("API-044", "API-045", "API-046", "API-049", "API-050", "API-058", "API-068", "API-069", "API-089");
+    static final Set<String> UNVERIFIED = Set.of("API-044", "API-045", "API-046", "API-049", "API-050", "TS8-TRIP", "API-058", "API-068", "API-069", "API-089");
 
-    // B1 + B2 + B3 together declare every runtime mapping; nothing is pending any more.
-    static final List<Row> ALL = Stream.of(B1, B2, B3).flatMap(List::stream).toList();
+    // TS3: explicit expectations for notice ownership, branch writes and role denial.
+    static final List<Row> B4 = List.of(
+        r("API-106", "GET", "/incidents/my-violations", "/incidents/my-violations", "owned structured notice", "401 401 200 200 200 403 403 403 403"),
+        r("API-107", "POST", "/incidents/{id}/fine-payment", "/incidents/{id}/fine-payment", "UNPAID completed dn->hn notice; customer paid with evidence", "401 401 403 403 403 200 200 404 200"),
+        r("API-108", "POST", "/incidents/{id}/resend-notice", "/incidents/{id}/resend-notice", "notice with no successful mail delivery", "401 401 403 403 403 200 200 404 200")
+    );
+    static final List<Row> B5 = List.of(
+        r("API-109", "GET", "/incidents/my-claims", "/incidents/my-claims", "owned compensation claims", "401 401 200 200 200 403 403 403 403"),
+        r("API-110", "POST", "/incidents/{id}/claim-payment", "/incidents/{id}/claim-payment", "CLAIMED compensation; full customer payment", "401 401 403 403 403 200 200 404 200"),
+        r("API-111", "POST", "/incidents/{id}/resend-claim", "/incidents/{id}/resend-claim", "claim with no successful email", "401 401 403 403 403 200 200 404 200")
+    );
+    // B1 + B2 + B3 + B4 + B5 together declare every runtime mapping.
+    static final List<Row> ALL = Stream.of(B1, B2, B3, B4, B5).flatMap(List::stream).toList();
     static final List<Row> WRITES = Stream.concat(B2.stream(), B3.stream()).toList();
 
     static Stream<Case> cases() {
-        return ALL.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
+        return ALL.stream().filter(row -> !B4.contains(row) && !B5.contains(row)).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
     }
 
     @Autowired MockMvc mvc;
@@ -364,11 +380,12 @@ class EndpointAuthorizationMatrixTest {
             }
         });
         List<String> declared = ALL.stream().map(Row::key).toList();
-        assertEquals(105, actual.size()); assertEquals(105, declared.size());
+        assertEquals(116, actual.size()); assertEquals(116, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
-        assertEquals(50, B1.size()); assertEquals(24, B2.size()); assertEquals(31, B3.size());
-        assertEquals(105, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
+        assertEquals(51, B1.size()); assertEquals(27, B2.size()); assertEquals(32, B3.size());
+        assertEquals(3, B4.size());
+        assertEquals(116, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
         for (Row row : ALL) assertEquals(9, row.statuses.split(" ").length, row.id);
         assertTrue(WRITES.stream().allMatch(row -> !row.method.equals("GET")), "B2/B3 hold writes only");
         assertTrue(B3.stream().allMatch(row -> row.pattern.startsWith("/admin/") && row.statuses.startsWith(ADMIN_ONLY)), "B3 is admin-only");
@@ -386,6 +403,70 @@ class EndpointAuthorizationMatrixTest {
         if (response.getStatus() >= 400) denied(c, response);
         else readBody(c, response);
     }
+    static Stream<Case> noticeCases() {
+        return B4.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row,who)));
+    }
+    @ParameterizedTest(name = "{0}") @MethodSource("noticeCases")
+    void violationAuthorizationMatrix(Case c) throws Exception {
+        Account owner = account(c.who == Who.U0 ? Who.U0 : Who.U1);
+        Account caller = Set.of(Who.U0, Who.U1).contains(c.who) ? owner : actors.get(c.who);
+        Booking booking = booking(owner, "COMPLETED", "dn", "hn");
+        String id = UUID.randomUUID().toString();
+        jdbc.update("insert into incident_cases(id,booking_id,reported_by,kind,occurred_at,reported_at,description,status,assessed_damage,third_party_coverage,requested_amount,version,notice_number,issuing_authority,violation_act,fine_amount,fine_due_date,fine_payment_status) values(?,?,?,'VIOLATION',?,?,'Matrix notice','OPEN',0,0,0,0,'MATRIX-NOTICE','Fixture authority','Fixture violation',1500000,?,'UNPAID')",
+            id, booking.id, actors.get(Who.SP).id, java.sql.Timestamp.from(Instant.now().minusSeconds(3600)), java.sql.Timestamp.from(Instant.now()), java.sql.Date.valueOf(LocalDate.now(VN).plusDays(3)));
+        String url = c.row.url.replace("{id}", id);
+        var request = request(HttpMethod.valueOf(c.row.method), "/api/v1" + url);
+        if (c.row.method.equals("POST")) request.contentType("application/json").content(json.writeValueAsString(
+            c.row.id.equals("API-107") ? Map.of("version",0,"next","CUSTOMER_PAID","evidence","Matrix receipt") : Map.of("version",0)));
+        authenticate(request, c.who, caller);
+        String before = businessState();
+        var response = mvc.perform(request).andReturn().getResponse();
+        assertEquals(c.row.status(c.who), response.getStatus(), c + " -> " + response.getContentAsString());
+        if (response.getStatus() >= 400) {
+            assertEquals(before, businessState(), "Rejected notice request must preserve all business data");
+            denied(c,response);
+        } else if (c.row.id.equals("API-106")) {
+            JsonNode list = json.readTree(response.getContentAsByteArray());
+            assertTrue(list.isArray());
+            for (var item : list) assertEquals(caller.id, jdbc.queryForObject("select user_id from bookings where id=?",String.class,item.at("/incident/bookingId").asText()));
+            if (Set.of(Who.U0,Who.U1).contains(c.who)) assertTrue(java.util.stream.StreamSupport.stream(list.spliterator(),false).anyMatch(item -> id.equals(item.at("/incident/id").asText())));
+            else assertTrue(list.isEmpty(), "Non-owner must not see another customer's notice");
+            assertEquals(before,businessState(),"Reading notices must not mutate data");
+        } else if (c.row.id.equals("API-107")) {
+            var row=jdbc.queryForMap("select fine_payment_status,fine_payment_evidence,requested_amount,status from incident_cases where id=?",id);
+            assertEquals("CUSTOMER_PAID",row.get("fine_payment_status"));assertEquals("Matrix receipt",row.get("fine_payment_evidence"));
+            assertEquals(0L,((Number)row.get("requested_amount")).longValue());assertEquals("OPEN",row.get("status"));
+            assertEquals(1,count("select count(*) from incident_events where case_id=? and actor_id=? and action='CUSTOMER_PAID'",id,caller.id));
+        } else {
+            assertNotNull(jdbc.queryForObject("select email_sent_at from incident_cases where id=?",Object.class,id));
+            assertEquals("UNPAID",jdbc.queryForObject("select fine_payment_status from incident_cases where id=?",String.class,id));
+        }
+    }
+
+    static Stream<Case> claimCases() { return B5.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row,who))); }
+    @ParameterizedTest(name = "{0}") @MethodSource("claimCases")
+    void compensationAuthorizationMatrix(Case c) throws Exception {
+        Account owner=account(c.who==Who.U0?Who.U0:Who.U1);
+        Account caller=Set.of(Who.U0,Who.U1).contains(c.who)?owner:actors.get(c.who);
+        Booking booking=booking(owner,"COMPLETED","dn","hn");String id=UUID.randomUUID().toString();
+        jdbc.update("insert into incident_cases(id,booking_id,reported_by,kind,occurred_at,reported_at,description,status,assessed_damage,third_party_coverage,requested_amount,responsibility_basis,version,claim_due_date) values(?,?,?,'DAMAGE',?,?,'Matrix claim','CLAIMED',1500000,0,1500000,'Matrix basis',0,?)",id,booking.id,actors.get(Who.SP).id,java.sql.Timestamp.from(Instant.now().minusSeconds(3600)),java.sql.Timestamp.from(Instant.now()),java.sql.Date.valueOf(LocalDate.now(VN).plusDays(3)));
+        var request=request(HttpMethod.valueOf(c.row.method),"/api/v1"+c.row.url.replace("{id}",id));
+        if(c.row.method.equals("POST"))request.contentType("application/json").content(json.writeValueAsString(c.row.id.equals("API-110")?Map.of("version",0,"next","CUSTOMER_PAID","amount",1500000,"evidence","Matrix claim receipt"):Map.of("version",0)));
+        authenticate(request,c.who,caller);String before=businessState();var response=mvc.perform(request).andReturn().getResponse();
+        assertEquals(c.row.status(c.who),response.getStatus(),c+" -> "+response.getContentAsString());
+        if(response.getStatus()>=400){assertEquals(before,businessState());denied(c,response);}
+        else if(c.row.id.equals("API-109")){
+            var body=json.readTree(response.getContentAsByteArray());var list=body.path("claims");assertTrue(list.isArray());
+            for(var item:list)assertEquals(caller.id,jdbc.queryForObject("select user_id from bookings where id=?",String.class,item.at("/incident/bookingId").asText()));
+            if(Set.of(Who.U0,Who.U1).contains(c.who))assertTrue(java.util.stream.StreamSupport.stream(list.spliterator(),false).anyMatch(item->id.equals(item.at("/incident/id").asText())));else assertTrue(list.isEmpty());
+            assertEquals(0,body.at("/debt/count").asInt());assertEquals(before,businessState());
+        }else if(c.row.id.equals("API-110")){
+            assertEquals("CUSTOMER_PAID",jdbc.queryForObject("select claim_payment_status from incident_cases where id=?",String.class,id));
+            assertEquals("Matrix claim receipt",jdbc.queryForObject("select claim_payment_evidence from incident_cases where id=?",String.class,id));
+            assertEquals(1,count("select count(*) from incident_events where case_id=? and actor_id=? and action='CUSTOMER_PAID'",id,caller.id));
+        }else assertNotNull(jdbc.queryForObject("select claim_email_sent_at from incident_cases where id=?",Object.class,id));
+    }
+
     String resolve(String url, Who who) {
         for (var e : fixture.entrySet()) if (!e.getKey().startsWith("u0-")) {
             String value = who == Who.U0 ? fixture.getOrDefault("u0-" + e.getKey(), e.getValue()) : e.getValue();
@@ -431,6 +512,7 @@ class EndpointAuthorizationMatrixTest {
         switch (id) {
             case "API-001" -> { assertTrue(has(b, "id", actors.get(Who.U0).id)); assertFalse(b.toString().contains("passwordHash")); }
             case "API-004" -> { assertTrue(b.path("days").isArray()); assertTrue(b.path("since").isTextual()); }
+            case "TS8-COORDS" -> { assertTrue(has(b, "branchId", "dn")); assertTrue(has(b, "branchId", "hn")); }
             case "API-010" -> assertTrue(has(b, "id", "matrix-category"));
             case "API-013", "API-047" -> assertTrue(has(b, "id", "matrix-location"));
             case "API-015" -> { assertEquals("matrix-location", b.path("id").asText()); assertEquals("Matrix location", b.path("name").asText()); }
@@ -460,7 +542,7 @@ class EndpointAuthorizationMatrixTest {
                 assertTrue(b.path("payments").isArray()); assertTrue(b.path("refunds").isArray());
                 if (c.who == Who.U1) assertFalse(b.has("events"));
             }
-            case "API-067" -> { assertEquals(390000, b.path("amount").asLong()); assertFalse(b.path("payload").asText().isBlank()); assertEquals("Mô phỏng — Không chuyển tiền thật", b.path("warning").asText()); }
+            case "API-067" -> { assertEquals(390000, b.path("amount").asLong()); assertFalse(b.path("payload").asText().isBlank()); assertFalse(b.has("warning"), "RT-QRREAL: no simulation warning"); }
             case "API-071" -> { assertEquals(1, b.size()); assertEquals(2800000, b.get(0).path("total").asLong()); assertEquals(2, b.get(0).path("items").size()); }
             case "API-078" -> { assertEquals(0, b.at("/assessment/amountVnd").asLong(-1)); assertEquals("EARLY", b.at("/assessment/timing").asText()); assertTrue(b.has("version")); }
             case "API-080" -> { assertEquals(ownerFixture(c.who, "completed"), b.path("booking_id").asText()); assertEquals(5, b.path("rating").asInt()); }
@@ -593,7 +675,7 @@ class EndpointAuthorizationMatrixTest {
 
     // ---------------------------------------------------------------- TS1-B2
     static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
-    static final Set<String> BOOKING_ROWS = Set.of("API-061", "API-063", "API-065", "API-068", "API-069", "API-070", "API-072",
+    static final Set<String> BOOKING_ROWS = Set.of("TS6-PROPOSE", "TS6-DECIDE", "API-061", "API-063", "API-065", "API-068", "API-069", "API-070", "API-072",
         "API-074", "API-075", "API-076", "API-077", "API-079", "API-085", "API-086", "API-099");
     static final Set<String> APPROVED_PHOTOS = Set.of("API-065", "API-068", "API-069", "API-070");
     final java.util.concurrent.atomic.AtomicInteger b2Serial = new java.util.concurrent.atomic.AtomicInteger();
@@ -623,11 +705,14 @@ class EndpointAuthorizationMatrixTest {
             case "API-046" -> { body.put("tripDate", trip.toString()); body.put("startTime", "08:00"); body.put("endTime", "17:00"); body.put("startLocationId", "matrix-location"); }
             case "API-049" -> body.put("requestId", "matrix-b2-" + n);
             case "API-050" -> body.put("locationIds", List.of("matrix-location", "matrix-location-2"));
+            case "TS8-TRIP" -> { body.put("pickupBranchId", "dn"); body.put("returnBranchId", "hn"); body.put("date", trip.toString()); }
             case "API-058", "API-059" -> {
+                // U2 is shared across matrix rows; its earlier successful create must not overlap this quote.
+                if ("API-059".equals(id)) trip = trip.plusDays(3);
                 vehicle = vehicle("dn", n);
                 body.put("vehicleId", vehicle); body.put("pickupBranchId", "dn"); body.put("returnBranchId", "dn");
                 body.put("pickupDate", trip.toString()); body.put("returnDate", trip.plusDays(2).toString());
-                body.put("expectedTotal", 1300000); body.put("returnPolicyVersion", "same-branch-return-v1"); body.put("returnPolicyAccepted", true);
+                body.put("expectedTotal", 1300000); body.put("returnPolicyVersion", "return-v2"); body.put("returnPolicyAccepted", true);
             }
             case "API-089" -> {
                 body.put("title", "Matrix B2 itinerary"); body.put("fingerprint", "matrix-unverified"); body.put("tripDate", trip.toString());
@@ -677,7 +762,7 @@ class EndpointAuthorizationMatrixTest {
                 if (id.equals("API-077")) { body.put("reason", "Matrix: nhập nhầm"); body.put("idempotencyKey", UUID.randomUUID().toString()); body.put("expectedVersion", version(b.id)); body.put("confirmed", true); }
                 else body.putAll(balance(1300000, id.equals("API-075") ? "PT-" + n : null, version(b.id)));
             }
-            case "API-079" -> {
+            case "API-079", "TS6-PROPOSE", "TS6-DECIDE" -> {
                 b = booking(owner, "IN_PROGRESS", "hn", "hn"); b.vehicleId = vehicle("hn", n);
                 b.startAt = t.minus(Duration.ofDays(4)); b.endAt = t.minus(Duration.ofDays(2));
                 b.returnPolicyVersion = ReturnPolicy.VERSION; b.returnPolicySnapshot = returnPolicy.snapshot(650000);
@@ -689,6 +774,15 @@ class EndpointAuthorizationMatrixTest {
                 send(Who.SR, HttpMethod.POST, "/bookings/" + b.id + "/actions", Map.of("next", "RETURNED", "version", preview.path("version").asLong(),
                     "condition", "Matrix return", "returnPreviewDate", preview.at("/assessment/actualReturnDate").asText(),
                     "expectedLateAmount", late, "fuelLevel", 5, "odometerKm", 12150), 200);
+                if (id.startsWith("TS6-")) {
+                    body.put("expectedVersion", version(b.id)); body.put("amountVnd", 100000); body.put("reason", "Matrix penalty reason");
+                    if (id.equals("TS6-DECIDE")) {
+                        JsonNode proposed=send(Who.SR,HttpMethod.POST,"/bookings/"+b.id+"/other-penalties",body,200);
+                        target=proposed.at("/returnAssessment/otherPenalties/0/id").asText();
+                        body.clear();body.put("status","APPROVED");body.put("expectedVersion",version(b.id));
+                    }
+                    break;
+                }
                 body.put("kind", "RECEIPT"); body.put("amountVnd", late); body.put("reason", "Matrix: thu khoản vượt hạn");
                 body.put("expectedVersion", version(b.id)); body.put("idempotencyKey", UUID.randomUUID().toString()); body.put("confirmed", true);
                 body.put("method", "CASH"); body.put("reference", "MXS-" + n);
@@ -721,6 +815,7 @@ class EndpointAuthorizationMatrixTest {
             case "API-007" -> target = branch(String.valueOf(n));
             case "API-008" -> { target = branch(String.valueOf(n)); body.put("name", "Matrix renamed " + n); body.put("address", "Synthetic new address"); body.put("version", 0); }
             case "API-009" -> { target = branch(String.valueOf(n)); body.put("status", "INACTIVE"); body.put("expectedVersion", 0); }
+            case "TS8-LOCATE" -> { target = branch(String.valueOf(n)); body.put("latitude", new java.math.BigDecimal("16.0544000")); body.put("longitude", new java.math.BigDecimal("108.2022000")); body.put("expectedVersion", 0); }
             case "API-011" -> body.put("name", "Matrix category " + n);
             case "API-012" -> {
                 target = UUID.randomUUID().toString();
@@ -844,6 +939,12 @@ class EndpointAuthorizationMatrixTest {
             case "API-075" -> { assertEquals("RECORDED", r.at("/rentalBalance/status").asText()); assertEquals(1300000L, ((Number) col(bid, "rental_balance_amount")).longValue()); }
             case "API-076" -> { assertEquals("REFUNDED", r.at("/rentalBalance/status").asText()); assertEquals("CANCELLED", col(bid, "status")); }
             case "API-077" -> { assertEquals("DUE", r.at("/rentalBalance/status").asText()); assertNull(col(bid, "rental_balance_amount")); }
+            case "TS6-PROPOSE", "TS6-DECIDE" -> {
+                var stored=json.readTree((String)col(bid,"return_assessment"));
+                assertEquals(id.equals("TS6-PROPOSE")?"PENDING_APPROVAL":"APPROVED",stored.at("/otherPenalties/0/status").asText());
+                assertEquals(100000,stored.at("/otherPenalties/0/amountVnd").asLong());
+                assertEquals(stored.at("/otherPenalties"),r.at("/returnAssessment/otherPenalties"));
+            }
             case "API-079" -> {
                 var row = jdbc.queryForMap("select kind,amount,actor_id from booking_return_settlements where booking_id=?", bid);
                 assertEquals("RECEIPT", row.get("kind")); assertEquals(((Number) body.get("amountVnd")).longValue(), ((Number) row.get("amount")).longValue()); assertEquals(caller.id, row.get("actor_id"));
@@ -874,6 +975,12 @@ class EndpointAuthorizationMatrixTest {
             case "API-007" -> assertEquals(0, count("select count(*) from branches where id=?", target));
             case "API-008" -> { var row = jdbc.queryForMap("select name,version from branches where id=?", target); assertEquals(body.get("name"), row.get("name")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
             case "API-009" -> assertEquals("INACTIVE", jdbc.queryForObject("select status from branches where id=?", String.class, target));
+            case "TS8-LOCATE" -> {
+                var row = jdbc.queryForMap("select latitude,longitude,version from branches where id=?", target);
+                assertEquals(0, new java.math.BigDecimal("16.0544000").compareTo((java.math.BigDecimal) row.get("latitude")));
+                assertEquals(0, new java.math.BigDecimal("108.2022000").compareTo((java.math.BigDecimal) row.get("longitude")));
+                assertEquals(1L, ((Number) row.get("version")).longValue()); assertEquals(target, r.path("branchId").asText());
+            }
             case "API-011" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from location_categories where id=?", String.class, r.path("id").asText()));
             case "API-012" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from location_categories where id=?", String.class, target));
             case "API-014", "API-016" -> {
@@ -961,8 +1068,8 @@ class EndpointAuthorizationMatrixTest {
             default -> switch (c.row.id) {
                 case "API-045" -> "Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.";
                 case "API-049" -> "Gợi ý xe chưa được bật.";
-                case "API-050" -> "Tính năng xem tuyến chưa được bật.";
-                case "API-069" -> "Phương thức QR DEMO không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
+                case "API-050", "TS8-TRIP" -> "Tính năng xem tuyến chưa được bật.";
+                case "API-069" -> "Phương thức chuyển khoản QR không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
                 case "API-023", "API-025" -> "VNPAY Sandbox chưa được cấu hình. Chưa phát sinh thanh toán.";
                 default -> null;
             };

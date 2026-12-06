@@ -45,7 +45,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
     "app.mail.mode=dev-log", "app.seed-enabled=true", "app.seed-password=JourneyFixtureOnly123!",
     "app.deposit-enabled=true", "app.deposit-method=DEMO_QR_MANUAL", "app.rental-balance-enabled=true",
     "app.return-policy-enabled=true", "app.contract-acceptance-enabled=true", "app.payment-reconcile-ms=86400000",
-    "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false", "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
+    "app.ai-recommendation-enabled=false", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
 @AutoConfigureMockMvc
@@ -178,7 +178,7 @@ class RoleJourneyHttpTest {
     Map<String, Object> bookingBody(String vehicle, String returnBranch, LocalDate pickup, LocalDate back, long expectedTotal) {
         var body = m("vehicleId", vehicle, "pickupBranchId", "dn", "returnBranchId", returnBranch, "pickupDate", pickup.toString(),
             "returnDate", back.toString(), "expectedTotal", expectedTotal);
-        if (returnBranch.equals("dn")) { body.put("returnPolicyVersion", "same-branch-return-v1"); body.put("returnPolicyAccepted", true); }
+        body.put("returnPolicyVersion", "return-v2"); body.put("returnPolicyAccepted", true);
         return body;
     }
 
@@ -254,24 +254,26 @@ class RoleJourneyHttpTest {
         assertEquals("HANDOVER", handed.get("kind")); assertEquals("dn", handed.get("branch_id")); assertEquals(spId, handed.get("actor_id"));
         assertEquals(12000L, ((Number) handed.get("odometer_km")).longValue());
 
-        // Returned on 08/12, one Vietnam day after the booked return day: 1 × 650 000 đ, collected before completion.
+        // Returned on 08/12, one Vietnam day after the booked return day: 1 × 650 000 đ + 65 000 đ penalty, collected before completion.
         clock.value = Instant.parse("2026-12-08T03:00:00Z");
         var preview = call(sp, HttpMethod.GET, "/bookings/" + id + "/return-preview", null, 200);
-        assertEquals(DAILY, preview.at("/assessment/amountVnd").asLong());
+        assertEquals(715000, preview.at("/assessment/amountVnd").asLong());
+        assertEquals(650000, preview.at("/assessment/lateRent").asLong());
+        assertEquals(65000, preview.at("/assessment/latePenalty").asLong());
         assertEquals("2026-12-08", preview.at("/assessment/actualReturnDate").asText());
         call(sp, HttpMethod.POST, "/bookings/" + id + "/actions", m("next", "RETURNED", "version", preview.path("version").asLong(), "condition", "Xe trả đủ",
-            "returnPreviewDate", "2026-12-08", "expectedLateAmount", DAILY, "fuelLevel", 5, "odometerKm", 12150), 200);
+            "returnPreviewDate", "2026-12-08", "expectedLateAmount", 715000, "fuelLevel", 5, "odometerKm", 12150), 200);
         assertEquals("RETURNED", col(id, "status")); assertEquals("dn", col(id, "actual_return_branch_id"));
         refused(sp, HttpMethod.POST, "/bookings/" + id + "/actions", m("next", "COMPLETED", "version", version(id)), 409,
             "Khoản vượt hạn chưa thu. Chưa thể hoàn tất đơn; cần xử lý khoản còn phải thu.");
         assertEquals(0, count("select count(*) from invoices where booking_id=?", id));
-        call(sp, HttpMethod.POST, "/bookings/" + id + "/return-settlements", m("kind", "RECEIPT", "amountVnd", DAILY, "reason", "Thu khoản vượt hạn 1 ngày",
+        call(sp, HttpMethod.POST, "/bookings/" + id + "/return-settlements", m("kind", "RECEIPT", "amountVnd", 715000, "reason", "Thu khoản vượt hạn 1 ngày",
             "expectedVersion", version(id), "idempotencyKey", UUID.randomUUID().toString(), "confirmed", true, "method", "CASH", "reference", "VH-" + id.substring(0, 8)), 200);
         call(sp, HttpMethod.POST, "/bookings/" + id + "/actions", m("next", "COMPLETED", "version", version(id)), 200);
         assertEquals("COMPLETED", col(id, "status"));
         var invoice = call(c.token, HttpMethod.GET, "/bookings/" + id + "/invoice", null, 200);
         assertEquals(1, invoice.size());
-        assertEquals(RENT + DAILY, invoice.get(0).path("total").asLong(), "rent + late amount (return-policy.md)");
+        assertEquals(RENT + 715000, invoice.get(0).path("total").asLong(), "rent + late amount (return-policy.md)");
         assertEquals(0, count("select count(*) from payment_transactions where booking_id=? and amount<>?", id, DEPOSIT), "rent and late amount stay out of the deposit ledger");
         var car1 = jdbc.queryForMap("select current_branch_id,status from vehicles where id=?", car);
         assertEquals("dn", car1.get("current_branch_id")); assertEquals("ACTIVE", car1.get("status"));
@@ -307,11 +309,13 @@ class RoleJourneyHttpTest {
         refused(sr, HttpMethod.POST, "/bookings/" + id + "/actions", handover(id), 403, "Không có quyền thực hiện thao tác.");
         call(sp, HttpMethod.POST, "/bookings/" + id + "/actions", handover(id), 200);
 
-        // Back on time at Hà Nội: only the return branch receives it; no late-return policy on a one-way booking.
+        // Back on time at Hà Nội: only the return branch receives it; v2 also applies to one-way bookings.
         clock.value = Instant.parse("2026-12-07T03:00:00Z");
         var returned = m("next", "RETURNED", "version", version(id), "condition", "Xe trả tại Hà Nội", "fuelLevel", 5, "odometerKm", 12900);
         refused(sp, HttpMethod.POST, "/bookings/" + id + "/actions", returned, 403, "Không có quyền thực hiện thao tác.");
-        refused(sr, HttpMethod.GET, "/bookings/" + id + "/return-preview", null, 409, "Đơn không áp dụng chính sách nhận trả mới.");
+        var preview = call(sr, HttpMethod.GET, "/bookings/" + id + "/return-preview", null, 200);
+        assertEquals(0, preview.at("/assessment/lateTotal").asLong());
+        returned.put("returnPreviewDate", "2026-12-07"); returned.put("expectedLateAmount", 0);
         call(sr, HttpMethod.POST, "/bookings/" + id + "/actions", returned, 200);
         assertEquals("hn", col(id, "actual_return_branch_id"));
         assertEquals("hn", jdbc.queryForObject("select current_branch_id from vehicles where id=?", String.class, car), "the car is now at the return branch");
@@ -339,21 +343,26 @@ class RoleJourneyHttpTest {
         refused(c.token, HttpMethod.POST, url, step("DISPUTED", 1), 403, "Không có quyền thực hiện thao tác.");
         refused(sr, HttpMethod.POST, url, step("CLAIMED", 1), 403, "Không có quyền thực hiện thao tác.");
         tick();
-        call(admin, HttpMethod.POST, url, step("CLAIMED", 1), 200);
+        refused(admin, HttpMethod.POST, url, step("CLAIMED", 1), 400, "Hạn trả bồi thường phải sau hôm nay theo giờ Việt Nam.");
+        call(admin, HttpMethod.POST, url, claim(1, LocalDate.of(2026, 12, 14)), 200);
         tick();
-        call(c.token, HttpMethod.POST, url, step("DISPUTED", 2), 200);
+        call(c.token, HttpMethod.POST, url, step("DISPUTED", 3), 200);
         tick();
-        call(sr, HttpMethod.POST, url, assess(3, 1000000, 0, 1000000), 200);
+        call(sr, HttpMethod.POST, url, assess(4, 1000000, 0, 1000000), 200);
         tick();
-        call(admin, HttpMethod.POST, url, step("CLAIMED", 4), 200);
+        call(admin, HttpMethod.POST, url, claim(5, LocalDate.of(2026, 12, 15)), 200);
         tick();
-        call(admin, HttpMethod.POST, url, step("CLOSED", 5), 200);
-        refused(admin, HttpMethod.POST, url, assess(6, 1000000, 0, 1000000), 409, "Hồ sơ đã đóng.");
+        refused(admin, HttpMethod.POST, url, step("CLOSED", 7), 409, "Cần ghi nhận đã trả hoặc miễn trước khi đóng hồ sơ.");
+        call(sr, HttpMethod.POST, "/incidents/" + incident + "/claim-payment",
+            m("next", "CUSTOMER_PAID", "version", 7, "amount", 1000000, "evidence", "Khách đã chuyển khoản đủ bồi thường"), 200);
+        tick();
+        call(admin, HttpMethod.POST, url, step("CLOSED", 8), 200);
+        refused(admin, HttpMethod.POST, url, assess(9, 1000000, 0, 1000000), 409, "Hồ sơ đã đóng.");
         var closed = jdbc.queryForMap("select status,assessed_damage,third_party_coverage,requested_amount from incident_cases where id=?", incident);
         assertEquals("CLOSED", closed.get("status")); assertEquals(1000000L, ((Number) closed.get("requested_amount")).longValue());
         var events = call(c.token, HttpMethod.GET, "/incidents/" + incident + "/events", null, 200);
         List<String> actions = new ArrayList<>(); events.forEach(e -> actions.add(e.path("action").asText()));
-        assertEquals(List.of("OPEN", "ASSESSED", "CLAIMED", "DISPUTED", "ASSESSED", "CLAIMED", "CLOSED"), actions);
+        assertEquals(List.of("OPEN", "ASSESSED", "CLAIMED", "DISPUTED", "ASSESSED", "CLAIMED", "CUSTOMER_PAID", "CLOSED"), actions);
         assertEquals("COMPLETED", col(id, "status"), "the incident has its own lifecycle");
         assertEquals(payments, count("select count(*) from payment_transactions where booking_id=?", id), "no automatic deduction from the deposit");
         assertEquals(refunds, count("select count(*) from payment_refunds where booking_id=?", id));
@@ -366,6 +375,9 @@ class RoleJourneyHttpTest {
     }
     Map<String, Object> step(String next, long version) {
         return m("next", next, "version", version, "assessedDamage", 0, "thirdPartyCoverage", 0, "requestedAmount", 0, "note", "Bước " + next);
+    }
+    Map<String, Object> claim(long version, LocalDate dueDate) {
+        return m("next", "CLAIMED", "version", version, "assessedDamage", 0, "thirdPartyCoverage", 0, "requestedAmount", 0, "note", "Bước CLAIMED", "claimDueDate", dueDate.toString());
     }
 
     // ------------------------------------------------------------------ J3

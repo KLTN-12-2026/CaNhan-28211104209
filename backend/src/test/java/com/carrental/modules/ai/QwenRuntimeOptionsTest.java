@@ -56,6 +56,7 @@ class QwenRuntimeOptionsTest {
                 }
             }
         }
-        assertEquals(5, declared);
+        // G3 (03/12/2026): the itinerary planner was removed, leaving health, chat, criteria service and criteria parser.
+        assertEquals(4, declared);
     }
 }

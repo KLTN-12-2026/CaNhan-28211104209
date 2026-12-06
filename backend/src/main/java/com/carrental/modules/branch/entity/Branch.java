@@ -12,4 +12,7 @@ public class Branch {
     public String name;
     public String address;
     public String status;
+    /** V20: optional pickup/return point used for driving routes; set by Admin, both or neither. */
+    public java.math.BigDecimal latitude;
+    public java.math.BigDecimal longitude;
 }

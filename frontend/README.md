@@ -71,6 +71,7 @@ Giữ terminal mở; Ctrl+C để dừng. Khi dùng script Git Bash, cổng bậ
 
 API mode phụ thuộc backend đang chạy và cấu hình database/seed phù hợp. Trên PowerShell, có thể đặt `$env:VITE_API_BASE_URL = "/api/v1"` trước khi khởi động Vite để dùng proxy cùng origin trong `vite.config.js`; trên Git Bash dùng script ở trên để tránh MSYS chuyển đổi giá trị này. Nếu gọi URL backend trực tiếp, backend phải cho phép CORS từ origin frontend. Khi API lỗi, giao diện hiển thị lỗi và thao tác thử lại; không dùng dữ liệu mẫu thay thế. Build/test frontend không thay thế kiểm thử API, phân quyền backend, MySQL hoặc concurrency.
 - `.env.example` chỉ là mẫu cấu hình. Vite dùng `.env.local` khi bạn tạo file đó; tuyệt đối không đặt Gemini/Map secret trong biến `VITE_*`.
+- `VITE_GOOGLE_MAPS_EMBED_KEY` (tùy chọn): khóa trình duyệt cho bản đồ Google nhúng trong mục Gợi ý lộ trình (Maps Embed API). Khóa này nằm trong trang web nên phải giới hạn theo HTTP referrer (tên miền chạy web) và chỉ cho phép Maps Embed API; không dùng khóa có quyền Routes/Places hay khóa phía server. Bỏ trống thì không hiện bản đồ nhúng, mục vẫn có sơ đồ tuyến và nút "Mở trên Google Maps". Xem [gợi ý lộ trình](../docs/modules/trip-route.md).
 
 ### Kiểm tra frontend
 

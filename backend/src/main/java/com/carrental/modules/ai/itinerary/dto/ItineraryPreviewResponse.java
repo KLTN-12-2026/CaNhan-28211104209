@@ -11,27 +11,96 @@ public record ItineraryPreviewResponse(
     String fingerprint,
     List<String> notices,
     String planSource,
-    CandidateSet candidateSet
+    CandidateSet candidateSet,
+    Explanation explanation,
+    List<Suggestion> suggestions,
+    BranchJourney branchJourney
 ) {
+    public ItineraryPreviewResponse {
+        suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
+    }
+
+    public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
+            List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
+            CandidateSet candidateSet, Explanation explanation, List<Suggestion> suggestions) {
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet,
+            explanation, suggestions, null);
+    }
+
+    /** Existing totals remain stop-to-stop; journey totals include the optional branch legs. */
+    public record BranchLeg(String branchId, String branchName, int travelMinutes, double distanceKm) {}
+    public record BranchJourney(BranchLeg outbound, BranchLeg inbound, int totalTravelMinutes,
+                                double totalDistanceKm, String finishTime) {}
+    public ItineraryPreviewResponse withBranchJourney(BranchJourney journey) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions, journey);
+    }
+
+    /** Response with plan context and explanation, without suggestions. */
+    public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
+            List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
+            CandidateSet candidateSet, Explanation explanation) {
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet,
+            explanation, List.of());
+    }
+
     /** Response without plan context: no plan attempted yet. */
     public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
             List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices) {
-        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, null, null);
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, null, null, null);
+    }
+
+    /** Response with plan context and no explanation yet. */
+    public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
+            List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
+            CandidateSet candidateSet) {
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet, null);
     }
 
     public ItineraryPreviewResponse withPlanContext(String planSource, CandidateSet candidateSet) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet);
+            planSource, candidateSet, explanation, suggestions, branchJourney);
     }
 
-    /** QWEN: the planner's order fits. BACKEND_SEARCH: the backend examined the candidate set after it did not. */
-    public static final String PLAN_SOURCE_QWEN = "QWEN";
+    /** G4: the explanation never changes the schedule, its order or the fingerprint. */
+    public ItineraryPreviewResponse withExplanation(Explanation explanation) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions, branchJourney);
+    }
+
+    /** RT-ITIN-NOPLAN: suggestions never change the plan, its order, notices or fingerprint. */
+    public ItineraryPreviewResponse withSuggestions(List<Suggestion> suggestions) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions, branchJourney);
+    }
+
+    /**
+     * RT-ITIN-NOPLAN: a changed time window or start location for which the same backend search, run during this
+     * preview, found a VALIDATED plan. Only offered with NO_FEASIBLE_PLAN; never applied by the backend.
+     * kind: LATER_END, EARLIER_START or OTHER_START; locationCount is the size of the plan that was found.
+     */
+    public record Suggestion(String kind, String startTime, String endTime, String startLocationId,
+                             String startLocationName, int locationCount) {}
+    public static final String SUGGEST_LATER_END = "LATER_END";
+    public static final String SUGGEST_EARLIER_START = "EARLIER_START";
+    public static final String SUGGEST_OTHER_START = "OTHER_START";
+
+    /** BACKEND_SEARCH: the backend examined every 2..4 stop order of the candidate set (G3: always the source of a plan). */
     public static final String PLAN_SOURCE_BACKEND_SEARCH = "BACKEND_SEARCH";
 
     /** Finite set used for planning; excluded locations carry the missing or closed fact. */
     public record CandidateSet(int eligibleCount, List<String> candidateIds, List<ExcludedLocation> excluded,
                                List<String> truncatedLocationIds) {}
     public record ExcludedLocation(String locationId, String reason) {}
+
+    /**
+     * G4 (RT-ITIN-P2-EXPLAIN): wording for a VALIDATED plan only. source GEMINI (checked against the plan's own
+     * numbers) or TEMPLATE (written by the backend; fallbackReason says why Gemini was not used). Never saved.
+     */
+    public record Explanation(String source, String summary, List<StopNote> stops, String fallbackReason) {}
+    public record StopNote(String locationId, String note) {}
+    public static final String EXPLANATION_GEMINI = "GEMINI";
+    public static final String EXPLANATION_TEMPLATE = "TEMPLATE";
 
     public enum Status {
         VALIDATED,

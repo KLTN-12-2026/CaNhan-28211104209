@@ -54,7 +54,7 @@ const userStageContent = Object.freeze({
   },
   AWAITING_TRANSFER: {
     label: 'Chờ bạn chuyển cọc',
-    message: 'Hồ sơ đã được duyệt. Chuyển đúng số tiền và nội dung của mã QR DEMO trước hạn đóng cọc.',
+    message: 'Hồ sơ đã được duyệt. Chuyển đúng số tiền và nội dung của mã QR trước hạn đóng cọc.',
     nextAction: 'Sau khi chuyển, gửi báo đã chuyển khoản để nhân viên đối chiếu.',
     transferOpen: true,
   },
@@ -101,7 +101,7 @@ export function legacyDepositPendingLabel(deposit) {
 }
 
 /**
- * Trả nội dung trạng thái cọc QR cho USER, hoặc null nếu đơn không dùng QR DEMO.
+ * Trả nội dung trạng thái cọc QR cho USER, hoặc null nếu đơn không dùng cọc chuyển khoản QR.
  * Thiếu summary/stage lạ trả nội dung trung tính, không suy ra đã hoặc chưa chuyển tiền.
  */
 export function userQrDepositStatus(booking, summary = booking?.qrReconciliation) {

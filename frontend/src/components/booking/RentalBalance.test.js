@@ -56,7 +56,7 @@ test('renter sees what remains and where to pay, with no form and no staff log',
   assert.match(container.textContent, /Còn lại cần thanh toán: 1\.300\.000/);
   assert.match(container.textContent, /đơn không có cọc/);
   assert.match(container.textContent, /tại chi nhánh nhận trước khi nhận xe/);
-  assert.match(container.textContent, /Mô phỏng — Không chuyển tiền thật/);
+  assert.doesNotMatch(container.textContent, /Mô phỏng|Không chuyển tiền thật|DEMO/);
   assert.match(container.textContent, /hóa đơn không chứng minh đã thanh toán/);
   assert.equal(recordForm(), null); assert.equal(reverseForm(), null);
   await mount(h(Balance, { booking: { ...base, deposit: { required: true, amount: 390000 }, rentalBalance: { ...due, dueAmount: 910000 } }, role: 'USER' }));

@@ -8,6 +8,7 @@ import com.carrental.modules.ai.recommendation.RecommendationModels;
 import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import com.carrental.modules.booking.service.RentalTerms;
+import com.carrental.modules.booking.service.VehicleSearchService;
 import com.carrental.security.Actor;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -20,15 +21,14 @@ import org.springframework.stereotype.Component;
 /**
  * Vehicle search inside the chat. The model's criteria draft for the current message is re-checked against
  * the customer's own text (same rules as the criteria parser), merged with the criteria the client sends back
- * from earlier turns, and only then passed to the rule-based recommendation. Missing information is asked one
- * field at a time with backend wording; prices and vehicles come only from the recommendation. Nothing is
+ * from earlier turns, and only then passed to the rule-based recommendation. Missing required information is
+ * asked together with backend wording; prices and vehicles come only from backend facts. Nothing is
  * booked or stored.
  */
 @Component
 public class ChatVehicleSearch {
     public static final int MAX_CARDS = 3;
-    static final List<String> REQUIRED = List.of("pickupDate", "returnDate", "pickupBranchId", "returnBranchId",
-        "passengers", "budgetVndTotal");
+    static final List<String> REQUIRED = List.of("pickupDate", "returnDate", "pickupBranchId");
     private static final DateTimeFormatter VN_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     /**
@@ -36,7 +36,18 @@ public class ChatVehicleSearch {
      * the required field the last backend question asked for (null when nothing was asked).
      */
     public record Session(String pickupDate, String returnDate, String pickupBranchId, String returnBranchId,
-                          Integer passengers, Long budgetVndTotal, String transmission, String askedField) {
+                          Integer passengers, Long budgetVndTotal, String transmission, String askedField, String budgetPeriod,
+                          String vehicleModel) {
+        /** RT-CHAT-MODEL-SEATS: {@code vehicleModel} is the model asked for, as the backend named it; re-read every turn. */
+        public Session(String pickupDate, String returnDate, String pickupBranchId, String returnBranchId,
+                       Integer passengers, Long budgetVndTotal, String transmission, String askedField, String budgetPeriod) {
+            this(pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, askedField,
+                budgetPeriod, null);
+        }
+        public Session(String pickupDate, String returnDate, String pickupBranchId, String returnBranchId,
+                       Integer passengers, Long budgetVndTotal, String transmission, String askedField) {
+            this(pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, askedField, null);
+        }
         public Session(String pickupDate, String returnDate, String pickupBranchId, String returnBranchId,
                        Integer passengers, Long budgetVndTotal, String transmission) {
             this(pickupDate, returnDate, pickupBranchId, returnBranchId, passengers, budgetVndTotal, transmission, null);
@@ -44,12 +55,18 @@ public class ChatVehicleSearch {
 
         boolean active() {
             return pickupDate != null || returnDate != null || pickupBranchId != null || returnBranchId != null
-                || passengers != null || budgetVndTotal != null;
+                || passengers != null || budgetVndTotal != null || vehicleModel != null;
         }
     }
 
     public record Card(String vehicleId, String vehicleName, int seats, String transmission, int rentalDays,
-                       long rentalTotal, long oneWayFee, long total, List<String> reasonCodes) {}
+                       long rentalTotal, long oneWayFee, long total, List<String> reasonCodes,
+                       Long dailyPrice, Long affordableDays) {
+        public Card(String vehicleId, String vehicleName, int seats, String transmission, int rentalDays,
+                    long rentalTotal, long oneWayFee, long total, List<String> reasonCodes) {
+            this(vehicleId, vehicleName, seats, transmission, rentalDays, rentalTotal, oneWayFee, total, reasonCodes, null, null);
+        }
+    }
 
     public record Result(String intent, String reply, Session criteria, List<String> missing, List<Card> cards) {}
 
@@ -57,6 +74,8 @@ public class ChatVehicleSearch {
     private final CriteriaResolver resolver;
     private final RecommendationService recommendations;
     private final Clock clock;
+    /** RT-CHAT-MODEL-SEATS: the active catalog, read for model names; never the search itself. */
+    private final java.util.function.Supplier<List<RecommendationService.CatalogModel>> models;
 
     public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations) {
         this(branches, recommendations, Clock.systemUTC());
@@ -65,12 +84,24 @@ public class ChatVehicleSearch {
     /** TS1-CHATDATE: today on the Vietnam calendar, the day "hôm nay" and "ngày mai" are read from. */
     public LocalDate today() { return LocalDate.now(clock.withZone(RentalTerms.VIETNAM)); }
 
-    @Autowired
+    /** Without a catalog no model of KDrive is recognised; models outside it still are (tests of other routes). */
     public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations, Clock clock) {
+        this(branches, recommendations, clock, List::of);
+    }
+
+    @Autowired
+    public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations, Clock clock,
+                             VehicleSearchService vehicles) {
+        this(branches, recommendations, clock, () -> RecommendationService.catalogModels(vehicles.activeCatalog()));
+    }
+
+    ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations, Clock clock,
+                      java.util.function.Supplier<List<RecommendationService.CatalogModel>> models) {
         this.branches = branches;
         this.resolver = new CriteriaResolver(branches);
         this.recommendations = recommendations;
         this.clock = clock;
+        this.models = models;
     }
 
     /** R7: the ACTIVE branches, read once per chat request and passed to every step below. */
@@ -89,9 +120,13 @@ public class ChatVehicleSearch {
         // CHAT-ROUTING K4: a yes/no question about a service (L5) or stopping the search (L7) is never a search turn,
         // whatever date it carries or search is under way.
         // L10: nor is a question about the weather ("Thời tiết Đà Nẵng ngày 25/12/2026 thế nào?").
+        // RT-CHAT-PURPOSE: nor is a question about parking one's own car ("có chỗ gửi ô tô riêng ở chi nhánh
+        // Hà Nội không?"), even when the model labels it a search and it names a branch.
+        // RT-CHAT-MODEL-SEATS: "Có Xpander không?" reads like a yes/no service question but asks for the car.
+        if (asksForModelOrGroup(message)) return true;
         if (CriteriaResolver.asksAboutService(message) || CriteriaResolver.stopsSearch(message)
-            || CriteriaResolver.offTopic(message)) return false;
-        return CriteriaResolver.asksForVehicles(message) || resolver.statesCriterion(message, active)
+            || CriteriaResolver.offTopic(message) || CriteriaResolver.aboutParkingOwnCar(message)) return false;
+        return CriteriaResolver.asksForVehicles(message) || resolver.statesCriterion(message, active) || budgetOnly(message)
             || (session != null && sanitize(session, ids(active)).active());
     }
 
@@ -101,9 +136,31 @@ public class ChatVehicleSearch {
      */
     public boolean plainSearchRequest(String message, List<RentalBranchCatalog.Item> active) {
         // ACC-ALL A2: "Có cho thuê xe theo giờ không?" names no criterion; the model's answer to it stands.
-        return (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message)
+        return budgetOnly(message) || asksForModelOrGroup(message)
+            || (CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message)
                 || CriteriaResolver.asksWhichVehicles(message)) // N5: "Có xe nào đi 2 người cuối tuần sau không?"
-            && resolver.statesCriterion(message, active);
+            && (resolver.statesCriterion(message, active) || CriteriaResolver.chatBudget(message) != null);
+    }
+
+    /**
+     * RT-CHAT-MODEL-SEATS: "Có Xpander không?", "thuê xe Kia Morning", or a vehicle request for a group too large for
+     * one car ("thuê xe cho 12 người") is a search, not a question the knowledge base answers with "no information".
+     * "Xpander có ghế trẻ em không?" names a model without asking for it and stays a question.
+     */
+    boolean asksForModelOrGroup(String message) {
+        if (CriteriaResolver.stopsSearch(message) || CriteriaResolver.offTopic(message)
+            || CriteriaResolver.aboutParkingOwnCar(message)) return false;
+        boolean wants = CriteriaResolver.asksForVehicles(message) || CriteriaResolver.wantsVehicle(message)
+            || CriteriaResolver.asksWhichVehicles(message);
+        var model = ChatVehicleModels.asked(message, models.get());
+        if (model != null && (wants || ChatVehicleModels.requested(message, model))) return true;
+        return wants && CriteriaResolver.statedLargeGroup(message) != null;
+    }
+
+    private static boolean budgetOnly(String message) {
+        return CriteriaResolver.chatBudget(message) != null && ChatService.fold(message).matches(
+            "(?:(?:(?:toi|minh|em) co|(?:tong )?ngan sach(?: la)?)\\s+)?[0-9]+(?:[.,][0-9]+)?\\s*"
+                + "(?:trieu|nghin|dong|vnd)(?:\\s*(?:moi ngay|mot ngay|/\\s*ngay))?");
     }
 
     /** P4-M4.4-F3: the model's criteria, with the full dates written in the message when the model gave none. */
@@ -133,7 +190,7 @@ public class ChatVehicleSearch {
      */
     public Session kept(Session session, List<RentalBranchCatalog.Item> active) {
         if (session == null) return null;
-        var s = sanitize(session, ids(active));
+        var s = withReadModel(sanitize(session, ids(active)));
         return s.active() ? s : null;
     }
 
@@ -196,7 +253,7 @@ public class ChatVehicleSearch {
         }
         var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
             CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
-            CriteriaResolver.statedBudget(message, true), null, List.of());
+            CriteriaResolver.chatBudget(message), null, List.of());
         var draft = resolve(message, drafted, base, active);
         boolean answered = switch (asked) {
             case "pickupDate" -> draft.pickupDate() != null;
@@ -234,7 +291,7 @@ public class ChatVehicleSearch {
             if (back) returnName = names.get(0);
         }
         var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
-            CriteriaResolver.statedPassengers(message, false), CriteriaResolver.statedBudget(message, true), null, List.of());
+            CriteriaResolver.statedPassengers(message, false), CriteriaResolver.chatBudget(message), null, List.of());
         var d = resolve(message, drafted, base, active);
         boolean placed = d.pickupDate() != null || d.returnDate() != null || d.pickupBranchId() != null
             || d.returnBranchId() != null || d.passengers() != null || d.budgetVndTotal() != null;
@@ -254,17 +311,31 @@ public class ChatVehicleSearch {
         var r = resolver.resolve(message, extraction, resolver.mentioned(message, active)).draft();
         String asked = base == null ? null : base.askedField();
         // D8 (REVIEW #6): party size and budget only when the text states them; a model guess is asked again.
-        // One plain amount without a daily rate counts as the budget; a lone number counts as people only when asked.
+        // One plain amount counts as a trip budget; explicit daily wording is kept separately in the session.
         return new CriteriaExtractionService.Draft(r.pickupDate(), r.returnDate(), r.pickupBranchId(), r.returnBranchId(),
             CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
-            CriteriaResolver.statedBudget(message, true), r.transmission());
+            CriteriaResolver.chatBudget(message), r.transmission());
+    }
+
+    /** The session with its model re-read as a message; a value that names no model is dropped, never repeated. */
+    private Session withReadModel(Session s) {
+        if (s.vehicleModel() == null) return s;
+        var read = ChatVehicleModels.asked(s.vehicleModel(), models.get());
+        String model = read == null ? null : read.display();
+        return new Session(s.pickupDate(), s.returnDate(), s.pickupBranchId(), s.returnBranchId(), s.passengers(),
+            s.budgetVndTotal(), s.transmission(), s.askedField(), s.budgetPeriod(), model);
     }
 
     public Result run(Actor actor, String message, QwenChatModel.Criteria drafted, Session session,
                       List<RentalBranchCatalog.Item> active) {
-        var base = sanitize(session, ids(active));
+        var base = withReadModel(sanitize(session, ids(active)));
         var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
         var resolved = resolve(message, c, base, active);
+        // RT-CHAT-MODEL-SEATS: the model asked for this turn, else the one asked earlier (re-read, never trusted as sent).
+        var catalog = models.get();
+        var askedNow = ChatVehicleModels.asked(message, catalog);
+        var model = askedNow != null ? askedNow
+            : ChatVehicleModels.anyModel(message) ? null : ChatVehicleModels.asked(base.vehicleModel(), catalog);
         // CHAT-ROUTING L12: the model leaving a field undecided clears an earlier value only when the customer's text
         // speaks of that field this turn; "Mình đổi ngày nhận sang 28/11/2026 nhé" keeps the party size already given.
         boolean named = !resolver.mentioned(message, active).names().isEmpty();
@@ -276,7 +347,7 @@ public class ChatVehicleSearch {
         String pickupBranch = pick(resolved.pickupBranchId(), base.pickupBranchId(), undecided.contains("pickupBranchName"));
         String returnBranch = pick(resolved.returnBranchId(), base.returnBranchId(), undecided.contains("returnBranchName"));
         // L15: "thuê xe ở đà nẵng ngày 22/12/2026" names one branch with no end; the model may leave both ends empty.
-        // With no branch yet in the search, the backend takes it as the pickup branch and still asks for the return.
+        // With no branch yet in the search, the backend takes it as pickup; return defaults there below.
         if (pickupBranch == null && returnBranch == null && base.pickupBranchId() == null && base.returnBranchId() == null)
             pickupBranch = resolver.barePlace(message, active);
         Integer passengers = pick(resolved.passengers(), base.passengers(), undecided.contains("passengers"));
@@ -302,24 +373,51 @@ public class ChatVehicleSearch {
         }
         if (pickupDate != null && returnDate != null && !LocalDate.parse(returnDate).isAfter(LocalDate.parse(pickupDate)))
             returnDate = null;
-        var merged = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission);
+        if (returnBranch == null) returnBranch = pickupBranch;
+        String budgetPeriod = budget == null ? null : resolved.budgetVndTotal() != null
+            ? (CriteriaResolver.chatDailyBudget(message) ? "DAILY" : "TOTAL") : base.budgetPeriod();
+        String modelName = model == null ? null : model.display();
+        var merged = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission, null,
+            budgetPeriod, modelName);
+        // A party larger than one search may hold ("nhóm 12 người") is read for this turn only, to count the cars it takes.
+        Integer large = passengers == null ? CriteriaResolver.statedLargeGroup(message) : null;
+        int party = passengers != null ? passengers : large != null ? large : 0;
 
         var missing = new ArrayList<String>();
         if (pickupDate == null) missing.add("pickupDate");
         if (returnDate == null) missing.add("returnDate");
         if (pickupBranch == null) missing.add("pickupBranchId");
-        if (returnBranch == null) missing.add("returnBranchId");
-        if (passengers == null) missing.add("passengers");
-        if (budget == null) missing.add("budgetVndTotal");
         if (!missing.isEmpty()) {
-            var asking = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission, missing.get(0));
-            String ask = question(missing.get(0), active);
-            String problem = missing.get(0).endsWith("Date") ? dateProblem(message) : null;
+            var asking = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission,
+                missing.get(0), budgetPeriod, modelName);
+            String ask = question(missing, active);
+            String problem = missing.get(0).endsWith("Date") ? dateProblem(message, today) : null;
+            if (problem == null && pastPickup == null) ask = catalogLead(model, party, passengers, catalog) + ask;
             if (problem != null) ask = problem + ask;
             else if (pastPickup != null)
                 ask = "Ngày nhận " + LocalDate.parse(pastPickup).format(VN_DATE) + " đã qua; ngày nhận xe phải từ hôm nay ("
                     + today.format(VN_DATE) + ") trở đi. " + ask;
-            return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), List.of());
+            if (budget != null && problem == null && pastPickup == null) {
+                try {
+                    var prices = recommendations.chatCatalog(actor, budget, "DAILY".equals(budgetPeriod), passengers);
+                    var cards = prices.stream().map(v -> new Card(v.vehicleId(), v.vehicleName(), v.seats(), v.transmission(),
+                        1, v.dailyPrice(), 0, v.dailyPrice(), List.of("CATALOG_PRICE"), v.dailyPrice(), v.affordableDays())).toList();
+                    String intro = cards.isEmpty() ? "Chưa có mẫu xe đang hoạt động đủ chỗ với giá/ngày trong ngân sách này. "
+                        : "Giá tham khảo của các mẫu xe đang hoạt động; " + ("DAILY".equals(budgetPeriod)
+                            ? "lọc theo ngân sách mỗi ngày. " : "số ngày ước tính làm tròn xuống, chỉ tính tiền thuê. ");
+                    return new Result("SEARCH_VEHICLES", intro + "Chưa kiểm tra lịch trống, chưa gồm phí tuyến. " + ask,
+                        asking, List.copyOf(missing), cards);
+                } catch (DomainException e) {
+                    if (e.status.value() != 503) throw e;
+                    ask = "Tìm xe trong trò chuyện hiện chưa được bật. Bạn dùng trang Tìm xe nhé. " + ask;
+                }
+            }
+            var modelCards = problem == null && pastPickup == null ? modelCards(model, passengers, catalog) : List.<Card>of();
+            if (pickupDate != null && problem == null && pastPickup == null && modelCards.isEmpty()) {
+                var day = dayAvailability(actor, LocalDate.parse(pickupDate), pickupBranch, passengers, transmission, active);
+                if (day != null) return new Result("ASK_MISSING", day.text() + ask, asking, List.copyOf(missing), day.cards());
+            }
+            return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), modelCards);
         }
 
         var request = new RecommendationModels.Request("chat-" + UUID.randomUUID(), new RecommendationModels.Criteria(
@@ -327,7 +425,9 @@ public class ChatVehicleSearch {
             new RecommendationModels.Preferences(transmission, List.of())));
         RecommendationModels.Response found;
         try {
-            found = recommendations.recommend(actor, request);
+            found = model != null && model.inCatalog()
+                ? recommendations.recommendChat(actor, request, "DAILY".equals(budgetPeriod), model.catalogName())
+                : recommendations.recommendChat(actor, request, "DAILY".equals(budgetPeriod));
         } catch (DomainException e) {
             if (e.status.value() == 400)
                 return new Result("ASK_MISSING", e.getMessage() + " Bạn kiểm tra lại ngày nhận, ngày trả và chi nhánh giúp mình nhé.",
@@ -337,23 +437,223 @@ public class ChatVehicleSearch {
                     merged, List.of(), List.of());
             throw e;
         }
+        boolean daily = "DAILY".equals(budgetPeriod);
+        boolean noCarFits = !"OK".equals(found.status()) || found.results().isEmpty()
+            || party > 0 && found.results().stream().noneMatch(i -> i.seats() >= party);
+        if (noCarFits && party > 0) {
+            var group = group(actor, request, party, budget, daily, transmission);
+            if (group != null) return new Result("SEARCH_VEHICLES", outsideLead(model) + group.text(), merged, List.of(), group.cards());
+        }
         if (!"OK".equals(found.status()) || found.results().isEmpty())
-            return new Result("SEARCH_VEHICLES", "Chưa có xe phù hợp với tiêu chí này. Bạn thử đổi ngày, chi nhánh, số người "
-                + "hoặc tăng ngân sách nhé.", merged, List.of(), List.of());
-        var cards = found.results().stream().limit(MAX_CARDS).map(i -> new Card(i.vehicleId(), i.vehicleName(), i.seats(),
-            i.transmission(), i.rentalDays(), i.rentalTotal(), i.oneWayFee(), i.total(), i.reasonCodes())).toList();
-        String reply = "Mình tìm được " + cards.size() + " xe phù hợp cho chuyến từ " + LocalDate.parse(pickupDate).format(VN_DATE)
+            return new Result("SEARCH_VEHICLES", outsideLead(model) + String.join(" ", found.warnings()), merged, List.of(), List.of());
+        var results = ordered(found.results(), model, catalog);
+        var cards = results.stream().limit(MAX_CARDS).map(i -> new Card(i.vehicleId(), i.vehicleName(), i.seats(),
+            i.transmission(), i.rentalDays(), i.rentalTotal(), i.oneWayFee(), i.total(), matchCodes(i, model))).toList();
+        String reply = resultLead(model, cards) + "Mình tìm được " + cards.size() + " xe phù hợp cho chuyến từ "
+            + LocalDate.parse(pickupDate).format(VN_DATE)
             + " đến " + LocalDate.parse(returnDate).format(VN_DATE) + " (" + cards.get(0).rentalDays() + " ngày). "
             + "Tổng tiền đã gồm phí tuyến; kết quả chưa giữ chỗ, giá và lịch được kiểm tra lại khi bạn đặt.";
         return new Result("SEARCH_VEHICLES", reply, merged, List.of(), cards);
     }
 
+    /** One rule of the rental: each account holds one active booking at a time, so a group books one car per person. */
+    static final String ONE_CAR_PER_ACCOUNT = " Mỗi xe do một người trong nhóm tự đặt bằng tài khoản và giấy phép lái xe "
+        + "của mình, vì mỗi tài khoản chỉ đặt được một xe trong cùng thời gian; tiền thuê tính riêng cho từng xe.";
+
+    private record Group(String text, List<Card> cards) {}
+
     /**
-     * P4-M4.4-F2: why a date the customer wrote could not be read, or null. The year is never guessed and a day that
-     * is not on the calendar is never moved to a nearby one.
+     * RT-CHAT-DAY-FREE (owner 04/12/2026): with only the pickup day known, the cars free that day are shown at once, at
+     * every active branch (or the pickup branch when given), for a one-day rental returned to the same branch. The whole
+     * trip is still checked once the return day and pickup branch are known. Null when the search cannot run or finds none.
      */
-    static String dateProblem(String message) {
+    private Group dayAvailability(Actor actor, LocalDate day, String pickupBranch, Integer passengers, String transmission,
+                                  List<RentalBranchCatalog.Item> active) {
+        var counts = new LinkedHashMap<String, Integer>();
+        var found = new ArrayList<RecommendationModels.Item>();
+        try {
+            for (var branch : active) {
+                if (pickupBranch != null && !pickupBranch.equals(branch.id())) continue;
+                var request = new RecommendationModels.Request("chat-day-" + UUID.randomUUID(), new RecommendationModels.Criteria(
+                    day, day.plusDays(1), branch.id(), branch.id(), passengers, null,
+                    new RecommendationModels.Preferences(transmission, List.of())));
+                var free = recommendations.chatAvailable(actor, request);
+                if (!free.isEmpty()) counts.put(branch.name(), free.size());
+                found.addAll(free);
+            }
+        } catch (DomainException e) {
+            return null;
+        }
+        String date = day.format(VN_DATE);
+        // Nothing free is not announced here: the full search with the return day and branch gives the reason.
+        if (found.isEmpty()) return null;
+        String text = "Ngày " + date + " còn " + found.size() + " xe trống" + (passengers == null ? "" : " đủ chỗ cho " + passengers
+            + " người") + " (tính thuê 1 ngày, nhận và trả cùng chi nhánh): " + String.join(", ", counts.entrySet().stream()
+            .map(e -> e.getKey() + " " + e.getValue() + " xe").toList()) + ". Giá và lịch cho cả chuyến được kiểm lại khi có "
+            + "ngày trả và chi nhánh nhận. ";
+        var cards = found.stream().sorted(Comparator.comparingLong(RecommendationModels.Item::rentalTotal)
+                .thenComparing(RecommendationModels.Item::vehicleId)).limit(MAX_CARDS)
+            .map(i -> new Card(i.vehicleId(), i.vehicleName(), i.seats(), i.transmission(), i.rentalDays(), i.rentalTotal(),
+                i.oneWayFee(), i.total(), List.of("DAY_AVAILABLE"))).toList();
+        return new Group(text, cards);
+    }
+
+    /**
+     * RT-CHAT-MODEL-SEATS (B, owner 04/12/2026): no free car seats the whole party. The largest free cars are taken until
+     * the group fits, and the reply says how many cars of that size the group can rent; nothing is booked. Null when no car
+     * is free for the trip (the search's own reason is given) or one car already fits.
+     */
+    private Group group(Actor actor, RecommendationModels.Request request, int party, Long budget, boolean daily,
+                        String transmission) {
+        var free = recommendations.chatAvailable(actor, request);
+        if (free.isEmpty() || free.get(0).seats() >= party) return null;
+        // The budget is per car: only cars within it are combined, so an affordable plan is not hidden by a dearer one.
+        var pool = free.stream().filter(i -> budget == null
+            || (daily ? i.rentalTotal() <= budget * (long) i.rentalDays() : i.rentalTotal() <= budget)).toList();
+        if (pool.isEmpty()) return new Group("Không có xe nào đủ chỗ cho cả nhóm " + party + " người trong một xe, và các xe "
+            + "còn trống cho chuyến này đều vượt ngân sách mỗi xe.", List.of());
+        var picked = new ArrayList<RecommendationModels.Item>();
+        int room = 0;
+        for (var item : pool) {
+            if (room >= party) break;
+            picked.add(item);
+            room += item.seats();
+        }
+        int largest = pool.get(0).seats();
+        String within = budget == null ? "" : " trong ngân sách mỗi xe";
+        String text = "Không có xe nào đủ chỗ cho cả nhóm " + party + " người trong một xe.";
+        if (room < party) {
+            text += " Các xe còn trống" + within + " cho chuyến này có tổng " + room + " chỗ, chưa đủ cho cả nhóm.";
+        } else if (picked.stream().allMatch(i -> i.seats() == largest)) {
+            text += " Với loại xe " + largest + " chỗ còn trống" + within + " ("
+                + String.join(", ", picked.stream().map(RecommendationModels.Item::vehicleName).distinct().toList())
+                + "), nhóm có thể thuê " + picked.size() + " xe." + ONE_CAR_PER_ACCOUNT;
+        } else {
+            text += " Nhóm có thể thuê " + picked.size() + " xe còn trống" + within + ": " + String.join(", ", picked.stream()
+                .map(i -> i.vehicleName() + " (" + i.seats() + " chỗ)").toList()) + "." + ONE_CAR_PER_ACCOUNT;
+        }
+        text += " Kết quả chưa giữ chỗ, giá và lịch được kiểm tra lại khi đặt.";
+        if (room < party) return new Group(text, List.of());
+        var cards = picked.stream().limit(MAX_CARDS).map(i -> {
+                var codes = new ArrayList<String>(List.of("GROUP_OPTION"));
+                if (budget != null) codes.add(daily ? "WITHIN_DAILY_BUDGET" : "WITHIN_TOTAL_BUDGET");
+                if (i.transmission().equals(transmission)) codes.add("TRANSMISSION_MATCH");
+                return new Card(i.vehicleId(), i.vehicleName(), i.seats(), i.transmission(), i.rentalDays(),
+                    i.rentalTotal(), i.oneWayFee(), i.total(), List.copyOf(codes));
+            }).toList();
+        return new Group(text, cards);
+    }
+
+    /** The search results with the model asked for first, then the same category, then the nearest daily price. */
+    static List<RecommendationModels.Item> ordered(List<RecommendationModels.Item> items, ChatVehicleModels.Asked model,
+                                                   List<RecommendationService.CatalogModel> catalog) {
+        if (model == null || !model.inCatalog()) return items;
+        var byId = new HashMap<String, RecommendationService.CatalogModel>();
+        catalog.forEach(m -> byId.put(m.vehicleId(), m));
+        var target = catalog.stream().filter(m -> m.name().equals(model.catalogName()))
+            .min(Comparator.comparingLong(RecommendationService.CatalogModel::dailyPrice)).orElse(null);
+        if (target == null) return items;
+        var sorted = new ArrayList<>(items);
+        sorted.sort(Comparator.<RecommendationModels.Item>comparingInt(i -> i.vehicleName().equals(target.name()) ? 0 : 1)
+            .thenComparingInt(i -> byId.containsKey(i.vehicleId())
+                && Objects.equals(byId.get(i.vehicleId()).categoryId(), target.categoryId()) ? 0 : 1)
+            .thenComparingLong(i -> byId.containsKey(i.vehicleId())
+                ? Math.abs(byId.get(i.vehicleId()).dailyPrice() - target.dailyPrice()) : Long.MAX_VALUE));
+        return sorted;
+    }
+
+    private static List<String> matchCodes(RecommendationModels.Item item, ChatVehicleModels.Asked model) {
+        if (model == null || !model.inCatalog() || !item.vehicleName().equals(model.catalogName())) return item.reasonCodes();
+        var codes = new ArrayList<>(item.reasonCodes());
+        codes.add("MODEL_MATCH");
+        return List.copyOf(codes);
+    }
+
+    /**
+     * RT-CHAT-MODEL-CARDS (owner 04/12/2026): before the trip is known, the cars of the model asked for (or, for a model
+     * KDrive does not have, the models listed in the reply) are shown as catalog cards so the customer can open them on
+     * the website. Catalog price only: no calendar is checked and no route fee is added.
+     */
+    static List<Card> modelCards(ChatVehicleModels.Asked model, Integer passengers,
+                                 List<RecommendationService.CatalogModel> catalog) {
+        if (model == null) return List.of();
+        var chosen = new ArrayList<RecommendationService.CatalogModel>();
+        String code;
+        if (model.inCatalog()) {
+            code = "MODEL_MATCH";
+            catalog.stream().filter(m -> m.name().equals(model.catalogName()))
+                .sorted(Comparator.comparingLong(RecommendationService.CatalogModel::dailyPrice)).forEach(chosen::add);
+        } else {
+            code = "SIMILAR_MODEL";
+            var seen = new HashSet<String>();
+            catalog.stream().filter(m -> passengers == null || m.seats() >= passengers)
+                .sorted(Comparator.comparingInt(RecommendationService.CatalogModel::seats)
+                    .thenComparing(RecommendationService.CatalogModel::name)
+                    .thenComparingLong(RecommendationService.CatalogModel::dailyPrice))
+                .filter(m -> seen.add(m.name())).forEach(chosen::add);
+        }
+        return chosen.stream().limit(MAX_CARDS).map(m -> new Card(m.vehicleId(), m.name(), m.seats(), m.transmission(), 1,
+            m.dailyPrice(), 0, m.dailyPrice(), List.of("CATALOG_PRICE", code), m.dailyPrice(), null)).toList();
+    }
+
+    private static String outsideLead(ChatVehicleModels.Asked model) {
+        return model != null && !model.inCatalog() ? "KDrive hiện chưa có mẫu " + model.display() + ". " : "";
+    }
+
+    private static String resultLead(ChatVehicleModels.Asked model, List<Card> cards) {
+        if (model == null) return "";
+        if (!model.inCatalog()) return outsideLead(model) + "Dưới đây là các xe đang có còn trống cho chuyến của bạn. ";
+        if (cards.get(0).vehicleName().equals(model.catalogName())) return "Mẫu " + model.display() + " còn trống cho chuyến này. ";
+        return "Mẫu " + model.display() + " không có trong kết quả cho chuyến này (đã có lịch hoặc không khớp tiêu chí); "
+            + "mình gợi ý xe cùng loại hoặc giá gần nhất còn trống. ";
+    }
+
+    /**
+     * Before the trip is known: what the catalog says about the model asked for, or the largest car for a large party. No
+     * calendar is checked here, and a model outside the catalog is only named, never described.
+     */
+    static String catalogLead(ChatVehicleModels.Asked model, int party, Integer passengers,
+                              List<RecommendationService.CatalogModel> catalog) {
+        var lead = new StringBuilder();
+        if (model != null && model.inCatalog()) {
+            catalog.stream().filter(m -> m.name().equals(model.catalogName()))
+                .min(Comparator.comparingLong(RecommendationService.CatalogModel::dailyPrice))
+                .ifPresent(m -> lead.append("KDrive có mẫu ").append(m.name()).append(" (").append(m.seats()).append(" chỗ, ")
+                    .append(RecommendationService.money(m.dailyPrice())).append("/ngày); lịch trống được kiểm khi có đủ ngày và chi nhánh. "));
+        } else if (model != null) {
+            var names = new LinkedHashMap<String, Integer>();
+            catalog.stream().filter(m -> passengers == null || m.seats() >= passengers)
+                .sorted(Comparator.comparingInt(RecommendationService.CatalogModel::seats).thenComparing(RecommendationService.CatalogModel::name))
+                .forEach(m -> names.putIfAbsent(m.name(), m.seats()));
+            lead.append(outsideLead(model));
+            if (!names.isEmpty()) lead.append("Các mẫu đang có").append(passengers == null ? "" : " đủ chỗ cho " + passengers + " người")
+                .append(": ").append(String.join(", ", names.entrySet().stream().limit(6)
+                    .map(e -> e.getKey() + " (" + e.getValue() + " chỗ)").toList())).append(". ");
+        }
+        var largest = catalog.stream().max(Comparator.comparingInt(RecommendationService.CatalogModel::seats)
+            .thenComparing(Comparator.comparingLong(RecommendationService.CatalogModel::dailyPrice).reversed()));
+        if (party > 0 && largest.isPresent() && largest.get().seats() < party) {
+            int seats = largest.get().seats();
+            lead.append("Xe nhiều chỗ nhất của KDrive là ").append(largest.get().name()).append(" (").append(seats)
+                .append(" chỗ); nếu thuê loại xe ").append(seats).append(" chỗ này, nhóm ").append(party).append(" người cần ")
+                .append((party + seats - 1) / seats).append(" xe.").append(ONE_CAR_PER_ACCOUNT).append(" ");
+        }
+        return lead.toString();
+    }
+
+    /**
+     * P4-M4.4-F2: why a date the customer wrote could not be read, or null. A day that is not on the calendar is never
+     * moved to a nearby one. TS1-CHATYEAR: a coming day without a year was already read as this year; one that has
+     * passed this year is not moved to next year without the customer confirming it.
+     */
+    static String dateProblem(String message, LocalDate today) {
         if (CriteriaResolver.hasInvalidFullDate(message)) return "Ngày bạn ghi không có trên lịch. ";
+        var passed = CriteriaResolver.pastDayWithoutYear(message, today);
+        if (passed != null) {
+            String next = passed.plusYears(1).format(VN_DATE);
+            return "Ngày " + passed.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM")) + " năm nay đã qua. Bạn muốn ngày "
+                + next + " phải không? Nếu đúng, bạn ghi đủ ngày/tháng/năm, ví dụ " + next + ". ";
+        }
         if (CriteriaResolver.hasDateWithoutYear(message)) return "Ngày bạn ghi chưa có năm. ";
         return null;
     }
@@ -365,7 +665,7 @@ public class ChatVehicleSearch {
     public boolean unreadDateAnswer(String message, Session session, List<RentalBranchCatalog.Item> active) {
         if (session == null) return false;
         String asked = sanitize(session, ids(active)).askedField();
-        return ("pickupDate".equals(asked) || "returnDate".equals(asked)) && dateProblem(message) != null;
+        return ("pickupDate".equals(asked) || "returnDate".equals(asked)) && dateProblem(message, today()) != null;
     }
 
     private static <T> T pick(T current, T earlier, boolean undecidedNow) {
@@ -383,7 +683,10 @@ public class ChatVehicleSearch {
             s.passengers() != null && s.passengers() >= 1 && s.passengers() <= 9 ? s.passengers() : null,
             s.budgetVndTotal() != null && s.budgetVndTotal() >= 0 && s.budgetVndTotal() <= 9007199254740991L ? s.budgetVndTotal() : null,
             "AUTO".equals(s.transmission()) || "MANUAL".equals(s.transmission()) ? s.transmission() : null,
-            s.askedField() != null && REQUIRED.contains(s.askedField()) ? s.askedField() : null);
+            s.askedField() != null && List.of("pickupDate", "returnDate", "pickupBranchId", "returnBranchId", "passengers", "budgetVndTotal").contains(s.askedField()) ? s.askedField() : null,
+            s.budgetVndTotal() == null || s.budgetVndTotal() < 0 || s.budgetVndTotal() > 9007199254740991L
+                ? null : "DAILY".equals(s.budgetPeriod()) ? "DAILY" : "TOTAL",
+            s.vehicleModel() != null && s.vehicleModel().matches("[\\p{L}\\p{N} .-]{2,60}") ? s.vehicleModel() : null);
     }
 
     private static String date(String value) {
@@ -392,14 +695,19 @@ public class ChatVehicleSearch {
     }
 
     static String question(String field, List<RentalBranchCatalog.Item> active) {
-        String names = String.join(", ", active.stream().map(RentalBranchCatalog.Item::name).toList());
-        return "Mình cần thêm một thông tin để tìm xe: " + switch (field) {
-            case "pickupDate" -> "bạn muốn nhận xe ngày nào? Vui lòng ghi đủ ngày/tháng/năm, ví dụ 20/12/2026.";
-            case "returnDate" -> "bạn định trả xe ngày nào? Vui lòng ghi đủ ngày/tháng/năm, sau ngày nhận.";
-            case "pickupBranchId" -> "bạn muốn nhận xe ở chi nhánh nào? Chi nhánh đang hoạt động: " + names + ".";
-            case "returnBranchId" -> "bạn trả xe ở chi nhánh nào? Chi nhánh đang hoạt động: " + names + ".";
-            case "passengers" -> "chuyến đi có bao nhiêu người, gồm cả tài xế?";
-            default -> "tổng ngân sách cho cả chuyến là bao nhiêu (VND)?";
-        };
+        return question(List.of(field), active);
+    }
+
+    static String question(List<String> fields, List<RentalBranchCatalog.Item> active) {
+        var labels = fields.stream().map(f -> switch (f) {
+            case "pickupDate" -> "ngày nhận xe";
+            case "returnDate" -> "ngày trả xe";
+            default -> "chi nhánh nhận xe";
+        }).toList();
+        String suffix = fields.stream().anyMatch(f -> f.endsWith("Date"))
+            ? " Vui lòng ghi đủ ngày/tháng/năm; ngày trả sau ngày nhận." : "";
+        if (fields.contains("pickupBranchId")) suffix += " Chi nhánh đang hoạt động: "
+            + String.join(", ", active.stream().map(RentalBranchCatalog.Item::name).toList()) + ".";
+        return "Bạn cho mình " + String.join(", ", labels) + " để kiểm tra lịch trống nhé?" + suffix;
     }
 }

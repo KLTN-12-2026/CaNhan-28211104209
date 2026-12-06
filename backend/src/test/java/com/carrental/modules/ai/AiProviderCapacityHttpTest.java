@@ -1,6 +1,5 @@
 package com.carrental.modules.ai;
 
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.parser.QwenCriteriaParser;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -105,11 +104,12 @@ class AiProviderCapacityHttpTest {
     }
 
     @Test
-    void qwenCapacityIsSharedAcrossParserAndItineraryHttpCalls() throws Exception {
+    void qwenCapacityIsSharedAcrossDistinctAdapterInstances() throws Exception {
+        // G3: the itinerary no longer calls Qwen; two adapter instances still share the single Qwen permit.
         var parser = parser();
-        var planner = planner();
+        var other = parser();
 
-        assertBusyAcrossAdapters(parser, planner);
+        assertBusyAcrossAdapters(parser, other);
         assertEquals(2, requestCount.get());
         assertEquals(1, maximumActive.get());
     }
@@ -144,10 +144,9 @@ class AiProviderCapacityHttpTest {
     }
 
     @Test
-    void itineraryBudgetSpentByQwenPreventsTheFollowingOsrmDispatch() throws Exception {
+    void spentItineraryBudgetPreventsTheFollowingOsrmDispatch() throws Exception {
         AtomicLong ticker = new AtomicLong(100);
         var deadline = AiRequestDeadline.withTicker(Duration.ofSeconds(60), ticker::get);
-        var planner = planner();
         var diagnostics = new AiDiagnostics();
         var osrm = new OsrmRoutingClient(
             json,
@@ -156,23 +155,20 @@ class AiProviderCapacityHttpTest {
             diagnostics
         );
 
-        assertEquals(
-            List.of("start", "second"),
-            planner.planSequence("start", candidates(), 2, deadline).orderedLocationIds()
-        );
+        assertEquals(OsrmRoutingClient.Status.VERIFIED, osrm.route(points(), deadline).status());
         assertEquals(1, requestCount.get());
         ticker.addAndGet(Duration.ofSeconds(60).toNanos());
 
         assertEquals(OsrmRoutingClient.Status.UNAVAILABLE, osrm.route(points(), deadline).status());
-        assertEquals(1, requestCount.get(), "An expired itinerary budget must not dispatch its OSRM stage.");
-        assertEquals(AiDiagnostics.Cause.DEADLINE, diagnostics.snapshot().get(0).cause());
+        assertEquals(1, requestCount.get(), "An expired itinerary budget must not dispatch another OSRM leg.");
+        assertTrue(diagnostics.snapshot().stream().anyMatch(event -> event.cause() == AiDiagnostics.Cause.DEADLINE));
     }
 
     @Test
     void providerTimeoutCancelsActualHttpAndReleasesSharedPermitForOtherAdapter() throws Exception {
         var diagnostics = new AiDiagnostics();
         var parser = new QwenCriteriaParser(json, endpoint, Duration.ofMillis(300), "qwen3:8b", capacity, diagnostics);
-        var planner = planner();
+        var other = parser();
         entered = new CountDownLatch(1);
         release = new CountDownLatch(1);
         handlerFinished = new CountDownLatch(1);
@@ -183,11 +179,8 @@ class AiProviderCapacityHttpTest {
                 () -> parser.parse("synthetic timeout request",
                     AiRequestDeadline.start(Duration.ofSeconds(3), AiRequestDeadline.Operation.CRITERIA_EXTRACTION))));
         assertTrue(entered.await(3, TimeUnit.SECONDS), "Parser request should reach a held HTTP response body.");
-        var busyPlanner = assertThrows(
-            QwenItinerarySequencePlanner.QwenPlanningException.class,
-            () -> planner.planSequence("start", candidates(), 2)
-        );
-        assertEquals(429, busyPlanner.getStatusCode());
+        var busyOther = assertThrows(com.carrental.exception.DomainException.class, () -> other.parse("synthetic request"));
+        assertEquals(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, busyOther.status);
 
         var failure = failedParser.get(3, TimeUnit.SECONDS);
         assertEquals(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, failure.status);
@@ -196,7 +189,7 @@ class AiProviderCapacityHttpTest {
         release.countDown();
         assertTrue(handlerFinished.await(2, TimeUnit.SECONDS), "Cancelled HTTP response handler should finish.");
 
-        assertEquals(List.of("start", "second"), planner.planSequence("start", candidates(), 2).orderedLocationIds());
+        assertEquals("NEEDS_CLARIFICATION", other.parse("synthetic request").intent());
         assertEquals(2, requestCount.get());
         assertEquals(1, maximumActive.get(), "Recovered shared capacity must not be over-released.");
     }
@@ -205,7 +198,7 @@ class AiProviderCapacityHttpTest {
     void interruptedActualHttpCallClosesTransportAndReleasesPermitWithoutLosingInterrupt() throws Exception {
         var diagnostics = new AiDiagnostics();
         var parser = new QwenCriteriaParser(json, endpoint, Duration.ofSeconds(2), "qwen3:8b", capacity, diagnostics);
-        var planner = planner();
+        var other = parser();
         entered = new CountDownLatch(1);
         release = new CountDownLatch(1);
         handlerFinished = new CountDownLatch(1);
@@ -238,12 +231,12 @@ class AiProviderCapacityHttpTest {
         release.countDown();
         assertTrue(handlerFinished.await(2, TimeUnit.SECONDS), "Interrupted HTTP response handler should finish.");
 
-        assertEquals(List.of("start", "second"), planner.planSequence("start", candidates(), 2).orderedLocationIds());
+        assertEquals("NEEDS_CLARIFICATION", other.parse("synthetic request").intent());
         assertEquals(2, requestCount.get());
         assertEquals(1, maximumActive.get(), "Recovered shared capacity must remain bounded to one Qwen request.");
     }
 
-    private void assertBusyAcrossAdapters(QwenCriteriaParser parser, QwenItinerarySequencePlanner planner)
+    private void assertBusyAcrossAdapters(QwenCriteriaParser parser, QwenCriteriaParser other)
             throws Exception {
         entered = new CountDownLatch(1);
         release = new CountDownLatch(1);
@@ -252,11 +245,8 @@ class AiProviderCapacityHttpTest {
 
         first = calls.submit(() -> parser.parse("synthetic request"));
         assertTrue(entered.await(3, TimeUnit.SECONDS), "Parser request should reach the controlled HTTP handler.");
-        var plannerBusy = assertThrows(
-            QwenItinerarySequencePlanner.QwenPlanningException.class,
-            () -> planner.planSequence("start", candidates(), 2)
-        );
-        assertEquals(429, plannerBusy.getStatusCode());
+        var otherBusy = assertThrows(com.carrental.exception.DomainException.class, () -> other.parse("synthetic request"));
+        assertEquals(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, otherBusy.status);
         assertEquals(1, requestCount.get());
         release.countDown();
         first.get(3, TimeUnit.SECONDS);
@@ -264,8 +254,8 @@ class AiProviderCapacityHttpTest {
         entered = new CountDownLatch(1);
         release = new CountDownLatch(1);
         holdsRemaining.set(1);
-        Future<?> second = calls.submit(() -> planner.planSequence("start", candidates(), 2));
-        assertTrue(entered.await(3, TimeUnit.SECONDS), "Planner request should reach the controlled HTTP handler.");
+        Future<?> second = calls.submit(() -> other.parse("synthetic request"));
+        assertTrue(entered.await(3, TimeUnit.SECONDS), "The other adapter's request should reach the controlled HTTP handler.");
         var parserBusy = assertThrows(
             com.carrental.exception.DomainException.class,
             () -> parser.parse("synthetic request")
@@ -278,10 +268,6 @@ class AiProviderCapacityHttpTest {
 
     private QwenCriteriaParser parser() {
         return new QwenCriteriaParser(json, endpoint, Duration.ofSeconds(2), "qwen3:8b", capacity);
-    }
-
-    private QwenItinerarySequencePlanner planner() {
-        return new QwenItinerarySequencePlanner(json, endpoint, Duration.ofSeconds(2), "qwen3:8b", true, capacity);
     }
 
     private byte[] response(byte[] requestBody) throws Exception {
@@ -301,9 +287,6 @@ class AiProviderCapacityHttpTest {
                 + "\"pickupBranchName\":null,\"returnBranchName\":null,\"passengers\":null,"
                 + "\"budgetVndTotal\":null,\"transmission\":null,\"unresolvedFields\":[],\"conflicts\":[]}");
         }
-        if (request.has("format")) {
-            return envelope("{\"orderedLocationIds\":[\"start\",\"second\"],\"reasonCode\":\"TIME_EFFICIENCY\"}");
-        }
         throw new IllegalStateException("Unknown test provider request.");
     }
 
@@ -313,13 +296,6 @@ class AiProviderCapacityHttpTest {
             "done_reason", "stop",
             "message", java.util.Map.of("role", "assistant", "content", content)
         ));
-    }
-
-    private static List<QwenItinerarySequencePlanner.Candidate> candidates() {
-        return List.of(
-            new QwenItinerarySequencePlanner.Candidate("start", "Start", "Museum"),
-            new QwenItinerarySequencePlanner.Candidate("second", "Second", "Museum")
-        );
     }
 
     private static List<OsrmRoutingClient.Point> points() {

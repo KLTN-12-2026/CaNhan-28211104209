@@ -19,8 +19,14 @@ const publicLinks = [
 const userMenuLinks = [
   { to: "/user/bookings", label: "Đơn thuê của tôi" },
   { to: "/user/itineraries", label: "Lịch trình đã lưu" },
-  { to: "/user/profile", label: "Thông tin cá nhân" },
+  { to: "/user/profile", label: "Hồ sơ & GPLX" },
 ];
+
+/** Customer work in the top bar; personal pages (profile, licence) stay in the avatar menu. */
+const userNavLinks = [
+  { to: "/user/bookings", label: "Đơn thuê của tôi" },
+  { to: "/ai/itinerary", label: "Lập hành trình" },
+].filter((link) => !publicLinks.some((shown) => shown.to === link.to));
 
 function navClass({ isActive }) {
   return `rounded-lg px-3 py-2 text-sm font-medium transition ${
@@ -68,10 +74,7 @@ export default function Navbar() {
         </Link>
 
         <nav className="hidden items-center gap-1 md:flex">
-          {[...publicLinks, ...(isAuthenticated && user?.role === "USER" ? [
-            { to: "/user/bookings", label: "Đơn thuê của tôi" },
-            { to: "/user/profile", label: "Hồ sơ & GPLX" },
-          ] : [])].map((link) => (
+          {[...publicLinks, ...(isAuthenticated && user?.role === "USER" ? userNavLinks : [])].map((link) => (
             <NavLink key={link.to} to={link.to} className={navClass}>
               {link.label}
             </NavLink>
@@ -178,7 +181,7 @@ export default function Navbar() {
             </NavLink>
           ))}
           {isAuthenticated && user?.role === "USER"
-            ? userMenuLinks.map((link) => (
+            ? [...userNavLinks.filter((link) => !userMenuLinks.some((menu) => menu.to === link.to)), ...userMenuLinks].map((link) => (
                 <Link
                   key={link.to}
                   to={link.to}

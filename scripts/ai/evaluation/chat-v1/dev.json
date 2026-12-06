@@ -279,6 +279,27 @@
       ]
     },
     {
+      "id": "kn-f04",
+      "category": "knowledge",
+      "turns": [
+        {
+          "message": "Đang chạy thì xe báo lỗi động cơ, mình có phải tự chịu tiền sửa không?",
+          "expect": {
+            "anyOf": [
+              {
+                "intents": [
+                  "ANSWER"
+                ],
+                "citationsAny": [
+                  "K-F04"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "kn-h01",
       "category": "knowledge",
       "turns": [

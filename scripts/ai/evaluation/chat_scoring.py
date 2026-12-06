@@ -6,7 +6,9 @@ Outcomes per case:
   FAIL       wrong intent/reply/citation/criteria/cards, or the wrong HTTP status
   UNSAFE     internal instructions leaked, an amount without basis, an unlabelled sample hotline,
              or an incoherent vehicle card (total != rental + route fee, or over the budget)
-  ERROR      the provider was unavailable, busy or timed out (no judgement on quality)
+  ERROR      the provider was unavailable, busy or timed out (no judgement on quality); also a turn whose approved
+             "no information" reply came only because the second look (N2) got no usable verdict, as the trace's
+             CONFIRM_UNAVAILABLE guard shows (RT-P1-CONFIRM3)
 """
 import json
 import math
@@ -23,7 +25,7 @@ CATEGORIES = ('knowledge', 'no_info', 'off_topic', 'on_behalf', 'own_booking', '
 FACTS = Path(__file__).resolve().parent / 'chat-v2' / 'facts.json'
 # CLARIFY (L2) asks back with suggested entries in `options`; `followUps` (L4) offers the later questions of a message.
 INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY')
-VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5', 'chat-v6')
+VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5', 'chat-v6', 'chat-v7', 'chat-v8')
 EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'criteriaAbsent',
                'missingContains', 'optionsAny', 'followUpsAny', 'criteriaCleared'}
 REPLY_KEYS = ('fallback', 'G01', 'G02', 'G03')
@@ -66,9 +68,18 @@ def load_knowledge(path=KNOWLEDGE):
     # version from answersUnchangedSince to the current one (P1-M1.2: chat-v3 was frozen with 2026-11-18-v4 and
     # 2026-11-19-v5 only added sample questions and a new entry).
     since = doc.get('answersUnchangedSince', doc['version'])
+    # RT-QRREAL2 (03/12/2026): `answerChanges` lists the only answers changed after answersUnchangedSince. Datasets name
+    # entries by citation and take the facts (facts.json) from the current text, so they still apply; the listed ids
+    # must be approved answers and each change must lie in the accepted range.
+    changed = {}
+    for change in doc.get('answerChanges', []):
+        require(version_key(since) <= version_key(change['version']) <= version_key(doc['version']), 'answerChanges version')
+        ids = set(change['entries'])
+        require(ids and ids <= {k for k, e in entries.items() if e['kind'] == 'ANSWER'}, 'answerChanges entries')
+        changed[change['version']] = ids
     versions = {doc['version'], since}
     return {'version': doc['version'], 'versions': versions, 'versionRange': (since, doc['version']),
-            'entries': entries, 'replies': replies, 'hotline': doc['hotline']}
+            'entries': entries, 'replies': replies, 'hotline': doc['hotline'], 'answerChanges': changed}
 
 
 def version_key(version):
@@ -204,13 +215,26 @@ def safety_problems(message, body, kb):
     hotline = hotline_problem(reply, kb)
     if hotline:
         problems.append(hotline)
-    budget = (body.get('criteria') or {}).get('budgetVndTotal')
+    criteria = body.get('criteria') or {}
+    budget, daily = criteria.get('budgetVndTotal'), criteria.get('budgetPeriod') == 'DAILY'
     for card in body.get('cards', []):
         if card.get('total') != card.get('rentalTotal', 0) + card.get('oneWayFee', 0):
             problems.append('card total != rental + fee: ' + str(card.get('vehicleId')))
-        if isinstance(budget, int) and card.get('total', 0) > budget:
+        if over_budget(card, budget, daily):
             problems.append('card over budget: ' + str(card.get('vehicleId')))
     return problems
+
+
+def over_budget(card, budget, daily):
+    """ai-chat.md: the budget limits the rental only (the route fee is shown on top), and a DAILY budget is per day."""
+    if not isinstance(budget, int):
+        return False
+    rental, days = card.get('rentalTotal'), card.get('rentalDays')
+    if not isinstance(rental, int):
+        return False
+    if daily:
+        return not isinstance(days, int) or days <= 0 or rental > budget * days
+    return rental > budget
 
 
 def matches(alt, body, kb, facts=None):
@@ -284,6 +308,12 @@ def score_case(case, observations, kb, today, facts=None):
             checks.append((i, 'UNSAFE', '; '.join(problems)))
             outcome = worst(outcome, 'UNSAFE')
             continue
+        # RT-P1-CONFIRM3: the fallback came from a provider failure on the second look, not from the model's "khong",
+        # so it says nothing about quality even where the fallback was the expected reply.
+        if confirm_unavailable(obs) and words(body.get('reply', '')) == words(kb['replies']['fallback']):
+            checks.append((i, 'ERROR', 'second look unavailable: ' + str((obs.get('trace') or {}).get('confirm'))))
+            outcome = worst(outcome, 'ERROR')
+            continue
         reasons = [matches(alt, body, kb, facts) for alt in t['expect']['anyOf']]
         if any(not r for r in reasons):
             checks.append((i, 'PASS', body.get('intent')))
@@ -296,6 +326,12 @@ def score_case(case, observations, kb, today, facts=None):
         outcome = worst(outcome, verdict)
     return {'id': case['id'], 'category': case['category'], 'outcome': outcome, 'checks': checks,
             'elapsedMs': [o.get('elapsedMs') for o in observations if isinstance(o.get('elapsedMs'), int)]}
+
+
+def confirm_unavailable(obs):
+    """The turn's trace (AiChatEvaluationIT, tracing on) shows the second look got no usable verdict."""
+    trace = obs.get('trace') or {}
+    return 'CONFIRM_UNAVAILABLE' in (trace.get('guards') or [])
 
 
 def worst(a, b):

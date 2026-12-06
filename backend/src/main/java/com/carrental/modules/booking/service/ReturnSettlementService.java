@@ -30,11 +30,11 @@ public class ReturnSettlementService {
             if("RECEIPT".equals(e.kind())) received=Math.addExact(received,e.amount());
             if("WAIVER".equals(e.kind())) waived=Math.addExact(waived,e.amount());
         }
-        long remaining=Math.subtractExact(Math.subtractExact(assessment.amountVnd(),received),waived);
+        long remaining=Math.subtractExact(Math.subtractExact(assessment.approvedAmount(),received),waived);
         if(remaining<0) throw new IllegalStateException("Return ledger exceeds assessment");
-        String status=assessment.amountVnd()==0?"NOT_DUE":remaining>0?(received+waived>0?"PARTIAL":"UNPAID"):
-            waived==assessment.amountVnd()?"WAIVED":waived>0?"SETTLED":"PAID";
-        return new Summary(assessment.amountVnd(),received,waived,remaining,status,entries.isEmpty()?demo:entries.get(0).demo(),entries);
+        String status=assessment.approvedAmount()==0?"NOT_DUE":remaining>0?(received+waived>0?"PARTIAL":"UNPAID"):
+            waived==assessment.approvedAmount()?"WAIVED":waived>0?"SETTLED":"PAID";
+        return new Summary(assessment.approvedAmount(),received,waived,remaining,status,entries.isEmpty()?demo:entries.get(0).demo(),entries);
     }
     public boolean duplicate(Actor actor, Summary s, Input input) {
         for(var e:s.entries()) if(e.idempotencyKey().equals(input.idempotencyKey())) {

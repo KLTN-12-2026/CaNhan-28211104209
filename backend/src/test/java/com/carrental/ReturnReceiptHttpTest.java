@@ -70,8 +70,8 @@ class ReturnReceiptHttpTest {
             calendar ? null : Instant.parse("2026-10-26T03:00:00Z"), calendar ? null : Instant.parse("2026-10-28T03:00:00Z"),
             returnedBranch.equals("dn") ? 1300000L : 2800000L,
             calendar ? LocalDate.of(2026,10,26) : null, calendar ? LocalDate.of(2026,10,28) : null,
-            policy && calendar && returnedBranch.equals("dn") ? "same-branch-return-v1" : null,
-            policy && calendar && returnedBranch.equals("dn") ? true : null));
+            policy && calendar ? "return-v2" : null,
+            policy && calendar ? true : null));
         assertEquals(200, post(staff, "/bookings/"+b.id()+"/actions", Map.of("next","CONFIRMED","version",b.version())).getStatus());
         clock.value=Instant.parse("2026-10-26T03:00:00Z"); b=current(b.id());
         assertEquals(200, post(staff,"/bookings/"+b.id()+"/actions",Map.of("fuelLevel",6,"odometerKm",12000L,"next","IN_PROGRESS","version",b.version(),"condition","Synthetic handover","licenseChecked",true)).getStatus());
@@ -88,8 +88,8 @@ class ReturnReceiptHttpTest {
     @org.junit.jupiter.params.provider.CsvSource({
         "2026-10-27T03:00:00Z,EARLY,0,0",
         "2026-10-28T16:59:59.999999Z,ON_TIME,0,0",
-        "2026-10-28T17:00:00Z,LATE,1,650000",
-        "2026-10-30T17:00:00Z,LATE,3,1950000"
+        "2026-10-28T17:00:00Z,LATE,1,715000",
+        "2026-10-30T17:00:00Z,LATE,3,2145000"
     })
     void assessmentUsesVietnamDayAndSavedPriceWithoutChangingBookingOrContract(String now,String timing,int days,long amount) throws Exception {
         var b=open(true,true,"dn"); String contract=jdbc.queryForObject("select snapshot from contracts where booking_id=?",String.class,b.id());
@@ -125,7 +125,7 @@ class ReturnReceiptHttpTest {
         var b=open(true,true,"dn");clock.value=Instant.parse("2026-10-28T16:59:59Z");var old=receipt(b.id());clock.value=Instant.parse("2026-10-28T17:00:00Z");
         assertEquals(409,post(staff,"/bookings/"+b.id()+"/actions",old).getStatus());assertEquals(0,returns(b.id()));
         var next=receipt(b.id());assertEquals(200,post(staff,"/bookings/"+b.id()+"/actions",next).getStatus());
-        assertEquals(409,post(staff,"/bookings/"+b.id()+"/actions",next).getStatus());assertEquals(1,returns(b.id()));assertEquals(650000,current(b.id()).returnAssessment().amountVnd());
+        assertEquals(409,post(staff,"/bookings/"+b.id()+"/actions",next).getStatus());assertEquals(1,returns(b.id()));assertEquals(715000,current(b.id()).returnAssessment().amountVnd());
     }
     @Test void permissionAndStateNegativesDoNotMutate() throws Exception {
         var b=open(true,true,"dn");var input=receipt(b.id());
@@ -137,7 +137,7 @@ class ReturnReceiptHttpTest {
         assertEquals(200,post(staff,"/bookings/"+b.id()+"/actions",input).getStatus());assertEquals(409,get(staff,"/bookings/"+b.id()+"/return-preview").getStatus());
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"false,true,dn","true,false,dn","true,true,hn"})
+    @org.junit.jupiter.params.provider.CsvSource({"false,true,dn","true,false,dn","false,true,hn"})
     void flagOffNewLegacyAndCrossBranchKeepOldReturnFlow(boolean policy,boolean calendar,String branch) throws Exception {
         var b=open(policy,calendar,branch);clock.value=Instant.parse("2026-10-31T03:00:00Z");var receiver=branch.equals("dn")?staff:otherStaff;
         assertEquals(409,get(receiver,"/bookings/"+b.id()+"/return-preview").getStatus());
@@ -161,11 +161,11 @@ class ReturnReceiptHttpTest {
             var two=pool.submit(()->{start.await();return post(otherStaff,"/bookings/"+b.id()+"/actions",input).getStatus();});start.countDown();
             var statuses=new ArrayList<>(List.of(one.get(20,java.util.concurrent.TimeUnit.SECONDS),two.get(20,java.util.concurrent.TimeUnit.SECONDS)));Collections.sort(statuses);assertEquals(List.of(200,409),statuses);
         } finally {pool.shutdownNow();assertTrue(pool.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS));}
-        assertEquals(1,returns(b.id()));assertEquals(1,jdbc.queryForObject("select count(*) from booking_status_history where booking_id=? and next_status='RETURNED'",Long.class,b.id()));assertEquals(1950000,current(b.id()).returnAssessment().amountVnd());
+        assertEquals(1,returns(b.id()));assertEquals(1,jdbc.queryForObject("select count(*) from booking_status_history where booking_id=? and next_status='RETURNED'",Long.class,b.id()));assertEquals(2145000,current(b.id()).returnAssessment().amountVnd());
     }
     @Test void lateReturnDoesNotConsumeOrRefundVerifiedDemoDeposit() throws Exception {
         org.springframework.test.util.ReflectionTestUtils.setField(bookings,"depositEnabled",true);
-        var b=bookings.create(user,new BookingService.Input("v1","dn","dn",null,null,1300000L,LocalDate.of(2026,10,26),LocalDate.of(2026,10,28),"same-branch-return-v1",true));
+        var b=bookings.create(user,new BookingService.Input("v1","dn","dn",null,null,1300000L,LocalDate.of(2026,10,26),LocalDate.of(2026,10,28),"return-v2",true));
         b=(BookingService.View)workflow.approve(staff,b.id(),b.version());
         var payment=new LinkedHashMap<String,Object>(Map.of("transactionRef","RETURN-PAID-DEMO","amountVnd",390000,
             "transferTime",clock.instant().toString(),"transferNote",BookingService.requestCode(b.id()),"sourceAccount","DEMO-NOT-REAL",
@@ -180,7 +180,7 @@ class ReturnReceiptHttpTest {
         assertEquals(200,post(staff,"/bookings/"+b.id()+"/actions",receipt(b.id())).getStatus());
         assertEquals(ledger,jdbc.queryForList("select * from payment_transactions where booking_id=?",b.id()));
         assertEquals(0,jdbc.queryForObject("select count(*) from payment_refunds where booking_id=?",Long.class,b.id()));
-        assertEquals(390000,current(b.id()).deposit().appliedAmount());assertEquals(1950000,current(b.id()).returnAssessment().amountVnd());
+        assertEquals(390000,current(b.id()).deposit().appliedAmount());assertEquals(2145000,current(b.id()).returnAssessment().amountVnd());
         assertEquals("UNPAID",current(b.id()).returnAssessment().collectionStatus());assertEquals(contract,jdbc.queryForObject("select snapshot from contracts where booking_id=?",String.class,b.id()));
     }
 }

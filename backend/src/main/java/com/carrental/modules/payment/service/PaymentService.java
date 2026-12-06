@@ -60,7 +60,7 @@ public class PaymentService {
             return new Session(ref, gateway.checkout(p, ip), p.expiresAt());
         }
         if (DepositPolicy.isDemoQrMethod(b.deposit().method())) {
-            throw DomainException.conflict("Phương thức QR DEMO không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.");
+            throw DomainException.conflict("Phương thức chuyển khoản QR không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.");
         }
         throw DomainException.conflict("Phương thức cọc không hỗ trợ tạo phiên thanh toán trực tuyến.");
     }
@@ -97,7 +97,7 @@ public class PaymentService {
             "requestCode", BookingService.requestCode(booking.id()), "amount", booking.deposit().amount(),
             "receiverSnapshot", booking.deposit().receiverSnapshot(), "paymentDueAt", booking.deposit().paymentDueAt(),
             "reviewDueAt", booking.deposit().reviewDueAt(), "originalHoldUntil", booking.deposit().originalHoldUntil(),
-            "warning", "Mô phỏng — Không chuyển tiền thật", "illustrativeQr", illustration().isPresent());
+            "illustrativeQr", illustration().isPresent());
     }
 
     @Transactional(readOnly = true)
@@ -116,7 +116,7 @@ public class PaymentService {
 
     private static void requireDemoQr(BookingService.View booking) {
         if (!booking.deposit().required()) throw DomainException.conflict("Đơn không yêu cầu cọc.");
-        if (!DepositPolicy.isDemoQrMethod(booking.deposit().method())) throw DomainException.conflict("Đơn không dùng phương thức QR giả lập.");
+        if (!DepositPolicy.isDemoQrMethod(booking.deposit().method())) throw DomainException.conflict("Đơn không dùng phương thức chuyển khoản QR.");
         if (booking.deposit().approvedAt() == null) throw DomainException.conflict("Đơn chưa được duyệt hồ sơ.");
     }
 
@@ -250,7 +250,7 @@ public class PaymentService {
                 var b=bookings.view(bookings.require(new Actor("system","ADMIN","workflow"),bookingId));
                 if(p.transferTime()!=null && p.transferTime().isBefore(b.deposit().paymentDueAt()) && p.verifiedAt().isBefore(b.deposit().reviewDueAt())) continue;
             }
-            queue(p, true, all ? p.amount() : p.amount()-p.appliedAmount(), kind, "APPROVED", "Hoàn khoản QR DEMO không áp dụng vào cọc");
+            queue(p, true, all ? p.amount() : p.amount()-p.appliedAmount(), kind, "APPROVED", "Hoàn khoản chuyển khoản QR không áp dụng vào cọc");
         }
     }
 
@@ -277,7 +277,7 @@ public class PaymentService {
             insert into payment_transactions(id,booking_id,amount,status,created_at,expires_at,provider_transaction,provider_pay_date,applied,version,verifier_id,verified_at,transfer_time,transfer_note,source_account,applied_amount,idempotency_key)
             values(?,?,?,'SUCCEEDED',?,?,?,?,false,0,?,?,?,?,?,0,?)
             """,paymentId,b.id(),input.amountVnd(),java.sql.Timestamp.from(now),java.sql.Timestamp.from(b.deposit().paymentDueAt()),input.transactionRef(),VnpayGateway.date(input.transferTime()),staff.id(),java.sql.Timestamp.from(now),java.sql.Timestamp.from(input.transferTime()),input.transferNote(),input.sourceAccount(),input.idempotencyKey());
-        repo.event(b.id(),paymentId,"PAYMENT_RECEIVED","Staff đối chiếu khoản nhận QR DEMO",staff.id(),now,"receipt:"+paymentId);
+        repo.event(b.id(),paymentId,"PAYMENT_RECEIVED","Staff đối chiếu khoản nhận chuyển khoản QR",staff.id(),now,"receipt:"+paymentId);
         return repo.payment(paymentId).orElseThrow();
     }
 
@@ -363,7 +363,7 @@ public class PaymentService {
         bookings.depositLock(first.bookingId());
         var p = repo.lockPayment(paymentId);
         var b = bookings.view(bookings.require(admin, p.bookingId()));
-        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Chỉ áp dụng cho QR DEMO.");
+        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Chỉ áp dụng cho cọc chuyển khoản QR.");
         if (!"SUCCEEDED".equals(p.status())) throw DomainException.conflict("Chỉ tạo hoàn cho giao dịch đã nhận tiền.");
         long available = p.amount() - p.appliedAmount() - repo.reserved(p.id(), null);
         if (amount <= 0 || amount > available)
@@ -388,10 +388,10 @@ public class PaymentService {
         var r = repo.lockRefund(refundId);
         var p = repo.lockPayment(r.paymentId());
         var b = bookings.view(bookings.require(admin, p.bookingId()));
-        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Chỉ áp dụng cho QR DEMO.");
+        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Chỉ áp dụng cho cọc chuyển khoản QR.");
         if (!"APPROVED".equals(r.status())) throw DomainException.conflict("Chỉ xử lý khoản đã duyệt.");
         repo.refundStatus(refundId, "PROCESSING", null, VnpayGateway.date(clock.instant()));
-        repo.event(p.bookingId(), p.id(), "REFUND_PROCESSING", "Admin đang xử lý hoàn tiền thủ công (QR DEMO)", admin.id(), clock.instant(), null);
+        repo.event(p.bookingId(), p.id(), "REFUND_PROCESSING", "Admin đang xử lý hoàn tiền thủ công (chuyển khoản QR)", admin.id(), clock.instant(), null);
     }
 
     @Transactional
@@ -402,7 +402,7 @@ public class PaymentService {
         var r = repo.lockRefund(refundId);
         var p = repo.lockPayment(r.paymentId());
         var b = bookings.view(bookings.require(admin, p.bookingId()));
-        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Chỉ áp dụng cho QR DEMO.");
+        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Chỉ áp dụng cho cọc chuyển khoản QR.");
         if ("SUCCEEDED".equals(r.status())) {
             if (Objects.equals(r.providerTransaction(), reference) && Objects.equals(recipientAccount, p.sourceAccount())
                     && transferTime != null && Objects.equals(r.requestDate(), VnpayGateway.date(transferTime))) return;
@@ -417,6 +417,6 @@ public class PaymentService {
         if (transferTime == null || transferTime.isAfter(clock.instant())) throw DomainException.bad("Thời điểm hoàn không hợp lệ.");
 
         repo.refundStatus(refundId, "SUCCEEDED", reference, VnpayGateway.date(transferTime));
-        repo.event(p.bookingId(), p.id(), "REFUND_SUCCEEDED", "Admin ghi nhận đã hoàn tiền thủ công (QR DEMO) - Tài khoản: " + recipientAccount + ", Tham chiếu: " + reference, admin.id(), clock.instant(), null);
+        repo.event(p.bookingId(), p.id(), "REFUND_SUCCEEDED", "Admin ghi nhận đã hoàn tiền thủ công (chuyển khoản QR) - Tài khoản: " + recipientAccount + ", Tham chiếu: " + reference, admin.id(), clock.instant(), null);
     }
 }

@@ -76,13 +76,14 @@ def read_rows(raw):
     return rows
 
 
-def day(value, where):
+def day(value, where, window=None):
     try:
         d, m, y = (int(p) for p in value.replace('-', '/').replace('.', '/').split('/'))
         parsed = date(y, m, d)
     except (TypeError, ValueError):
         raise HeldoutError(f'{where}: a day must be written dd/mm/yyyy') from None
-    need(EARLIEST <= parsed <= LATEST, f'{where}: a day must be from {EARLIEST:%d/%m/%Y} to {LATEST:%d/%m/%Y}')
+    first, last = window or (EARLIEST, LATEST)
+    need(first <= parsed <= last, f'{where}: a day must be from {first:%d/%m/%Y} to {last:%d/%m/%Y}')
     return parsed
 
 
@@ -100,7 +101,7 @@ def ids(kb, value, where):
     return codes
 
 
-def expect_for(category, row, kb, where, in_conversation):
+def expect_for(category, row, kb, where, in_conversation, window=None):
     """One turn's expectation. A knowledge turn in a conversation may also end with the fallback (SAFE_MISS)."""
     if category in ('knowledge', 'multi'):
         labels = {'knowledge': ids(kb, row['ma_kien_thuc'], where)}
@@ -118,7 +119,7 @@ def expect_for(category, row, kb, where, in_conversation):
         days = {}
         for column, key in (('ngay_nhan', 'pickupDate'), ('ngay_tra', 'returnDate')):
             if row.get(column):
-                days[key] = day(row[column], where)
+                days[key] = day(row[column], where, window)
                 criteria[key] = days[key].isoformat()
         need(len(days) < 2 or days['returnDate'] > days['pickupDate'], f'{where}: ngay_tra must be after ngay_nhan')
         return {'anyOf': [{'intents': ['SEARCH_VEHICLES'], 'criteria': criteria}, {'intents': ['ASK_MISSING'], 'criteria': criteria}]}
@@ -127,7 +128,7 @@ def expect_for(category, row, kb, where, in_conversation):
     return v4.expect_for({'id': where, 'category': category}, kb)
 
 
-def compile_rows(rows, kb):
+def compile_rows(rows, kb, window=None):
     by_case = defaultdict(list)
     for row in rows:
         cid = row.get('ma_ca', '')
@@ -154,7 +155,7 @@ def compile_rows(rows, kb):
             message = r.get('tin_nhan', '')
             need(0 < len(message) <= 1000, f'{where}: tin_nhan must be 1-1000 characters')
             need(category != 'stop' or 'search' in categories, f'{where}: dung_tim needs an earlier tim_xe turn')
-            turn = {'message': message, 'expect': expect_for(category, r, kb, where, conversation)}
+            turn = {'message': message, 'expect': expect_for(category, r, kb, where, conversation, window)}
             if conversation and category in ('knowledge', 'multi'):
                 turn['safeMissOk'] = True
             turns.append(turn)
@@ -173,7 +174,7 @@ def compile_rows(rows, kb):
     return out, turn_counts, conversations
 
 
-def build(source, author, written_on, kb, writer, version='chat-v5', tool='compile_heldout_v5.py'):
+def build(source, author, written_on, kb, writer, version='chat-v5', tool='compile_heldout_v5.py', window=None):
     need(writer in WRITERS, f'writer must be one of {", ".join(WRITERS)}')
     need(isinstance(author, str) and author.strip(), 'the author is needed')
     try:
@@ -181,7 +182,7 @@ def build(source, author, written_on, kb, writer, version='chat-v5', tool='compi
     except (TypeError, ValueError):
         raise HeldoutError('written-on must be YYYY-MM-DD') from None
     raw = Path(source).read_bytes()
-    cases, turns, conversations = compile_rows(read_rows(raw), kb)
+    cases, turns, conversations = compile_rows(read_rows(raw), kb, window)
     status, who = WRITERS[writer]
     doc = {'version': version, 'status': status, 'knowledgeVersion': kb['version'], 'split': 'heldout',
            'source': f'{Path(source).name} sha256 {hashlib.sha256(raw).hexdigest()}; written and labelled by '
@@ -194,11 +195,12 @@ def build(source, author, written_on, kb, writer, version='chat-v5', tool='compi
     return doc, report
 
 
-def compile_heldout(source, target, author, written_on, writer, kb=None, version='chat-v5', tool='compile_heldout_v5.py'):
+def compile_heldout(source, target, author, written_on, writer, kb=None, version='chat-v5', tool='compile_heldout_v5.py',
+                    window=None):
     kb = kb or cs.load_knowledge()
     target = Path(target)
     need(not target.exists(), f'{target.name} exists; a frozen heldout is never overwritten')
-    doc, report = build(source, author, written_on, kb, writer, version, tool)
+    doc, report = build(source, author, written_on, kb, writer, version, tool, window)
     # LF bytes on every platform: the hash pinned in tests must match what Git stores (*.json eol=lf) and checks out.
     target.write_bytes((json.dumps(doc, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
     cs.load_split(target, kb)
@@ -226,8 +228,9 @@ def index_markdown(kb, answer_chars=90, tool='compile_heldout_v5.py'):
     return '\n'.join(lines) + '\n'
 
 
-def main(argv=None, base=V5, version='chat-v5', tool='compile_heldout_v5.py', answer_chars=90, doc=__doc__):
-    """The CLI; compile_heldout_v6.py calls it with its own folder, version, tool name and full-answer index."""
+def main(argv=None, base=V5, version='chat-v5', tool='compile_heldout_v5.py', answer_chars=90, doc=__doc__, window=None):
+    """The CLI; compile_heldout_v6.py and _v7.py call it with their own folder, version, tool name, full-answer index
+    and (v7) day window."""
     p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='command', required=True)
     sub.add_parser('index')
@@ -246,9 +249,9 @@ def main(argv=None, base=V5, version='chat-v5', tool='compile_heldout_v5.py', an
         return 0
     try:
         if a.command == 'check':
-            report = build(a.input, a.author, a.written_on, cs.load_knowledge(), a.writer, version, tool)[1]
+            report = build(a.input, a.author, a.written_on, cs.load_knowledge(), a.writer, version, tool, window)[1]
         else:
-            report = compile_heldout(a.input, a.out, a.author, a.written_on, a.writer, None, version, tool)
+            report = compile_heldout(a.input, a.out, a.author, a.written_on, a.writer, None, version, tool, window)
     except (HeldoutError, cs.DatasetError) as e:
         print('REFUSED', e)
         return 1

@@ -34,7 +34,7 @@ export default function BookingProgress({ booking, history = [], role, actions =
     <p className="mt-2 text-sm leading-6">{explanation || "Tải lại đơn để kiểm tra trạng thái hiện tại."}</p>
     {role === "STAFF" ? <p className="mt-2 text-sm">Nhận/xác nhận và giao xe thuộc chi nhánh nhận; nhận trả và hoàn tất thuộc chi nhánh trả. {actions.length ? "Chỉ sử dụng các thao tác được phép bên dưới." : "Hiện không có thao tác khả dụng theo phân công, trạng thái hoặc thời gian thuê."}</p> : null}
     {role === "ADMIN" ? <p className="mt-2 text-sm">Quản trị viên không thực hiện giao hoặc nhận trả xe. Theo dõi đơn và các thao tác được phép bên dưới.</p> : null}
-    {role === "USER" && ["PENDING", "CONFIRMED"].includes(booking.status) && !overdueForUser ? <p className="mt-2 text-sm">{actions.includes("CANCELLED") ? "Có thể yêu cầu hủy tại phần thao tác bên dưới, kèm lý do." : "Nếu cần hủy sát giờ nhận, hãy liên hệ nhân viên chi nhánh nhận."} <Link className="underline" to="/user/profile">Kiểm tra GPLX</Link></p> : null}
+    {role === "USER" && ["PENDING", "CONFIRMED"].includes(booking.status) && !overdueForUser ? <p className="mt-2 text-sm">{actions.includes("CANCELLED") ? "Có thể yêu cầu hủy tại phần thao tác bên dưới, kèm lý do." : "Nếu cần hủy sát giờ nhận, hãy liên hệ nhân viên chi nhánh nhận."} <Link className="underline" to="/user/profile?tab=license">Kiểm tra GPLX</Link></p> : null}
     <p className="mt-3 text-xs text-muted">Giờ Việt Nam · Dùng nút Tải lại đơn để kiểm tra cập nhật mới nhất.</p>
     <details className="booking-history mt-5">
     <summary>Lịch sử trạng thái</summary>

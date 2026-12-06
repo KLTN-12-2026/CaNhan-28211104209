@@ -8,6 +8,7 @@ import com.carrental.modules.branch.service.BranchService;
 import com.carrental.modules.user.service.*;
 import com.carrental.security.VerifiedEmailGuard;
 import com.carrental.security.Actor;
+import com.carrental.exception.ActiveBookingOverlapException;
 import com.carrental.exception.DomainException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -23,6 +24,10 @@ public class BookingService {
     private final BranchService branches;
     @org.springframework.beans.factory.annotation.Value("${app.deposit-enabled:false}") private boolean depositEnabled;
     @org.springframework.beans.factory.annotation.Value("${app.deposit-method:VNPAY_SANDBOX}") private String depositMethod;
+    // RT-QRREAL (03/12/2026): the account the QR deposit is paid to, from configuration only (values stay outside Git).
+    @org.springframework.beans.factory.annotation.Value("${app.deposit-receiver-name:}") private String receiverName;
+    @org.springframework.beans.factory.annotation.Value("${app.deposit-receiver-bank:}") private String receiverBank;
+    @org.springframework.beans.factory.annotation.Value("${app.deposit-receiver-account:}") private String receiverAccount;
     @org.springframework.beans.factory.annotation.Value("${app.return-policy-enabled:false}") private boolean returnPolicyEnabled;
     @org.springframework.beans.factory.annotation.Value("${app.rental-balance-enabled:false}") private boolean rentalBalanceEnabled;
     @org.springframework.beans.factory.annotation.Autowired private RentalBalanceService rentalBalances;
@@ -35,6 +40,7 @@ public class BookingService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
+    @org.springframework.beans.factory.annotation.Autowired private com.carrental.security.CompensationGuard compensation;
 
     public BookingService(BookingRepository r, VehicleService v, BranchService b, LicenseService l, AccountService a, JdbcTemplate j, Clock c, ReturnPolicy returnPolicies) {
         repo = r; vehicles = v; branches = b; licenses = l; accounts = a; jdbc = j; clock = c; this.returnPolicies = returnPolicies;
@@ -139,6 +145,14 @@ public class BookingService {
     public Instant closedAt(String id) {
         return jdbc.query("select max(occurred_at) from booking_status_history where booking_id=? and next_status in ('CANCELLED','REJECTED')",
             rs -> { if (!rs.next()) return null; var t = rs.getTimestamp(1); return t == null ? null : t.toInstant(); }, id);
+    }
+
+    /** Pickup/return branches and the Vietnam pickup date of a booking the actor may read (trip route suggestions). */
+    public record TripEnds(String bookingId, String pickupBranchId, String returnBranchId, LocalDate pickupDate) {}
+    @Transactional(readOnly = true)
+    public TripEnds tripEnds(Actor a, String id) {
+        Booking b = require(a, id);
+        return new TripEnds(b.id, b.pickupBranchId, b.returnBranchId, b.startAt.atZone(RentalTerms.VIETNAM).toLocalDate());
     }
 
     public Booking require(Actor a, String id) {
@@ -246,7 +260,7 @@ public class BookingService {
         SchedulePolicy.validate(v.currentBranchId, rows, clock.instant());
     }
 
-    private Booking prepare(Actor a, Input i, Vehicle v) {
+    private Booking prepare(Actor a, Input i, Vehicle v, boolean quote) {
         a.require("USER");
         Instant now = clock.instant();
         boolean calendar = i.pickupDate() != null || i.returnDate() != null;
@@ -279,7 +293,7 @@ public class BookingService {
         b.vehicleName = v.name;
         b.status = "PENDING";
         b.policyVersion = calendar ? RentalTerms.CALENDAR_POLICY : "rental-2026-09-28";
-        if (returnPolicyEnabled && calendar && b.pickupBranchId.equals(b.returnBranchId)) {
+        if (returnPolicyEnabled && calendar) {
             b.returnPolicyVersion = ReturnPolicy.VERSION;
             b.returnPolicySnapshot = returnPolicies.snapshot(b.dailyPrice);
         }
@@ -292,19 +306,30 @@ public class BookingService {
             if (DepositPolicy.isVnpayMethod(b.depositMethod) && b.depositAmount < DepositPolicy.DEPOSIT_MIN_AMOUNT)
                 throw DomainException.bad("Tiền cọc dưới mức tối thiểu " + DepositPolicy.DEPOSIT_MIN_AMOUNT + " đ; chưa thể đặt xe này.");
         }
-        schedule(v, b, null);
+        if (quote) {
+            var rows = new ArrayList<>(repo.findByVehicleIdOrderByStartAtAsc(v.id).stream().map(this::slot).toList());
+            rows.add(slot(b));
+            SchedulePolicy.validate(v.currentBranchId, rows, now);
+        } else {
+            schedule(v, b, null);
+        }
+        ensureNoActiveUserOverlap(a.id(), b.startAt, b.endAt, null, now, true);
         return b;
     }
 
-    @Transactional
+    @Transactional // not read-only: license eligibility takes a write lock, which MySQL refuses in a read-only transaction
     public View quote(Actor a, Input i) {
-        return view(prepare(a, i, vehicles.lock(i.vehicleId())));
+        return view(prepare(a, i, vehicles.get(i.vehicleId()), true));
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public View create(Actor a, Input i) {
+        a.require("USER");
+        // Lock Account -> Vehicle -> Booking consistently across create and CONFIRMED to avoid deadlock and open snapshot after user lock.
+        accounts.lock(a.id());
+        compensation.requireNoOverdueDebt(a);
         if (emailVerification != null) emailVerification.requireVerifiedUser(a);
-        Booking b = prepare(a, i, vehicles.lock(i.vehicleId()));
+        Booking b = prepare(a, i, vehicles.lock(i.vehicleId()), false);
         licenses.requirePhotos(a.id(), false);
         if (i.expectedTotal() == null || i.expectedTotal() != b.total)
             throw DomainException.conflict("Giá đã thay đổi hoặc chưa xác nhận báo giá. Vui lòng kiểm tra lại.");
@@ -360,13 +385,15 @@ public class BookingService {
     }
     private ReturnPolicy.Assessment assessReturn(Booking b) {
         if (b.returnPolicyVersion == null || !RentalTerms.CALENDAR_POLICY.equals(b.policyVersion)
-            || !b.pickupBranchId.equals(b.returnBranchId))
+            || (!ReturnPolicy.VERSION.equals(b.returnPolicyVersion) && !b.pickupBranchId.equals(b.returnBranchId)))
             throw DomainException.conflict("Đơn không áp dụng chính sách nhận trả mới.");
         return returnPolicies.assess(returnPolicies.view(b.returnPolicyVersion, b.returnPolicySnapshot, b.returnPolicyAcceptedAt), b.endAt, clock.instant());
     }
 
     @Transactional
     public Booking change(Actor a, String id, Action action) {
+        // Cancellation can enter the deposit workflow too: keep the same order for every transition.
+        accounts.lock(repo.findUserIdById(id).orElseThrow(DomainException::missing));
         String vehicleId = repo.findVehicleIdById(id).orElseThrow(DomainException::missing);
         Vehicle vehicle = vehicles.lock(vehicleId);
         Booking b = repo.lock(id).orElseThrow(DomainException::missing);
@@ -420,6 +447,7 @@ public class BookingService {
                     licenses.eligible(b.userId, vehicle.transmission, vehicle.seats, b.endAt);
                     licenses.requirePhotos(b.userId, true);
                     schedule(vehicle, null, null);
+                    ensureNoActiveUserOverlap(b.userId, b.startAt, b.endAt, b.id, clock.instant(), false);
                 }
             }
             case "IN_PROGRESS" -> {
@@ -470,8 +498,11 @@ public class BookingService {
             }
             case "COMPLETED" -> {
                 branches.requireStaff(a, b.returnBranchId);
+                compensation.requireSettledBooking(b.id);
                 if (!"RETURNED".equals(old)) throw DomainException.conflict("Cần nhận xe trước khi hoàn tất.");
                 var assessment = returnPolicies.assessment(b.returnAssessment);
+                if (assessment != null && assessment.pendingApproval())
+                    throw DomainException.conflict("Còn khoản phạt khác chờ Admin duyệt. Chưa thể hoàn tất đơn.");
                 if (assessment != null && settlements.summary(b.id, assessment).outstandingAmount() > 0)
                     throw DomainException.conflict("Khoản vượt hạn chưa thu. Chưa thể hoàn tất đơn; cần xử lý khoản còn phải thu.");
                 if (rentalBalances.missing(b))
@@ -489,6 +520,27 @@ public class BookingService {
     static final Map<String, String> REPORT_CHANNELS = Map.of("PHONE", "Điện thoại/hotline", "CHAT", "Tin nhắn/chat",
         "BRANCH", "Tại chi nhánh", "OTHER", "Khác");
     private static final java.time.format.DateTimeFormatter REPORT_TIME = java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
+    private static final java.time.format.DateTimeFormatter VN_DATE = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private void ensureNoActiveUserOverlap(String userId, Instant start, Instant end, String excludedId, Instant now, boolean customerFacing) {
+        for (Booking other : repo.findActiveByUserId(userId, now)) {
+            if (other.id.equals(excludedId)) continue;
+            boolean overdue = SchedulePolicy.isOverdue(slot(other), now);
+            boolean overlap = start.isBefore(other.endAt) && other.startAt.isBefore(end);
+            if (!overdue && !overlap) continue;
+            String fromDate = VN_DATE.format(other.startAt.atZone(RentalTerms.VIETNAM).toLocalDate());
+            String toDate = VN_DATE.format(other.endAt.atZone(RentalTerms.VIETNAM).toLocalDate());
+            String subject = customerFacing ? "Bạn" : "Tài khoản";
+            if (overdue) {
+                throw new ActiveBookingOverlapException(subject + " đang có đơn còn hiệu lực quá hạn chưa trả xe (mã "
+                    + other.id + ", " + fromDate + " đến " + toDate
+                    + "). Cần trả xe trước khi đặt hoặc xác nhận đơn mới; mỗi tài khoản chỉ thuê một xe trong cùng khoảng thời gian.");
+            }
+            throw new ActiveBookingOverlapException(subject + " đã có đơn còn hiệu lực trùng thời gian thuê (mã "
+                + other.id + ", " + fromDate + " đến " + toDate
+                + "). Mỗi tài khoản chỉ thuê một xe trong cùng khoảng thời gian.");
+        }
+    }
 
     /**
      * Q-NS (13/11/2026): Staff entering "khách yêu cầu hủy" after the pickup day (Vietnam) must record when and how the
@@ -521,7 +573,7 @@ public class BookingService {
         else if(Set.of("WAIVER","REVERSAL").contains(Objects.toString(input.kind(),""))) actor.require("ADMIN");
         else throw DomainException.bad("Thao tác khoản vượt hạn không hợp lệ.");
         var assessment=returnPolicies.assessment(b.returnAssessment);
-        if(assessment==null || assessment.amountVnd()<=0 || !b.pickupBranchId.equals(b.returnBranchId))
+        if(assessment==null || assessment.approvedAmount()<=0)
             throw DomainException.conflict("Đơn không có khoản vượt hạn cần xử lý.");
         var summary=settlements.summary(id,assessment);
         if(settlements.duplicate(actor,summary,input)) return view(b);
@@ -532,6 +584,65 @@ public class BookingService {
         jdbc.update("update bookings set version=version+1 where id=?",id);
         entityManager.refresh(b);
         return view(b);
+    }
+
+    public record PenaltyInput(java.math.BigDecimal amountVnd, String reason, long expectedVersion) {}
+    public record PenaltyDecision(String status, String reason, long expectedVersion) {}
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public View proposePenalty(Actor actor, String id, PenaltyInput input) {
+        var b = lockDepositBooking(id);
+        branches.requireStaff(actor, b.returnBranchId);
+        var assessment = penaltyAssessment(b, input.expectedVersion());
+        reason(input.reason());
+        long amount;
+        try { amount = input.amountVnd().longValueExact(); }
+        catch (ArithmeticException | NullPointerException e) { throw DomainException.bad("Số tiền phạt phải là VND nguyên dương."); }
+        if (amount <= 0) throw DomainException.bad("Số tiền phạt phải là VND nguyên dương.");
+        var penalties = new ArrayList<>(assessment.otherPenalties());
+        penalties.add(new ReturnPolicy.OtherPenalty(UUID.randomUUID().toString(), amount, input.reason(), "PENDING_APPROVAL",
+            actor.id(), clock.instant(), null, null, null));
+        b.returnAssessment = returnPolicies.snapshot(assessment.withPenalties(penalties));
+        repo.flush();
+        return view(b);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public View decidePenalty(Actor actor, String id, String penaltyId, PenaltyDecision input) {
+        actor.require("ADMIN");
+        var b = lockDepositBooking(id);
+        var assessment = penaltyAssessment(b, input.expectedVersion());
+        if (!Set.of("APPROVED", "REJECTED").contains(Objects.toString(input.status(), "")))
+            throw DomainException.bad("Chọn duyệt hoặc từ chối khoản phạt.");
+        if ("REJECTED".equals(input.status()) || input.reason() != null) reason(input.reason());
+        var penalties = new ArrayList<>(assessment.otherPenalties());
+        int index = -1;
+        for (int i = 0; i < penalties.size(); i++) if (penalties.get(i).id().equals(penaltyId)) index = i;
+        if (index < 0) throw DomainException.missing();
+        var original = penalties.get(index);
+        if (!"PENDING_APPROVAL".equals(original.status())) throw DomainException.conflict("Khoản phạt đã được quyết định.");
+        penalties.set(index, new ReturnPolicy.OtherPenalty(original.id(), original.amountVnd(), original.reason(), input.status(),
+            original.proposedBy(), original.proposedAt(), actor.id(), clock.instant(), input.reason()));
+        var updated = assessment.withPenalties(penalties);
+        try { updated.approvedAmount(); } catch (ArithmeticException e) { throw DomainException.bad("Tổng khoản phạt vượt giới hạn cho phép."); }
+        b.returnAssessment = returnPolicies.snapshot(updated);
+        repo.flush();
+        return view(b);
+    }
+
+    private ReturnPolicy.Assessment penaltyAssessment(Booking b, long version) {
+        if (!"RETURNED".equals(b.status)) throw DomainException.conflict("Chỉ xử lý khoản phạt của đơn đã nhận trả, chưa hoàn tất.");
+        if (b.version != version) throw DomainException.conflict("Đơn đã thay đổi. Tải lại trước khi xử lý.");
+        var assessment = returnPolicies.assessment(b.returnAssessment);
+        if (assessment == null) {
+            // Explicit Staff proposal also works for old bookings; no automatic late fee is backfilled.
+            var returnedAt = jdbc.queryForObject("select occurred_at from vehicle_handover_records where booking_id=? and kind='RETURN'",
+                java.sql.Timestamp.class, b.id).toInstant();
+            assessment = new ReturnPolicy.Assessment(b.endAt.atZone(RentalTerms.VIETNAM).toLocalDate(),
+                returnedAt.atZone(RentalTerms.VIETNAM).toLocalDate(), returnedAt, "UNASSESSED", 0, b.dailyPrice,
+                0, "NOT_DUE", null, null, null, List.of());
+        }
+        return assessment;
     }
 
     static final long MAX_ODOMETER_KM = 10_000_000L;
@@ -607,6 +718,7 @@ public class BookingService {
     }
 
     public Booking lockDepositBooking(String id) {
+        accounts.lock(repo.findUserIdById(id).orElseThrow(DomainException::missing));
         vehicles.lock(repo.findVehicleIdById(id).orElseThrow(DomainException::missing));
         var b = repo.lock(id).orElseThrow(DomainException::missing);
         entityManager.refresh(b, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
@@ -655,16 +767,26 @@ public class BookingService {
     }
 
     private String buildReceiverSnapshot(Booking b) {
-        return """
-            Mô phỏng — Không chuyển tiền thật
-            Mã yêu cầu: %s
-            Số tiền: %d VND
-            Chi nhánh nhận: %s
-            Tên người nhận: KDrive Demo Receiver
-            Ngân hàng: DEMO BANK
-            Số tài khoản: 0000000000
-            Nội dung chuyển khoản: %s %s
-            """.formatted(requestCode(b.id), b.depositAmount, b.pickupName, requestCode(b.id), b.customerName).trim();
+        return receiverSnapshot(requestCode(b.id), b.depositAmount, b.pickupName, b.customerName, receiverName, receiverBank, receiverAccount);
+    }
+
+    /**
+     * RT-QRREAL: transfer details saved on the booking when the deposit is approved. The receiving account comes from
+     * configuration; without one, the customer is pointed to the QR picture instead of a made-up account.
+     */
+    static String receiverSnapshot(String code, long amount, String branch, String customer, String name, String bank, String account) {
+        var lines = new ArrayList<>(List.of("Mã yêu cầu: " + code, "Số tiền: " + amount + " VND", "Chi nhánh nhận: " + branch));
+        String n = configured(name), k = configured(bank), a = configured(account);
+        if (n == null && k == null && a == null) lines.add("Tài khoản nhận: theo mã QR ở trên");
+        if (n != null) lines.add("Tên người nhận: " + n);
+        if (k != null) lines.add("Ngân hàng: " + k);
+        if (a != null) lines.add("Số tài khoản: " + a);
+        lines.add("Nội dung chuyển khoản: " + code + " " + customer);
+        return String.join("\n", lines);
+    }
+
+    private static String configured(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -686,6 +808,7 @@ public class BookingService {
         if (!Objects.equals(b.depositLicenseVersion, licenses.forBooking(b.userId).version()))
             throw DomainException.conflict("GPLX đã thay đổi sau duyệt. Cần nhân viên kiểm tra lại; hạn cọc không được kéo dài.");
         schedule(v, null, null);
+        ensureNoActiveUserOverlap(b.userId, b.startAt, b.endAt, b.id, clock.instant(), false);
     }
 
     public record ReportInput(String transactionRef, Instant transferTime, String transferNote, String sourceAccount, String idempotencyKey) {}
@@ -724,7 +847,7 @@ public class BookingService {
         b.depositTxnRef = ref;
         b.status = "CONFIRMED";
         repo.flush();
-        history(b, "PENDING", null, "Staff xác minh đủ cọc QR DEMO");
+        history(b, "PENDING", null, "Staff xác minh đủ cọc chuyển khoản QR");
         return view(b);
     }
 

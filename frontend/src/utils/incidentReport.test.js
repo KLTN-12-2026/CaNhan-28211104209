@@ -16,6 +16,7 @@ let viteServer;
 let apiClient;
 let AuthProvider;
 let ApiBookingDetailPage;
+let ApiProfilePage;
 let MemoryRouter;
 let Routes;
 let Route;
@@ -104,7 +105,7 @@ before(async () => {
     server: { middlewareMode: true },
   });
   ({ AuthProvider } = await viteServer.ssrLoadModule("/src/context/AuthContext.jsx"));
-  ({ ApiBookingDetailPage } = await viteServer.ssrLoadModule("/src/pages/api/ApiScreens.jsx"));
+  ({ ApiBookingDetailPage, ApiProfilePage } = await viteServer.ssrLoadModule("/src/pages/api/ApiScreens.jsx"));
   ({ default: apiClient } = await viteServer.ssrLoadModule("/src/api/client.js"));
   ({ MemoryRouter, Routes, Route } = await viteServer.ssrLoadModule("react-router-dom"));
   originalAdapter = apiClient.defaults.adapter;
@@ -303,4 +304,155 @@ test("mounted incident assessment permits one pending POST and releases its guar
     id: "assessment-case", kind: "DAMAGE", status: "ASSESSED", description: "Assessment fixture", version: 1,
   }]));
   assert.match(container.textContent, /Hư hỏng · Đã đánh giá/);
+});
+
+const fineFixture = { noticeNumber: "BB-123", issuingAuthority: "Cơ quan thử nghiệm", violationAct: "Vượt đèn đỏ", fineAmount: 1500000, fineDueDate: "2026-12-05", paymentStatus: "UNPAID", emailSentAt: null };
+async function mountFine(area) {
+  const result = await mount(area);
+  await act(async () => response(take("/bookings/c7-report-ui", "get"), {
+    booking: { id: "c7-report-ui", status: "COMPLETED", version: 0 }, records: [{ kind: "HANDOVER", occurred_at: "2026-10-10T02:00:00Z" }],
+  }));
+  await act(async () => response(take("/incidents?bookingId=c7-report-ui", "get"), [{
+    id: "fine-case", bookingId: "c7-report-ui", kind: "VIOLATION", status: "OPEN", description: "Vi phạm", version: 2, fine: fineFixture,
+  }]));
+  return result;
+}
+test("staff violation form submits all fine fields, hides company payment and prevents duplicate payment", async () => {
+  const { container } = await mountFine("staff");
+  assert.equal(container.querySelector('option[value="COMPANY_PAID"]'), null);
+  assert.equal(container.querySelector('[name="assessedDamage"]'), null);
+  const kind = container.querySelector('[name="kind"]');
+  await act(async () => setValue(kind, "VIOLATION"));
+  const form = kind.closest("form");
+  for (const [name,value] of Object.entries({ noticeNumber: "BB-124", issuingAuthority: "Cơ quan", violationAct: "Vượt đèn đỏ", fineAmount: "1500000", fineDueDate: "2026-12-05", description: "Địa điểm vi phạm" })) {
+    assert.ok(form.querySelector(`[name="${name}"]`).required);
+    setValue(form.querySelector(`[name="${name}"]`), value);
+  }
+  await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  assert.deepEqual(JSON.parse(take("/incidents", "post").config.data).fine, {
+    noticeNumber: "BB-124", issuingAuthority: "Cơ quan", violationAct: "Vượt đèn đỏ", fineAmount: "1500000", fineDueDate: "2026-12-05",
+  });
+  const payment = container.querySelector('[name="evidence"]').closest("form");
+  setValue(payment.querySelector('[name="evidence"]'), "Biên lai khách");
+  await act(async () => {
+    payment.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    payment.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  assert.equal(requests.filter(r => r.config.url === "/incidents/fine-case/fine-payment").length,1);
+  assert.deepEqual(JSON.parse(take("/incidents/fine-case/fine-payment", "post").config.data), { version: 2, next: "CUSTOMER_PAID", evidence: "Biên lai khách" });
+});
+test("user cannot see fine inputs or management actions", async () => {
+  const { container } = await mountFine("user");
+  await act(async () => setValue(container.querySelector('[name="kind"]'), "VIOLATION"));
+  assert.equal(container.querySelector('[name="noticeNumber"]'),null);
+  assert.equal(container.querySelector('[name="evidence"]'),null);
+  assert.doesNotMatch(container.textContent,/Gửi lại thông báo/);
+  assert.match(container.textContent,/BB-123/);
+});
+test("admin company payment preserves API conflict and email retry reloads state", async () => {
+  const { container } = await mountFine("admin");
+  const payment = container.querySelector('[name="evidence"]').closest("form");
+  setValue(payment.querySelector('[name="next"]'),"COMPANY_PAID");
+  setValue(payment.querySelector('[name="evidence"]'),"Biên lai công ty");
+  await act(async () => payment.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  const post = take("/incidents/fine-case/fine-payment","post");
+  assert.equal(JSON.parse(post.config.data).next,"COMPANY_PAID");
+  await act(async () => post.reject(new AxiosError("Conflict","ERR_BAD_REQUEST",post.config,undefined,{ config:post.config, data:{message:"Chỉ nộp thay sau hạn nộp."}, status:409, headers:{} })));
+  assert.match(container.textContent,/Chỉ nộp thay sau hạn nộp/);
+  assert.doesNotMatch(container.textContent,/Đã ghi nhận nộp phạt/);
+  const resend = [...container.querySelectorAll("button")].find(b => b.textContent === "Gửi lại thông báo");
+  await act(async () => resend.click());
+  const retry = take("/incidents/fine-case/resend-notice","post");
+  assert.deepEqual(JSON.parse(retry.config.data),{version:2});
+  await act(async () => response(retry,{}));
+  await act(async () => response(take("/incidents?bookingId=c7-report-ui","get"),[{ id:"fine-case",kind:"VIOLATION",status:"OPEN",version:3,fine:{...fineFixture,emailSentAt:"2026-12-01T01:00:00Z"} }]));
+  assert.match(container.textContent,/Email đã gửi/);
+  assert.equal([...container.querySelectorAll("button")].find(b=>b.textContent === "Gửi lại thông báo"),undefined);
+});
+test("profile shows loading, error retry, owned notice details and empty state from API", async () => {
+  const container=document.createElement("div");document.body.append(container);const root=createRoot(container);roots.add(root);
+  await act(async () => root.render(createElement(AuthProvider,null,createElement(MemoryRouter,null,createElement(ApiProfilePage)))));
+  assert.match(container.textContent,/Đang tải thông báo/);
+  const initial=take("/incidents/my-violations","get");
+  await act(async () => initial.reject(new AxiosError("Failure","ERR_BAD_RESPONSE",initial.config,undefined,{config:initial.config,data:{message:"Không tải được thông báo"},status:500,headers:{}})));
+  assert.match(container.textContent,/Không tải được thông báo/);
+  assert.doesNotMatch(container.textContent,/Chưa có thông báo vi phạm/);
+  await act(async () => [...container.querySelectorAll("button")].find(b=>b.textContent === "Thử tải lại thông báo").click());
+  await act(async () => response(take("/incidents/my-violations","get"),[{vehicleId:"v1",vehicleName:"Xe của chuyến thuê",incident:{id:"n1",bookingId:"b1",occurredAt:"2026-10-10T03:00:00Z",description:"Tại ngã tư",fine:fineFixture}}]));
+  for (const text of ["Xe của chuyến thuê","Tại ngã tư","BB-123","Cơ quan thử nghiệm","Vượt đèn đỏ","Chưa nộp"]) assert.ok(container.textContent.includes(text));
+  assert.ok(container.querySelector('a[href="/user/bookings/b1"]'));
+  assert.equal(container.querySelector('[name="evidence"]'),null);
+  await act(async () => root.unmount());roots.delete(root);
+  const emptyRoot=createRoot(container);roots.add(emptyRoot);
+  await act(async () => emptyRoot.render(createElement(AuthProvider,null,createElement(MemoryRouter,null,createElement(ApiProfilePage)))));
+  await act(async () => response(take("/incidents/my-violations","get"),[]));
+  assert.match(container.textContent,/Chưa có thông báo vi phạm/);
+});
+
+const claimFixture = { id: "claim-case", bookingId: "c7-report-ui", kind: "DAMAGE", status: "CLAIMED", description: "Hư hại", requestedAmount: 1500000, responsibilityBasis: "Biên bản TS4", version: 4, claim: { dueDate: "2026-10-16", paymentStatus: null, emailSentAt: null } };
+async function mountClaim(area, incident = claimFixture) {
+  const result = await mount(area);
+  await act(async () => response(take("/bookings/c7-report-ui", "get"), { booking: { id: "c7-report-ui", status: "RETURNED", version: 0 }, records: [] }));
+  await act(async () => response(take("/incidents?bookingId=c7-report-ui", "get"), [incident]));
+  return result;
+}
+test("staff records full compensation with evidence and version, locks duplicate and retains API failure", async () => {
+  const { container } = await mountClaim("staff");
+  assert.equal(container.querySelector('option[value="WAIVED"]'), null);
+  const form = container.querySelector('form[aria-label="Xử lý bồi thường"]');
+  assert.ok(form.querySelector('[name="evidence"]').required);
+  setValue(form.querySelector('[name="evidence"]'), "Biên lai TS4");
+  await act(async () => { form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+  const post = take("/incidents/claim-case/claim-payment", "post");
+  assert.deepEqual(JSON.parse(post.config.data), { version: 4, next: "CUSTOMER_PAID", amount: 1500000, evidence: "Biên lai TS4" });
+  assert.equal(requests.filter(r => r.config.url === "/incidents/claim-case/claim-payment").length, 1);
+  await act(async () => post.reject(new AxiosError("Conflict", "ERR_BAD_REQUEST", post.config, undefined, { config: post.config, data: { message: "Hồ sơ đã thay đổi." }, status: 409, headers: {} })));
+  assert.match(container.textContent, /Hồ sơ đã thay đổi/);
+  assert.doesNotMatch(container.textContent, /Đã ghi nhận xử lý/);
+  assert.equal(form.querySelector("button").disabled, false);
+});
+test("admin can waive with reason and reads settled claim back", async () => {
+  const { container } = await mountClaim("admin");
+  const form = container.querySelector('form[aria-label="Xử lý bồi thường"]');
+  setValue(form.querySelector('[name="next"]'), "WAIVED");setValue(form.querySelector('[name="evidence"]'), "Lý do miễn TS4");
+  await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  const post = take("/incidents/claim-case/claim-payment", "post");assert.equal(JSON.parse(post.config.data).next, "WAIVED");
+  assert.equal(JSON.parse(post.config.data).evidence, "Lý do miễn TS4");
+  await act(async () => response(post, {}));
+  await act(async () => response(take("/incidents?bookingId=c7-report-ui", "get"), [{ ...claimFixture, version: 5, claim: { ...claimFixture.claim, paymentStatus: "WAIVED", paymentEvidence: "Lý do miễn TS4" } }]));
+  assert.match(container.textContent, /Đã miễn/);assert.match(container.textContent, /Lý do miễn TS4/);
+  assert.equal(container.querySelector('form[aria-label="Xử lý bồi thường"]'), null);
+});
+test("admin claim form requires and sends due date, user has no settlement controls", async () => {
+  const { container } = await mountClaim("admin", { ...claimFixture, status: "ASSESSED", claim: {} });
+  const due = container.querySelector('[name="claimDueDate"]');assert.ok(due.required);setValue(due, "2026-12-05");
+  const form = due.closest("form");setValue(form.querySelector('[name="note"]'), "Gửi yêu cầu");
+  await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  const payload = JSON.parse(take("/incidents/claim-case/actions", "post").config.data);
+  assert.equal(payload.claimDueDate, "2026-12-05");assert.equal(payload.next, "CLAIMED");assert.equal(payload.version, 4);
+  const user = await mountClaim("user");assert.equal(user.container.querySelector('form[aria-label="Xử lý bồi thường"]'), null);assert.doesNotMatch(user.container.textContent, /Gửi lại yêu cầu bồi thường/);
+});
+test("claim resend checks response state without asserting delivery before readback", async () => {
+  const { container } = await mountClaim("staff");
+  await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Gửi lại yêu cầu bồi thường").click());
+  const retry = take("/incidents/claim-case/resend-claim", "post");assert.deepEqual(JSON.parse(retry.config.data), { version: 4 });
+  await act(async () => response(retry, {}));
+  await act(async () => response(take("/incidents?bookingId=c7-report-ui", "get"), [{ ...claimFixture, version: 5, claim: { ...claimFixture.claim, emailSentAt: "2026-12-01T01:00:00Z" } }]));
+  assert.match(container.textContent, /Email bồi thường đã gửi/);assert.equal([...container.querySelectorAll("button")].find(b => b.textContent === "Gửi lại yêu cầu bồi thường"), undefined);
+});
+test("profile claims show API error, debt amount, basis, deadline and owned booking link", async () => {
+  const container = document.createElement("div");document.body.append(container);const root = createRoot(container);roots.add(root);
+  await act(async () => root.render(createElement(AuthProvider, null, createElement(MemoryRouter, null, createElement(ApiProfilePage)))));
+  assert.match(container.textContent, /Đang tải yêu cầu bồi thường/);
+  const initial = take("/incidents/my-claims", "get");
+  await act(async () => initial.reject(new AxiosError("Failure", "ERR_BAD_RESPONSE", initial.config, undefined, { config: initial.config, data: { message: "Không tải được bồi thường" }, status: 500, headers: {} })));
+  assert.match(container.textContent, /Không tải được bồi thường/);assert.doesNotMatch(container.textContent, /Chưa có yêu cầu bồi thường/);
+  await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Thử tải lại bồi thường").click());
+  await act(async () => response(take("/incidents/my-claims", "get"), { claims: [{ incident: claimFixture, vehicleName: "Xe TS4" }], debt: { count: 1, total: 1500000 } }));
+  for (const text of ["Tài khoản có công nợ", "1 khoản quá hạn", "1.500.000", "Biên bản TS4", "Hạn trả", "Chưa trả", "Xe TS4"]) assert.ok(container.textContent.includes(text), text);
+  assert.ok(container.querySelector('a[href="/user/bookings/c7-report-ui"]'));assert.equal(container.querySelector('[name="evidence"]'), null);
+  await act(async () => root.unmount());roots.delete(root);
+  const next = createRoot(container);roots.add(next);await act(async () => next.render(createElement(AuthProvider, null, createElement(MemoryRouter, null, createElement(ApiProfilePage)))));
+  await act(async () => response(take("/incidents/my-claims", "get"), { claims: [], debt: { count: 0, total: 0 } }));
+  assert.match(container.textContent, /Chưa có yêu cầu bồi thường/);assert.doesNotMatch(container.textContent, /Tài khoản có công nợ/);
 });

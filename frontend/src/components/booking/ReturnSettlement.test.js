@@ -40,7 +40,7 @@ function failure(status){const e=Error('Fixture request failed');if(status)e.res
 async function field(label,value){await act(async()=>{const l=[...container.querySelectorAll('label')].find(x=>x.textContent.includes(label));const e=l.querySelector('input,textarea,select');const proto=e.tagName==='SELECT'?dom.window.HTMLSelectElement.prototype:e.tagName==='TEXTAREA'?dom.window.HTMLTextAreaElement.prototype:dom.window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(e,value);e.dispatchEvent(new dom.window.Event('input',{bubbles:true}));e.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});}
 async function ready(){await field('Số tiền (VND)','1000000');await field('Tham chiếu','DEMO-1');await field('Lý do','Fixture ghi thu');await click('Kiểm tra ghi nhận');}
 test('Staff reviews receipt, writes once and reads ledger before success',async()=>{
- await mount();assert.match(container.textContent,/Mô phỏng/);await ready();assert.equal(requests.length,0);assert.match(container.querySelector('[role="dialog"]').textContent,/1.000.000/);
+ await mount();assert.doesNotMatch(container.textContent,/Mô phỏng|Không chuyển tiền thật|DEMO/);await ready();assert.equal(requests.length,0);assert.match(container.querySelector('[role="dialog"]').textContent,/1.000.000/);
  await click('Xác nhận ghi nhận');assert.equal(requests.filter(r=>r.method==='post').length,1);const p=requests[0];assert.equal(p.url,'/bookings/receipt%2Ffixture/return-settlements');assert.equal(p.body.expectedVersion,3);assert.equal(p.body.amountVnd,1000000);assert.equal(p.body.kind,'RECEIPT');assert.equal(p.body.confirmed,true);assert.equal(refreshes,1);
 });
 test('timeout locks mutation and result check is GET only',async()=>{

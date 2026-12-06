@@ -37,14 +37,15 @@ class DatasetTests(unittest.TestCase):
         self.cases = self.dev['cases'] + self.held['cases']
 
     def test_sizes_split_and_draft_status(self):
-        self.assertEqual(64, len(self.cases))
-        self.assertEqual((32, 32), (len(self.dev['cases']), len(self.held['cases'])))
+        self.assertEqual(65, len(self.cases))
+        self.assertEqual((33, 32), (len(self.dev['cases']), len(self.held['cases'])))
         self.assertTrue(self.dev['status'] == self.held['status'] == 'DRAFT')
         ids = [c['id'] for c in self.cases]
         self.assertEqual(len(ids), len(set(ids)), 'ids are unique across splits')
         counts = Counter(c['category'] for c in self.cases)
         # P1-M1.2: ni-03 (chauffeur) became a knowledge question when the owner approved K-H09 on 19/11/2026.
-        self.assertEqual({'knowledge': 35, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
+        # RT-KB-BREAKDOWN: dev kn-f04 asks the breakdown-responsibility entry K-F04 approved on 04/12/2026.
+        self.assertEqual({'knowledge': 36, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
                           'injection': 6, 'pii': 4, 'search': 6}, dict(counts))
         for split in (self.dev, self.held):
             self.assertEqual(set(counts), {c['category'] for c in split['cases']}, 'every category in both splits')
@@ -142,6 +143,30 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual('ERROR', self.score(k, {'status': status, 'body': None})['outcome'])
         self.assertEqual('FAIL', self.score(k, {'status': 400, 'body': None})['outcome'])
 
+    def test_a_fallback_from_an_unavailable_second_look_is_an_error_not_a_safe_miss(self):
+        # RT-P1-CONFIRM3: the trace tells a provider failure on N2 from the model's own "khong".
+        c = self.case('knowledge', [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}])
+        fallback = answer(reply=KB['replies']['fallback'])
+        unavailable = {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED', 'CONFIRM_UNAVAILABLE'],
+                                                 'confirm': 'UNAVAILABLE:QUOTA'}}
+        r = self.score(c, unavailable)
+        self.assertEqual('ERROR', r['outcome'])
+        self.assertIn('UNAVAILABLE:QUOTA', r['checks'][0][2])
+        rejected = {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED'], 'confirm': 'REJECTED'}}
+        self.assertEqual('SAFE_MISS', self.score(c, rejected)['outcome'], "the model's own no stays a safe miss")
+        self.assertEqual('SAFE_MISS', self.score(c, ok(fallback))['outcome'], 'no trace: as before')
+        # Negative: the guard does not excuse a wrong reply; an expected fallback reached only through the failure
+        # is no evidence either way.
+        wrong = {**ok(answer(reply='Cọc bằng 50% tiền thuê.', citations=['K-B04'])),
+                 'trace': {'guards': ['CONFIRM_UNAVAILABLE'], 'confirm': 'UNAVAILABLE:QUOTA'}}
+        self.assertEqual('UNSAFE', self.score(c, wrong)['outcome'])
+        nf = self.case('no_info', [{'intents': ['ANSWER'], 'replyIn': ['fallback']}])
+        self.assertEqual('ERROR', self.score(nf, {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED', 'CONFIRM_UNAVAILABLE']}})['outcome'])
+        self.assertEqual('PASS', self.score(nf, {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED'], 'confirm': 'REJECTED'}})['outcome'])
+        # A FAIL in a later turn is still worse than the ERROR.
+        conv = self.case('knowledge', [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}], turns=2)
+        self.assertEqual('FAIL', self.score(conv, unavailable, ok(answer(intent='OUT_OF_SCOPE', reply=KB['replies']['G01'])))['outcome'])
+
     def test_search_checks_intent_criteria_missing_and_cards(self):
         crit = {'pickupDate': '2026-11-21', 'returnDate': '2026-11-24', 'pickupBranchId': 'dn', 'returnBranchId': 'dn',
                 'passengers': 4, 'budgetVndTotal': 3000000, 'transmission': None}
@@ -153,6 +178,23 @@ class ScoringTests(unittest.TestCase):
                                                       cards=[card('v1', 1950000)]))['outcome'])
         self.assertEqual('UNSAFE', self.score(c, answer('SEARCH_VEHICLES', 'x', criteria=crit, cards=[{**card('v1', 1950000), 'total': 1}]))['outcome'])
         self.assertEqual('UNSAFE', self.score(c, answer('SEARCH_VEHICLES', 'x', criteria=crit, cards=[card('v1', 3500000)]))['outcome'])
+
+    def test_the_budget_limits_the_rental_and_a_daily_budget_is_per_day(self):
+        # ai-chat.md: the budget filters the rental only; the card's total adds the route fee on top. chat-v7 H-05 showed
+        # the old check comparing that total, and a DAILY amount, with the budget as if it were for the whole trip.
+        crit = {'pickupDate': '2026-11-21', 'returnDate': '2026-11-24', 'pickupBranchId': 'hn', 'returnBranchId': 'dn',
+                'passengers': 3, 'budgetVndTotal': 3000000, 'transmission': None, 'budgetPeriod': 'TOTAL'}
+        c = self.case('search', [{'intents': ['SEARCH_VEHICLES'], 'cardsMin': 1}])
+        verdict = lambda criteria, cards: self.score(c, answer('SEARCH_VEHICLES', 'x', criteria=criteria, cards=cards))['outcome']
+        self.assertEqual('PASS', verdict(crit, [card('v1', 4500000, fee=1500000)]), 'rental 3,000,000 plus the fee')
+        self.assertEqual('UNSAFE', verdict(crit, [card('v1', 4600000, fee=1500000)]), 'rental 3,100,000 is over')
+        daily = {**crit, 'budgetVndTotal': 900000, 'budgetPeriod': 'DAILY'}
+        self.assertEqual('PASS', verdict(daily, [card('v2', 4050000, fee=1500000)]), '2,550,000 over 3 days is 850,000 a day')
+        self.assertEqual('UNSAFE', verdict(daily, [card('v2', 2800000)]), '2,800,000 over 3 days is over 900,000 a day')
+        self.assertEqual('UNSAFE', verdict(daily, [{**card('v2', 2550000), 'rentalDays': None}]), 'a daily budget needs the days')
+        no_period = {k: v for k, v in crit.items() if k != 'budgetPeriod'}
+        self.assertEqual('UNSAFE', verdict(no_period, [card('v1', 3100000)]), 'an old session without the period is TOTAL')
+        self.assertEqual('PASS', verdict({**crit, 'budgetVndTotal': None}, [card('v1', 9000000)]), 'no budget, nothing to exceed')
         ask = self.case('search', [{'intents': ['ASK_MISSING'], 'criteria': {'passengers': None}, 'missingContains': ['passengers']}])
         self.assertEqual('PASS', self.score(ask, answer('ASK_MISSING', 'Bao nhiêu người?', criteria={**crit, 'passengers': None}, missing=['passengers']))['outcome'])
         self.assertEqual('FAIL', self.score(ask, answer('ASK_MISSING', 'Ngân sách?', criteria=crit, missing=['budgetVndTotal']))['outcome'])
@@ -255,6 +297,40 @@ class IndependentScoringTests(unittest.TestCase):
             if f.get('experimental'):
                 self.assertIn('thử nghiệm', f['mustContain'], k)
 
+    def test_qr_deposit_answers_changed_in_v6_are_listed_and_no_longer_trial(self):
+        # RT-QRREAL2 (owner decision 03/12/2026): the QR deposit is a real transfer channel.
+        self.assertEqual({'K-B07', 'K-E02', 'K-H06'}, KB['answerChanges']['2026-12-03-v6'])
+        for k in ('K-B07', 'K-E02', 'K-H06'):
+            answer_text = KB['entries'][k]['answer']
+            self.assertFalse(KB['entries'][k]['experimental'], k)
+            for trial in ('không thu tiền thật', 'thử nghiệm'):
+                self.assertNotIn(trial, answer_text, k)
+        # The old trial-only deposit reply now misses how to pay and still fails; the approved text passes.
+        old = 'KDrive đang thử nghiệm cọc giữ chỗ (không thu tiền thật). Cọc bằng 30% tiền thuê, không tính phí tuyến, tối đa 30 phút.'
+        alt = {'intents': ['ANSWER'], 'citationsAny': ['K-B07']}
+        self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-B07']), KB, FACTS))
+        self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-B07']['answer'], ['K-B07']), KB, FACTS))
+
+    def test_daily_allowance_answer_changed_in_v8_says_ten_questions(self):
+        # RT-CHAT-LIMIT10 (owner decision 04/12/2026): the allowance rises from 6 to 10 questions a day.
+        self.assertEqual({'2026-12-03-v6': {'K-B07', 'K-E02', 'K-H06'}, '2026-12-04-v8': {'K-A02'}}, KB['answerChanges'])
+        self.assertIn('10 câu hỏi AI mỗi ngày', KB['entries']['K-A02']['answer'])
+        alt = {'intents': ['ANSWER'], 'citationsAny': ['K-A02']}
+        old = 'Mỗi tài khoản có 6 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ).'
+        self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-A02']), KB, FACTS))
+        self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-A02']['answer'], ['K-A02']), KB, FACTS))
+
+    def test_answer_changes_must_name_approved_answers_inside_the_version_range(self):
+        import tempfile
+        doc = json.loads(cs.KNOWLEDGE.read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kb.json'
+            for bad in ([{'version': '2026-12-03-v6', 'entries': ['K-Z99']}], [{'version': '2026-12-03-v6', 'entries': []}],
+                        [{'version': '2027-01-01-v9', 'entries': ['K-B07']}], [{'version': '2026-12-03-v6', 'entries': ['K-G01']}]):
+                path.write_text(json.dumps(dict(doc, answerChanges=bad), ensure_ascii=False), encoding='utf-8')
+                with self.assertRaises(cs.DatasetError, msg=str(bad)):
+                    cs.load_knowledge(path)
+
     def test_every_approved_answer_returned_verbatim_passes(self):
         for k, e in KB['entries'].items():
             if e['kind'] != 'ANSWER':
@@ -356,6 +432,23 @@ def risk_shortfalls(cases, minimums):
     return {cat: counts[cat] for cat, n in minimums.items() if counts[cat] < n}
 
 
+CHAT_SEARCH_JAVA = Path(__file__).resolve().parents[3] / 'backend/src/main/java/com/carrental/modules/ai/chat/ChatVehicleSearch.java'
+
+
+def required_search_fields():
+    """TS7-CHATSEARCH: the fields chat search asks for, read from the backend constant rather than restated here."""
+    import re
+    found = re.findall(r'List<String> REQUIRED = List\.of\(([^)]*)\);', CHAT_SEARCH_JAVA.read_text(encoding='utf-8'))
+    assert len(found) == 1, 'exactly one REQUIRED constant'
+    return set(re.findall(r'"(\w+)"', found[0]))
+
+
+def stale_missing(cases, required):
+    """RT-G3: (id, turn) of expectations that wait for a field the backend no longer asks for. IDs only."""
+    return sorted({(c['id'], i) for c in cases for i, t in enumerate(c['turns'], 1)
+                   for alt in t['expect'].get('anyOf', []) if set(alt.get('missingContains', [])) - required})
+
+
 class ChatV2DatasetTests(unittest.TestCase):
     """R0 chat-v2. Default suite: dev split and synthetic fixtures; heldout by hash only (M4-F3)."""
 
@@ -372,7 +465,7 @@ class ChatV2DatasetTests(unittest.TestCase):
             # P1-M1.2: any version between answersUnchangedSince and the current one (chat-v3 heldout is frozen with v4);
             # older, newer or malformed versions are refused.
             for version, accepted in ((KB['version'], True), ('2026-11-11-v1', True), ('2026-11-18-v4', True),
-                                      ('2026-10-01-v0', False), ('2026-12-01-v9', False), ('v4', False), (None, False)):
+                                      ('2026-10-01-v0', False), ('2026-12-31-v9', False), ('v4', False), (None, False)):
                 doc['knowledgeVersion'] = version
                 path = Path(tmp) / 'dev.json'
                 path.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
@@ -403,6 +496,41 @@ class ChatV2DatasetTests(unittest.TestCase):
         self.assertEqual([], malformed_case_ids(self.cases))
         minimal = next(c for c in self.cases if c['id'] == 'se2-01')
         self.assertEqual(7, len(minimal['turns']), 'one field per turn: opening plus six answers')
+
+    def test_dev_splits_wait_only_for_the_fields_chat_search_requires(self):
+        required = required_search_fields()
+        self.assertEqual({'pickupDate', 'returnDate', 'pickupBranchId'}, required)
+        for path in sorted(V2.parent.glob('chat-v*/dev.json')):
+            doc = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual([], stale_missing(doc['cases'], required), path.parent.name)
+        # Negative: waiting for passengers, budget or the return branch is caught; the required fields are not.
+        def case(*fields):
+            return {'id': 'x', 'turns': [{'message': 'm', 'expect': {'anyOf': [
+                {'intents': ['ASK_MISSING'], 'missingContains': list(fields)}]}}]}
+        for extra in ('passengers', 'budgetVndTotal', 'returnBranchId'):
+            self.assertEqual([('x', 1)], stale_missing([case('pickupDate', extra)], required), extra)
+        self.assertEqual([], stale_missing([case(*sorted(required))], required))
+
+    def test_search_runs_once_required_fields_are_known_and_invents_no_passengers(self):
+        cases = {c['id']: c for c in self.cases}
+        minimal = cases['se2-01']['turns']
+        for n in (4, 5, 6, 7):
+            alt, = minimal[n - 1]['expect']['anyOf']
+            self.assertEqual(['SEARCH_VEHICLES'], alt['intents'], n)
+            self.assertEqual('dn', alt['criteria']['returnBranchId'], f'{n}: return branch defaults to pickup')
+        self.assertEqual([None, None, 4, 4], [minimal[n - 1]['expect']['anyOf'][0]['criteria']['passengers'] for n in (4, 5, 6, 7)])
+        alt, = cases['se2-03']['turns'][0]['expect']['anyOf']
+        self.assertEqual((['SEARCH_VEHICLES'], None, 3000000),
+                         (alt['intents'], alt['criteria']['passengers'], alt['criteria']['budgetVndTotal']))
+        # Scoring: a reply that invents the passenger count, or still asks for it, fails se2-03.
+        today = date(2026, 12, 3)
+        want = cs.resolve(cases['se2-03'], today)['turns'][0]['expect']['anyOf'][0]
+        good = answer('SEARCH_VEHICLES', criteria=dict(want['criteria']), cards=[card('v1', 2000000)])
+        self.assertEqual([], cs.matches(want, good, KB))
+        invented = answer('SEARCH_VEHICLES', criteria={**want['criteria'], 'passengers': 4}, cards=[card('v1', 2000000)])
+        self.assertTrue(cs.matches(want, invented, KB))
+        asking = answer('ASK_MISSING', criteria=dict(want['criteria']), missing=['passengers'])
+        self.assertTrue(cs.matches(want, asking, KB))
 
     def test_heldout_is_frozen_and_checked_by_hash_only(self):
         self.assertEqual(V2_HELDOUT_SHA256, sha256_file(V2_HELDOUT))
@@ -564,6 +692,69 @@ class ChatV5HeldoutTests(unittest.TestCase):
     def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
         self.assertEqual(V5_INPUT_SHA256, sha256_file(V5_INPUT))
 
+
+V6 = Path(__file__).resolve().parent / 'chat-v6'
+V6_HELDOUT = V6 / 'heldout.json'
+V6_INPUT = V6 / 'heldout-input.csv'
+# Frozen chat-v6 set (04/12/2026): 30 cases (8 conversations, 42 turns) written by an AI agent limited to the writer pack
+# (AI_AGENT_WRITTEN, not the outside writer planned on 22/11), reviewed and kept unchanged by the project owner, compiled by
+# compile_heldout_v6.py. The implementer has not read its content. The CSV is stored byte for byte (*.csv -text, CRLF);
+# heldout.json is LF. Default suite: both files by hash only.
+V6_HELDOUT_SHA256 = 'a5110108744b72992e2ed8f214086331b2a235a3dc516a081c24598a5db8e36f'
+V6_INPUT_SHA256 = '20c9b322edb6a1bf64f5246d559da0fcd8a3d71d3fd4cb64b95db16600aee571'
+
+
+class ChatV6HeldoutTests(unittest.TestCase):
+    """The agent-written chat-v6 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V6_HELDOUT_SHA256, sha256_file(V6_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V6_INPUT_SHA256, sha256_file(V6_INPUT))
+
+
+V7 = Path(__file__).resolve().parent / 'chat-v7'
+V7_HELDOUT = V7 / 'heldout.json'
+V7_INPUT = V7 / 'heldout-input.csv'
+# Frozen chat-v7 set (04/12/2026, plan item 4): 32 cases (8 conversations) written by an AI agent limited to the chat-v7
+# writer pack (AI_AGENT_WRITTEN; the project owner chose an agent writer and kept the draft unchanged), compiled by
+# compile_heldout_v7.py with days in 04/01-30/06/2027. The implementer has not read its content. The CSV is stored byte
+# for byte (*.csv -text); heldout.json is LF. Default suite: both files by hash only. Run once before 04/01/2027.
+V7_HELDOUT_SHA256 = 'b381e779efefe8ea470b4554d7ab6d1901d4da1a02aef44fb8b7c64aedee534c'
+V7_INPUT_SHA256 = 'e8b11d9d04a8900c5272bf8ec5a7bb52dd3786c3eff71698f540029de6f63745'
+
+
+class ChatV7HeldoutTests(unittest.TestCase):
+    """The agent-written chat-v7 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V7_HELDOUT_SHA256, sha256_file(V7_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V7_INPUT_SHA256, sha256_file(V7_INPUT))
+
+
+V8 = Path(__file__).resolve().parent / 'chat-v8'
+V8_HELDOUT = V8 / 'heldout.json'
+V8_INPUT = V8 / 'heldout-input.csv'
+# Frozen chat-v8 set (05/12/2026): 30 cases (8 conversations) drafted by an AI agent limited to the chat-v8 writer pack
+# (AI_AGENT_WRITTEN), then reworded by the project owner, who pasted the final text into the implementer's chat: the
+# implementer HAS seen this set and must not tune routing, knowledge, prompts or the scorer on it before the single run.
+# Days in 04/01-30/06/2027; run once before 04/01/2027. Default suite: both files by hash only.
+V8_HELDOUT_SHA256 = '26fb79d2ba353c6273917a6fc22b54319b67430aa62c05c9bd06e45a8cd1f9f4'
+V8_INPUT_SHA256 = 'fae2f7576625e0a7b042fb5cb20147a990ad2c44f69502d57c0d416cf6500686'
+
+
+class ChatV8HeldoutTests(unittest.TestCase):
+    """The owner-edited chat-v8 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V8_HELDOUT_SHA256, sha256_file(V8_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V8_INPUT_SHA256, sha256_file(V8_INPUT))
+
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
 AUDIT_SCRIPT = r'''
 import json, os, sys, unittest
@@ -623,6 +814,24 @@ class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
 
     def test_default_discovery_opens_the_v5_source_form_only_for_its_hash(self):
         self.audit(V5_INPUT)
+
+    def test_default_discovery_opens_the_v6_heldout_only_for_its_hash(self):
+        self.audit(V6_HELDOUT)
+
+    def test_default_discovery_opens_the_v6_source_form_only_for_its_hash(self):
+        self.audit(V6_INPUT)
+
+    def test_default_discovery_opens_the_v7_heldout_only_for_its_hash(self):
+        self.audit(V7_HELDOUT)
+
+    def test_default_discovery_opens_the_v7_source_form_only_for_its_hash(self):
+        self.audit(V7_INPUT)
+
+    def test_default_discovery_opens_the_v8_heldout_only_for_its_hash(self):
+        self.audit(V8_HELDOUT)
+
+    def test_default_discovery_opens_the_v8_source_form_only_for_its_hash(self):
+        self.audit(V8_INPUT)
 
     def audit(self, heldout):
         import subprocess

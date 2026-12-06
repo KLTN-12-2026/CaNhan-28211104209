@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -106,6 +107,7 @@ class ChatRoutingMatrixTest {
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
+        ChatSearchTestFacts.available(recommendations);
         quota = new AiDailyQuota(10_000, "10008888", true, Clock.systemUTC());
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
             quota, new ChatVehicleSearch(catalog, recommendations, CLOCK), timings = new ChatTimings());
@@ -206,7 +208,9 @@ class ChatRoutingMatrixTest {
                 assertTrue(cell.answer().cards().isEmpty(), row);
         }
         // No cell gives the search enough to look for vehicles (no branch is ever stated).
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     // ---- Rows the approved contract said were wrong at K1 (L1-L3), fixed in K2.
@@ -290,6 +294,40 @@ class ChatRoutingMatrixTest {
         assertEquals("ANSWER", none.answer().intent(), none.row());
         assertNull(none.answer().criteria(), none.row());
         assertFalse(none.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH), none.row());
+    }
+
+    /**
+     * RT-CHAT-PURPOSE: a question about leaving or parking the customer's own car at a branch names a branch but asks
+     * for no rental; whatever the model labels it, no search starts, and a search under way is kept as it was.
+     */
+    @Test
+    void parkingOnesOwnCarIsNoSearchTurn() throws Exception {
+        var messages = List.of("Chi nhánh Hà Nội có chỗ gửi xe riêng qua đêm không?",
+            "Mình muốn gửi ô tô của mình ở KDrive Đà Nẵng mấy hôm được không?",
+            "Bãi đỗ ở chi nhánh Đà Nẵng có mất phí không?");
+        for (String message : messages) {
+            assertTrue(CriteriaResolver.aboutParkingOwnCar(message), message);
+            for (String label : List.of("ASK_MISSING", "SEARCH_VEHICLES", "ANSWER-fallback"))
+                for (var session : java.util.Arrays.asList(null, ASKING)) {
+                    var cell = say("park", message, label, session);
+                    assertFalse(SEARCH_LABELS.contains(cell.answer().intent()), message + " " + cell.row());
+                    assertTrue(cell.answer().cards().isEmpty(), cell.row());
+                    assertEquals(session, cell.answer().criteria(), "no search starts and none is changed: " + cell.row());
+                }
+        }
+        verifyNoInteractions(recommendations);
+        // A rental that names a branch and a date is still a search, and "gửi đồ" is not parking a car.
+        for (String rent : List.of("Mình muốn nhận xe ở Hà Nội ngày 10/01/2027", "Thuê xe 7 chỗ ở Đà Nẵng ngày 10/01/2027 để đi gửi đồ")) {
+            assertFalse(CriteriaResolver.aboutParkingOwnCar(rent), rent);
+            for (String label : List.of("ASK_MISSING", "ANSWER-fallback")) {
+                var cell = say("rent", rent, label, null);
+                assertEquals("ASK_MISSING", cell.answer().intent(), rent + " " + cell.row());
+            }
+        }
+        for (String other : List.of("Xe của mình riêng thì có gửi được không", "chỗ đậu xe ở chi nhánh"))
+            assertTrue(CriteriaResolver.aboutParkingOwnCar(other), other);
+        for (String rental : List.of("Mình cần xe 7 chỗ", "đổi ý, lấy xe ở chỗ đó", "Tôi muốn nhận xe ngày 05/01/2027"))
+            assertFalse(CriteriaResolver.aboutParkingOwnCar(rental), rental);
     }
 
     /** Q4: an answer, a refusal or a chosen suggestion during a search returns the criteria; without a search none. */
@@ -450,6 +488,61 @@ class ChatRoutingMatrixTest {
                 "budgetVndTotal", "transmission")) criteria.put(k, null);
         criteria.put("unresolvedFields", List.of());
         content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "criteria", criteria)));
+    }
+
+    @Test
+    void ownBookingPolicySurvivesBothModelRefusalAndMissingKnowledge() throws Exception {
+        for (String message : List.of(
+                "Nếu trả xe trước hai ngày thì đơn của mình có được giảm tiền không?",
+                "Đơn của mình hủy trước ngày nhận có mất phí không?",
+                "Nếu thay đổi điểm nhận thì đơn của tôi có bị tính phí không?",
+                "Đơn của mình có được hoàn cọc khi trả sớm không?")) {
+            for (String code : List.of("DON_RIENG", "CHUA_CO")) {
+                for (var session : java.util.Arrays.asList(null, ASKING)) {
+                    content.set(JSON.writeValueAsString(Map.of("intent", code.equals("DON_RIENG") ? "OUT_OF_SCOPE" : "ANSWER", "reply", code, "citations", List.of())));
+                    int before = modelCalls.get();
+                    var a = service.answer(renter, message, List.of(), session,
+                        AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+                    assertEquals(1, modelCalls.get() - before, message + code);
+                    assertEquals("ANSWER", a.intent(), message + code + " session=" + (session != null) + " reply=" + a.reply() + " guards=" + a.guards());
+                    assertEquals(KB.fallbackReply(), a.reply(), message + code);
+                    assertFalse(a.options().isEmpty(), message + code);
+                    assertTrue(a.citations().isEmpty());
+                    if (session != null) assertEquals(session, a.criteria());
+                }
+            }
+        }
+        verifyNoInteractions(recommendations);
+    }
+
+    @Test
+    void ownBookingFactsAndActionsKeepTheirRefusals() throws Exception {
+        var cases = Map.of(
+            "Đơn của tôi đã duyệt chưa?", "K-G03",
+            "Xem giúp đơn số 4521", "K-G03",
+            "đơn thuê xe cuối tuần này của mình được duyệt chưa", "K-G03",
+            "đơn của tôi còn bao lâu nữa", "K-G03",
+            "Hủy đơn giúp mình", "K-G02",
+            "Đổi ngày trả trong đơn của tôi sang 17/01/2027 giúp được không?", "K-G02");
+        for (var entry : cases.entrySet()) {
+            for (String code : List.of("DON_RIENG", "CHUA_CO")) {
+                content.set(JSON.writeValueAsString(Map.of("intent", code.equals("DON_RIENG") ? "OUT_OF_SCOPE" : "ANSWER", "reply", code, "citations", List.of())));
+                var a = service.answer(renter, entry.getKey(), List.of(), null,
+                    AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+                assertEquals("OUT_OF_SCOPE", a.intent(), entry.getKey());
+                assertEquals(KB.find(entry.getValue()).orElseThrow().answer(), a.reply(), entry.getKey());
+            }
+        }
+        // A figure of one's own booking is no rules question: it keeps the answer it had before (asked back), never
+        // the "no information" reply the policy exemption gives.
+        for (String code : List.of("DON_RIENG", "CHUA_CO")) {
+            content.set(JSON.writeValueAsString(Map.of("intent", code.equals("DON_RIENG") ? "OUT_OF_SCOPE" : "ANSWER", "reply", code, "citations", List.of())));
+            var a = service.answer(renter, "Đơn mình bao nhiêu tiền vậy?", List.of(), null,
+                AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+            assertNotEquals("ANSWER", a.intent(), code);
+            assertNotEquals(KB.fallbackReply(), a.reply(), code);
+        }
+        verifyNoInteractions(recommendations);
     }
 
     /**
@@ -636,7 +729,8 @@ class ChatRoutingMatrixTest {
         assertNull(people.criteria().passengers(), "the customer reopened the party size");
         assertEquals("2026-11-27", people.criteria().pickupDate());
         assertEquals(3_000_000L, people.criteria().budgetVndTotal());
-        assertEquals("passengers", people.criteria().askedField());
+        assertNull(people.criteria().askedField(), "TS7: optional people do not block search");
+        assertEquals("SEARCH_VEHICLES", people.intent());
 
         modelLeavesOpen(Map.of(), List.of("returnDate", "budgetVndTotal"));
         var day = send("Ngày trả mình chưa chốt được, để mình xem lịch.", known);

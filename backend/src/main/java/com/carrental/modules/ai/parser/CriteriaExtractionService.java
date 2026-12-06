@@ -16,16 +16,17 @@ import org.springframework.stereotype.Service;
 /** Extract a draft only. A customer must review it before requesting authoritative recommendations. */
 @Service
 public class CriteriaExtractionService {
-    private final ObjectProvider<QwenCriteriaParser> parser;
+    private final ObjectProvider<? extends CriteriaParser> parser;
     private final RentalBranchCatalog branches;
     private final AiDiagnostics diagnostics;
     private final String model;
     private final com.carrental.modules.ai.AiDailyQuota quota;
     private final CriteriaResolver resolver;
     @Autowired private VerifiedEmailGuard emailVerification;
+    /** G2: the parser chosen by app.ai-criteria-provider (gemini by default, qwen optional); never both. */
     @Autowired
     public CriteriaExtractionService(
-            ObjectProvider<QwenCriteriaParser> parser,
+            @org.springframework.beans.factory.annotation.Qualifier("selectedCriteriaParser") ObjectProvider<? extends CriteriaParser> parser,
             RentalBranchCatalog branches,
             AiDiagnostics diagnostics,
             @Value("${app.qwen-model:qwen3:4b}") String model,
@@ -34,13 +35,13 @@ public class CriteriaExtractionService {
     }
     /** No daily limit (unit tests and offline tools). */
     public CriteriaExtractionService(
-            ObjectProvider<QwenCriteriaParser> parser,
+            ObjectProvider<? extends CriteriaParser> parser,
             RentalBranchCatalog branches,
             AiDiagnostics diagnostics,
             String model) {
         this(parser,branches,diagnostics,model,com.carrental.modules.ai.AiDailyQuota.unlimited());
     }
-    public CriteriaExtractionService(ObjectProvider<QwenCriteriaParser> parser,RentalBranchCatalog branches){
+    public CriteriaExtractionService(ObjectProvider<? extends CriteriaParser> parser,RentalBranchCatalog branches){
         this(parser,branches,new AiDiagnostics(),"qwen3:8b");
     }
     public record Draft(String pickupDate,String returnDate,String pickupBranchId,String returnBranchId,Integer passengers,Long budgetVndTotal,String transmission) {}

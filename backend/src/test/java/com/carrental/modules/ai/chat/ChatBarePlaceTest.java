@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -60,6 +61,7 @@ class ChatBarePlaceTest {
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
+        ChatSearchTestFacts.available(recommendations);
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
             new AiDailyQuota(100, "10008888", true, Clock.systemUTC()), new ChatVehicleSearch(catalog, recommendations, CLOCK),
             new ChatTimings());
@@ -92,14 +94,16 @@ class ChatBarePlaceTest {
             var a = ask(m, null);
             assertEquals("ASK_MISSING", a.intent(), m);
             assertEquals("dn", a.criteria().pickupBranchId(), m);
-            assertNull(a.criteria().returnBranchId(), "the return end is still asked: " + m);
+            assertEquals("dn", a.criteria().returnBranchId(), "TS7: same-branch default: " + m);
             assertEquals("returnDate", a.criteria().askedField(), m);
         }
         modelDrafts(null, null, null);
         var a = ask("thue xe o ha noi", null);
         assertEquals("hn", a.criteria().pickupBranchId());
         assertEquals("pickupDate", a.criteria().askedField());
-        verifyNoInteractions(recommendations);
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
     }
 
     @Test
@@ -107,7 +111,7 @@ class ChatBarePlaceTest {
         modelDrafts("2026-12-22", null, null);
         var a = ask("thuê xe nhận ở đà nẵng ngày 22/12/2026 nhé", null);
         assertEquals("dn", a.criteria().pickupBranchId());
-        assertNull(a.criteria().returnBranchId());
+        assertEquals(a.criteria().pickupBranchId(), a.criteria().returnBranchId(), "TS7: return defaults to pickup");
     }
 
     @Test
@@ -152,7 +156,7 @@ class ChatBarePlaceTest {
         modelDrafts(null, null, null);
         var a = ask("à ở đà nẵng nhé", session);
         assertEquals("hn", a.criteria().pickupBranchId(), "an earlier pickup stays; a bare place never moves it");
-        assertNull(a.criteria().returnBranchId());
+        assertEquals(a.criteria().pickupBranchId(), a.criteria().returnBranchId(), "TS7: return defaults to pickup");
     }
 
     @Test
@@ -166,7 +170,7 @@ class ChatBarePlaceTest {
         assertEquals("dn", a.criteria().pickupBranchId());
         // A branch said for the pickup end does not become the return branch.
         var b = ask("trả ngày 14/05/2027, nhận ở Hà Nội", new ChatVehicleSearch.Session("2027-05-12", null, null, null, 1, null, null, "returnDate"));
-        assertNull(b.criteria().returnBranchId(), "pickup and return words both present: not taken as the return branch");
+        assertEquals("hn", b.criteria().returnBranchId(), "TS7: return defaults to the stated pickup");
         assertEquals("hn", b.criteria().pickupBranchId(), "\"nhận ở Hà Nội\" is read as the pickup by the stated criteria");
     }
 }

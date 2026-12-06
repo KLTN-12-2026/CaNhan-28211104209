@@ -1,3 +1,6 @@
+import OtherPenalties from '../../components/booking/OtherPenalties';
+import { ClaimDetails, ClaimActions, MyCompensationClaims } from "../../components/booking/CompensationClaim";
+import { FineFields, FineDetails, FineActions, MyViolationNotices } from "../../components/booking/ViolationNotice";
 import ReturnSettlement, { SettlementSummary } from '../../components/booking/ReturnSettlement';
 import ReturnPolicySummary from '../../components/booking/ReturnPolicySummary';
 import ReturnReceipt, { ReturnAssessmentSummary } from '../../components/booking/ReturnReceipt';
@@ -10,6 +13,8 @@ import PaymentSchedule from "../../components/booking/PaymentSchedule";
 import { invoiceSummary } from "../../utils/invoiceSummary";
 import ContractDocument, { isNumberedContract } from "../../components/booking/ContractDocument";
 import ContractAcceptance from "../../components/booking/ContractAcceptance";
+import TripRoutePanel from "../../components/ai/TripRoutePanel";
+import Tabs from "../../components/common/Tabs";
 import { contractAcceptance, handoverBlockedByContract } from "../../utils/contractAcceptance";
 import HandoverReadingsFields from "../../components/booking/HandoverReadingsFields";
 import { fuelLabel, handoverBaseline, km as kmLabel, readingsComparison, readingsInput } from "../../utils/handoverReadings";
@@ -174,6 +179,7 @@ function localDateTime(value) {
 }
 
 function IncidentSection({ booking, records = [], area }) {
+  const [reportKind, setReportKind] = useState("DAMAGE");
   const request = useApiData(
     `/incidents?bookingId=${encodeURIComponent(booking.id)}`,
   );
@@ -218,12 +224,17 @@ function IncidentSection({ booking, records = [], area }) {
         description: String(form.get("description") || ""),
         evidenceReference: String(form.get("evidenceReference") || "") || null,
         blockVehicle: area !== "user" && form.get("blockVehicle") === "on",
+        ...(area !== "user" && form.get("kind") === "VIOLATION" ? { fine: {
+          noticeNumber: form.get("noticeNumber"), issuingAuthority: form.get("issuingAuthority"),
+          violationAct: form.get("violationAct"), fineAmount: form.get("fineAmount"), fineDueDate: form.get("fineDueDate"),
+        }} : {}),
       });
       setNotice(
         "Đã lập hồ sơ sự cố. Chưa có kết luận trách nhiệm hoặc khấu trừ.",
       );
       request.reload();
       target.reset();
+      setReportKind("DAMAGE");
     } catch (error) {
       setFormError(getErrorMessage(error, "Không thể lập hồ sơ sự cố."));
     } finally {
@@ -245,6 +256,7 @@ function IncidentSection({ booking, records = [], area }) {
         `/incidents/${encodeURIComponent(incident.id)}/actions`,
         {
           next,
+          claimDueDate: form.get("claimDueDate") || null,
           version: incident.version,
           assessedDamage: Number(form.get("assessedDamage") || 0),
           thirdPartyCoverage: Number(form.get("thirdPartyCoverage") || 0),
@@ -347,6 +359,12 @@ function IncidentSection({ booking, records = [], area }) {
                     Lịch sử
                   </button>
                 </div>
+                <ClaimDetails incident={incident} />
+                <ClaimActions incident={incident} area={area} onChange={request.reload} />
+                {incident.fine ? <>
+                  <FineDetails incident={incident} />
+                  {area !== "user" ? <FineActions incident={incident} area={area} onChange={request.reload} /> : null}
+                </> : null}
                 {selectedId === incident.id ? (
                   <ol className="mt-3 space-y-2 border-t pt-3 text-sm">
                     {eventsLoading ? (
@@ -394,8 +412,9 @@ function IncidentSection({ booking, records = [], area }) {
                   </ol>
                 ) : null}
                 {(area !== "user" &&
-                  ["OPEN", "DISPUTED"].includes(incident.status)) ||
-                (area === "admin" && incident.status === "ASSESSED") ? (
+                  (!incident.fine || incident.fine.paymentStatus === "COMPANY_PAID") &&
+                  ["OPEN", "DISPUTED"].includes(incident.status) && !incident.claim?.paymentStatus) ||
+                (area === "admin" && incident.status === "ASSESSED" && !incident.claim?.paymentStatus) ? (
                   <form
                     className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-2"
                     onSubmit={(event) =>
@@ -441,6 +460,7 @@ function IncidentSection({ booking, records = [], area }) {
                         </Field>
                       </>
                     ) : null}
+                    {incident.status === "ASSESSED" && incident.requestedAmount > 0 ? <Field label="Hạn trả bồi thường"><input name="claimDueDate" type="date" required /></Field> : null}
                     <Field label="Ghi chú hồ sơ">
                       <input name="note" required maxLength={1500} />
                     </Field>
@@ -451,7 +471,7 @@ function IncidentSection({ booking, records = [], area }) {
                     </button>
                   </form>
                 ) : null}
-                {area === "user" && incident.status === "CLAIMED" ? (
+                {area === "user" && incident.status === "CLAIMED" && !incident.claim?.paymentStatus ? (
                   <form
                     className="mt-4 flex flex-wrap gap-3 border-t pt-4"
                     onSubmit={(event) =>
@@ -466,7 +486,7 @@ function IncidentSection({ booking, records = [], area }) {
                     </button>
                   </form>
                 ) : null}
-                {area === "admin" && incident.status !== "CLOSED" ? (
+                {area === "admin" && incident.status !== "CLOSED" && (incident.requestedAmount === 0 || incident.claim?.paymentStatus) ? (
                   <form
                     className="mt-4 flex flex-wrap gap-3 border-t pt-4"
                     onSubmit={(event) =>
@@ -494,12 +514,13 @@ function IncidentSection({ booking, records = [], area }) {
           onSubmit={report}
         >
           <Field label="Loại sự cố">
-            <select name="kind">
+            <select name="kind" value={reportKind} onChange={event => setReportKind(event.target.value)}>
               <option value="DAMAGE">Hư hỏng</option>
               <option value="ACCIDENT">Tai nạn</option>
               <option value="VIOLATION">Vi phạm</option>
             </select>
           </Field>
+          {area !== "user" && reportKind === "VIOLATION" ? <FineFields /> : null}
           <Field label="Thời điểm xảy ra">
             <input
               name="occurredAt"
@@ -1260,7 +1281,7 @@ export function ApiNewBookingPage() {
                         <div className="flex justify-between gap-4"><dt>Còn lại sau khi đóng cọc</dt><dd>{money(Math.max(0, quote.total - quote.deposit.amount))}</dd></div>
                       </dl>
                       <p>Cọc được tính vào tiền thuê xe, không phải cọc bảo đảm hư hỏng. Chỉ đóng cọc sau khi nhân viên kiểm tra hồ sơ và mở yêu cầu thanh toán.</p>
-                      {quote.deposit.method === "DEMO_QR_MANUAL" ? <p className="booking-quote-warning">QR DEMO · Mô phỏng — Không chuyển tiền thật.</p> : <p>Thanh toán cọc qua VNPAY Sandbox · Chỉ thử nghiệm.</p>}
+                      {quote.deposit.method === "DEMO_QR_MANUAL" ? <p className="booking-quote-warning">Đặt cọc bằng chuyển khoản QR sau khi hồ sơ được duyệt.</p> : <p>Thanh toán cọc qua VNPAY Sandbox · Chỉ thử nghiệm.</p>}
                     </div>
                   ) : <p className="text-sm font-medium">Báo giá này không yêu cầu cọc giữ chỗ.</p>}
                   <p className="text-sm" data-testid="quote-remainder">{quoteRemainderSentence(quote, money)}</p>
@@ -1318,6 +1339,9 @@ export function ApiNewBookingPage() {
     </Page>
   );
 }
+
+/** Orders whose customer can plan the trip route (tab "Lộ trình chuyến đi" of the booking detail page). */
+const TRIP_ROUTE_STATUSES = ["PENDING", "CONFIRMED", "IN_PROGRESS"];
 
 export function ApiBookingListPage({ area = "user", mode = "all" }) {
   const request = useApiData("/bookings");
@@ -1561,8 +1585,8 @@ export function ApiBookingListPage({ area = "user", mode = "all" }) {
                   <ScheduleWarnings booking={booking} area={area} />
                   {area === 'staff' && mode === 'all' && booking.qrReconciliation ? <StaffQrReconciliationSummary booking={booking} /> : null}
                 </div>
-                <div className="flex items-center gap-4">
-                  <strong>{money(booking.total)}</strong>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <strong className="w-full sm:w-auto">{money(booking.total)}</strong>
                   <Link
                     className="btn-secondary"
                     to={
@@ -1575,6 +1599,12 @@ export function ApiBookingListPage({ area = "user", mode = "all" }) {
                   >
                     Chi tiết
                   </Link>
+                  {/* RT-ROUTE-BTN: a shortcut to the route tab; the list itself never calls OSRM. */}
+                  {area === "user" && TRIP_ROUTE_STATUSES.includes(booking.status) ? (
+                    <Link className="btn-secondary" to={`/user/bookings/${booking.id}?tab=route`}>
+                      Lộ trình chuyến đi
+                    </Link>
+                  ) : null}
                 </div>
               </article>
             ))}</>}
@@ -1717,6 +1747,14 @@ export function ApiBookingDetailPage({ area = "user" }) {
     `/bookings/${encodeURIComponent(bookingId)}/contract`,
     request.data?.booking?.status === "CONFIRMED",
   );
+  // RT-FIX-RECEIPT: the deposit card is unmounted while the order reloads (RequestState), so the page keeps
+  // Staff's "deposit recorded" message; it is tied to the booking id it was recorded for.
+  const [depositRecorded, setDepositRecorded] = useState({ bookingId: null, text: "" });
+  // RT-TABS: the open tab lives here because RequestState unmounts the page body while the order reloads.
+  // RT-ROUTE-BTN: "?tab=route" (the list's route button) opens that tab; Tabs falls back to the first tab
+  // when the order has no route tab.
+  const [detailSearch] = useSearchParams();
+  const [detailTab, setDetailTab] = useState(() => (detailSearch.get("tab") === "route" ? "route" : undefined));
   const [next, setNext] = useState("");
   const [reason, setReason] = useState("");
   const [cancellationKind, setCancellationKind] = useState('');
@@ -1847,6 +1885,169 @@ export function ApiBookingDetailPage({ area = "user" }) {
     }
   }
 
+  // RT-TABS: actions, branch notices and the return receipt stay beside the tabs, never inside one.
+  const actionColumn = booking ? (
+    <div className="space-y-4">
+      {isStaff && branchAssignmentsRequest.loading ? (
+        <p role="status" className="panel text-sm text-slate-600">
+          Đang tải phân công chi nhánh...
+        </p>
+      ) : null}
+      {isStaff && branchAssignmentsRequest.error ? (
+        <section className="panel space-y-3">
+          <Notice error>{branchAssignmentsRequest.error}</Notice>
+          <button
+            className="btn-secondary"
+            onClick={branchAssignmentsRequest.reload}
+          >
+            Tải lại phân công
+          </button>
+        </section>
+      ) : null}
+      {isStaff &&
+      !branchAssignmentsRequest.loading &&
+      !branchAssignmentsRequest.error &&
+      !assignedBranchIds.size ? (
+        <Notice error>
+          Tài khoản nhân viên chưa được phân công chi nhánh; không có
+          thao tác vận hành khả dụng.
+        </Notice>
+      ) : null}
+      {availableActions.includes('RETURNED') && booking.returnPolicy ? <ReturnReceipt key={`${booking.id}-${booking.version}`} booking={booking} records={detail.records || []} onSaved={request.reload} /> : null}
+      {regularActions.length ? (
+        <form
+          className="panel h-fit space-y-4"
+          onSubmit={submitAction}
+        >
+        <h2 className="text-lg font-semibold">{area === "user" ? "Hủy đơn thuê" : "Thao tác được phép"}</h2>
+        {area === "user" ? (
+          <p className="text-sm text-slate-600">Chọn hủy đơn và nhập lý do. Đơn chỉ bị hủy sau khi bạn bấm xác nhận và hệ thống xử lý thành công.</p>
+        ) : null}
+        <Field label={area === "user" ? "Yêu cầu xử lý" : "Chuyển trạng thái"}>
+          <select
+            required
+            value={next}
+            onChange={(event) => setNext(event.target.value)}
+          >
+            <option value="">Chọn thao tác</option>
+            {regularActions.map((action) => (
+              <option key={action} value={action}>
+                {bookingActionLabels[action] || bookingStatusLabels[action] || "Thao tác chưa xác định"}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {["REJECTED", "CANCELLED"].includes(next) ? (
+          <Field label="Lý do">
+            <textarea
+              required
+              maxLength={2000}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </Field>
+        ) : null}
+        {next === 'CANCELLED' && area !== 'user' ? <Field label={booking.deposit?.required ? "Nguyên nhân hủy và chính sách hoàn cọc" : "Nguyên nhân hủy"}>
+          <select required value={cancellationKind} onChange={event => { setCancellationKind(event.target.value); setCustomerContacted(false); }}>
+            <option value="">Chọn nguyên nhân</option>
+            {cancellationCauses(booking).map(cause => <option key={cause.value} value={cause.value}>{cause.label}</option>)}
+          </select>
+        </Field> : null}
+        {next === 'CANCELLED' && area !== 'user' && cancellationCauses(booking).find(cause => cause.value === cancellationKind)?.refund ? (
+          <p className="text-sm text-muted" data-testid="cancel-refund-rule">{cancellationCauses(booking).find(cause => cause.value === cancellationKind).refund}</p>
+        ) : null}
+        {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'LATE_CUSTOMER' && customerReportNeeded(booking, now, currentUser?.role) ? (
+          <>
+            <p className="text-sm text-muted" data-testid="customer-report-rule">Đã hết ngày nhận: ghi thời điểm và kênh khách báo hủy. Khách báo sau khi hết ngày nhận thì ghi nhận khách không đến nhận (no-show).</p>
+            <Field label="Thời điểm khách báo hủy (giờ Việt Nam)">
+              <input type="datetime-local" required value={customerReportedAt} onChange={event => setCustomerReportedAt(event.target.value)} />
+            </Field>
+            <Field label="Kênh khách báo hủy">
+              <select required value={reportChannel} onChange={event => setReportChannel(event.target.value)}>
+                <option value="">Chọn kênh</option>
+                {REPORT_CHANNELS.map(channel => <option key={channel.value} value={channel.value}>{channel.label}</option>)}
+              </select>
+            </Field>
+          </>
+        ) : null}
+        {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'BUSINESS' ? (
+          <label className="flex gap-3 text-sm">
+            <input type="checkbox" required checked={customerContacted} onChange={event => setCustomerContacted(event.target.checked)} />
+            <span>Đã liên hệ báo khách rằng chi nhánh không giao được xe và ghi rõ lý do bên trên.</span>
+          </label>
+        ) : null}
+        {["IN_PROGRESS", "RETURNED"].includes(next) ? (
+          <Field label="Tình trạng xe / ghi chú">
+            <textarea
+              required
+              maxLength={2000}
+              value={condition}
+              onChange={(event) => setCondition(event.target.value)}
+            />
+          </Field>
+        ) : null}
+        {["IN_PROGRESS", "RETURNED"].includes(next) ? (
+          <HandoverReadingsFields
+            kind={next === "IN_PROGRESS" ? "HANDOVER" : "RETURN"}
+            fuel={fuelLevel}
+            odometer={odometerKm}
+            onFuel={setFuelLevel}
+            onOdometer={setOdometerKm}
+            required={next === "IN_PROGRESS" || Boolean(handoverBaseline(detail.records))}
+            baseline={next === "RETURNED" ? handoverBaseline(detail.records) : null}
+            disabled={busy}
+          />
+        ) : null}
+        {next === "IN_PROGRESS" ? (
+          <label className="flex gap-3 text-sm">
+            <input
+              type="checkbox"
+              required
+              checked={licenseChecked}
+              onChange={(event) =>
+                setLicenseChecked(event.target.checked)
+              }
+            />{" "}
+            Đã kiểm tra GPLX và xe phù hợp đến hết chuyến.
+          </label>
+        ) : null}
+        {next === "IN_PROGRESS" && contractBlocksHandover ? (
+          <div data-testid="handover-contract-block">
+            <Notice error>Chưa giao xe được: khách chưa bấm Đồng ý hợp đồng. Nhờ khách mở hợp đồng trong tài khoản của mình và bấm Đồng ý, rồi tải lại trạng thái.</Notice>
+            <button type="button" className="btn-secondary mt-2" onClick={() => contractRequest.reload()}>Tải lại trạng thái hợp đồng</button>
+          </div>
+        ) : null}
+        {next === "IN_PROGRESS" && rentalBalanceBlocksHandover(booking) ? (
+          <Notice error>{`Chưa giao xe được: cần ghi nhận phần tiền thuê còn lại (${money(booking.rentalBalance.dueAmount)}) ở khối "Phần tiền thuê còn lại" (tab Thanh toán) trước.`}</Notice>
+        ) : null}
+        {next === "RETURNED" ? (
+          <label className="flex gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={maintenance}
+              onChange={(event) =>
+                setMaintenance(event.target.checked)
+              }
+            />{" "}
+            Xe cần bảo trì sau khi nhận.
+          </label>
+        ) : null}
+        {error ? <Notice error>{error}</Notice> : null}
+        <button className="btn" disabled={busy || !next || (next === "IN_PROGRESS" && (rentalBalanceBlocksHandover(booking) || contractBlocksHandover))}>
+          {busy ? "Đang xử lý..." : next === "CANCELLED" ? "Xác nhận hủy đơn" : bookingActionLabels[next] || "Chọn thao tác"}
+        </button>
+        </form>
+      ) : null}
+      {currentUser?.role === "USER" &&
+      ["PENDING", "CONFIRMED"].includes(booking.status) &&
+      nearPickup(booking, now) ? (
+        <Notice>
+          Đã sát giờ nhận xe (dưới 24 giờ). Vui lòng liên hệ nhân viên để được hỗ trợ hủy.
+        </Notice>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <Page
       title={booking ? `Đơn thuê · ${booking.id.slice(0, 8)}` : "Chi tiết đơn thuê"}
@@ -1883,319 +2084,324 @@ export function ApiBookingDetailPage({ area = "user" }) {
               </p>
             ) : null}
             {error ? <Notice error>{error}</Notice> : null}
-            <ReturnPolicySummary policy={booking.returnPolicy} />
-            <ReturnAssessmentSummary assessment={booking.returnAssessment} settlement={booking.returnSettlement} />
-            <ReturnSettlement key={`settlement-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
-            <PaymentSchedule booking={booking} />
-            <RentalBalance key={`rental-balance-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
-            {booking.deposit?.required ? <BookingDeposit key={`deposit-${booking.id}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} reload={request.reload} now={now} /> : (
-              <NoShowForm key={`no-show-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} now={now} onDone={request.reload} standalone />
+            <ScheduleWarnings booking={booking} area={area} />
+            {area === "user" && contractBlocksHandover ? (
+              <div data-testid="user-contract-reminder">
+                <Notice>
+                  Bạn cần đọc và bấm Đồng ý hợp đồng trước khi nhận xe.{" "}
+                  <Link className="font-semibold underline" to={`/user/bookings/${booking.id}/contract`}>Mở hợp đồng</Link>
+                </Notice>
+              </div>
+            ) : null}
+            {area === "user" ? (
+              <Tabs
+                label="Phần của đơn thuê"
+                value={detailTab}
+                onChange={setDetailTab}
+                tabs={[
+                  {
+                    id: "info",
+                    label: "Thông tin đơn thuê",
+                    content: (
+                      <>
+                        <ReturnPolicySummary policy={booking.returnPolicy} />
+                        <ReturnAssessmentSummary assessment={booking.returnAssessment} settlement={booking.returnSettlement} />
+                        <OtherPenalties key={`penalties-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
+                        <ReturnSettlement key={`settlement-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
+                        <PaymentSchedule booking={booking} />
+                        <RentalBalance key={`rental-balance-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
+                        {booking.deposit?.required ? <BookingDeposit key={`deposit-${booking.id}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} reload={request.reload} now={now} recorded={depositRecorded} onRecorded={setDepositRecorded} /> : (
+                          <NoShowForm key={`no-show-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} now={now} onDone={request.reload} standalone />
+                        )}
+                        <div className="grid gap-6 lg:grid-cols-[1fr_330px]">
+                          <div className="space-y-5">
+                            <section className="panel">
+                              <h2 className="mb-4 text-lg font-semibold">Thông tin thuê</h2>
+                              <dl className="grid gap-4 text-sm sm:grid-cols-2">
+                                {[
+                                  ["Khách hàng", booking.customerName],
+                                  ["Xe", booking.vehicleName],
+                                  [booking.policyVersion === 'calendar-2026-10-17' ? "Ngày nhận" : "Thời gian nhận", area === "admin" ? adminBookingDate(booking, booking.startAt) : bookingDate(booking, booking.startAt)],
+                                  [booking.policyVersion === 'calendar-2026-10-17' ? "Ngày trả" : "Thời gian trả", area === "admin" ? adminBookingDate(booking, booking.endAt) : bookingDate(booking, booking.endAt)],
+                                  ["Chi nhánh nhận", booking.pickupName],
+                                  [
+                                    "Chi nhánh trả",
+                                    booking.actualReturnBranchId
+                                      ? `${booking.returnName} · đã nhận`
+                                      : booking.returnName,
+                                  ],
+                                  [
+                                    "Giá thuê",
+                                    `${booking.rentalDays} ngày × ${money(booking.dailyPrice)}`,
+                                  ],
+                                  ["Phí tuyến", money(booking.oneWayFee)],
+                                  ["Tổng tiền lúc đặt", money(booking.total)],
+                                ].map(([label, value]) => (
+                                  <div key={label}>
+                                    <dt className="text-slate-500">{label}</dt>
+                                    <dd className="mt-1 font-semibold">{value || "—"}</dd>
+                                  </div>
+                                ))}
+                              </dl>
+                              <p className="mt-4 text-xs text-slate-500">
+                                Tổng tiền không xác nhận đã thanh toán.
+                              </p>
+                            </section>
+                            <BookingProgress booking={booking} history={detail.history} role={currentUser?.role} actions={availableActions} area={area} now={now} />
+                            {detail.records?.length ? (
+                              <section className="panel">
+                                <h2 className="mb-4 text-lg font-semibold">
+                                  Biên bản giao nhận
+                                </h2>
+                                <div className="space-y-4">
+                                  {detail.records.map((record, index) => (
+                                    <article
+                                      className="border-t border-slate-100 pt-4"
+                                      key={`${record.kind}-${index}`}
+                                    >
+                                      <h3 className="font-semibold">
+                                        {record.kind === "HANDOVER"
+                                          ? "Giao xe"
+                                          : "Nhận trả xe"}
+                                      </h3>
+                                      <p className="mt-1 text-sm text-slate-500">
+                                        {area === "admin" ? adminDateFormat(record.occurred_at, { withTime: true }) : dateTime(record.occurred_at)}
+                                      </p>
+                                      <p className="mt-2 text-sm leading-6">
+                                        {record.condition_note}
+                                      </p>
+                                      {record.odometer_km !== null && record.odometer_km !== undefined ? (
+                                        <p className="mt-1 text-sm" data-testid={`readings-${record.kind}`}>
+                                          Nhiên liệu {fuelLabel(record.fuel_level)} · đồng hồ {kmLabel(record.odometer_km)}
+                                          {record.kind === "RETURN" && readingsComparison(detail.records) ? ` · ${readingsComparison(detail.records)}` : ""}
+                                        </p>
+                                      ) : null}
+                                      {record.maintenance ? (
+                                        <p className="mt-2 text-sm text-amber-800">
+                                          Đã chuyển tình trạng xe sang bảo trì.
+                                        </p>
+                                      ) : null}
+                                    </article>
+                                  ))}
+                                </div>
+                              </section>
+                            ) : null}
+                            <BookingReviewSection
+                              booking={booking}
+                              area={area}
+                              bookingReviewRequest={bookingReviewRequest}
+                              submitReview={submitReview}
+                              rating={rating}
+                              setRating={setRating}
+                              review={review}
+                              setReview={setReview}
+                              reviewBusy={reviewBusy}
+                            />
+                            <IncidentSection
+                              booking={booking}
+                              records={detail.records || []}
+                              area={area}
+                            />
+                          </div>
+                          {actionColumn}
+                        </div>
+                      </>
+                    ),
+                  },
+                  {
+                    id: "route",
+                    label: "Lộ trình chuyến đi",
+                    hidden: !(currentUser?.role === "USER" && TRIP_ROUTE_STATUSES.includes(booking.status)),
+                    content: <TripRoutePanel key={`trip-${booking.id}`} bookingId={booking.id} />,
+                  },
+                ]}
+              />
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-[1fr_330px]">
+                <Tabs
+                  className="min-w-0"
+                  label="Phần của đơn thuê"
+                  value={detailTab}
+                  onChange={setDetailTab}
+                  tabs={[
+                    {
+                      id: "overview",
+                      label: "Tổng quan",
+                      content: (
+                        <div className="space-y-5">
+                          <section className="panel">
+                            <h2 className="mb-4 text-lg font-semibold">Thông tin thuê</h2>
+                            <dl className="grid gap-4 text-sm sm:grid-cols-2">
+                              {[
+                                ["Khách hàng", booking.customerName],
+                                ["Xe", booking.vehicleName],
+                                [booking.policyVersion === 'calendar-2026-10-17' ? "Ngày nhận" : "Thời gian nhận", area === "admin" ? adminBookingDate(booking, booking.startAt) : bookingDate(booking, booking.startAt)],
+                                [booking.policyVersion === 'calendar-2026-10-17' ? "Ngày trả" : "Thời gian trả", area === "admin" ? adminBookingDate(booking, booking.endAt) : bookingDate(booking, booking.endAt)],
+                                ["Chi nhánh nhận", booking.pickupName],
+                                [
+                                  "Chi nhánh trả",
+                                  booking.actualReturnBranchId
+                                    ? `${booking.returnName} · đã nhận`
+                                    : booking.returnName,
+                                ],
+                                [
+                                  "Giá thuê",
+                                  `${booking.rentalDays} ngày × ${money(booking.dailyPrice)}`,
+                                ],
+                                ["Phí tuyến", money(booking.oneWayFee)],
+                                ["Tổng tiền lúc đặt", money(booking.total)],
+                              ].map(([label, value]) => (
+                                <div key={label}>
+                                  <dt className="text-slate-500">{label}</dt>
+                                  <dd className="mt-1 font-semibold">{value || "—"}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                            <p className="mt-4 text-xs text-slate-500">
+                              Tổng tiền không xác nhận đã thanh toán.
+                            </p>
+                          </section>
+                          <BookingProgress booking={booking} history={detail.history} role={currentUser?.role} actions={availableActions} area={area} now={now} />
+                          <BookingReviewSection
+                            booking={booking}
+                            area={area}
+                            bookingReviewRequest={bookingReviewRequest}
+                            submitReview={submitReview}
+                            rating={rating}
+                            setRating={setRating}
+                            review={review}
+                            setReview={setReview}
+                            reviewBusy={reviewBusy}
+                          />
+                        </div>
+                      ),
+                    },
+                    {
+                      id: "payment",
+                      label: "Thanh toán",
+                      content: (
+                        <>
+                          <ReturnPolicySummary policy={booking.returnPolicy} />
+                          <ReturnAssessmentSummary assessment={booking.returnAssessment} settlement={booking.returnSettlement} />
+                          <OtherPenalties key={`penalties-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
+                          <ReturnSettlement key={`settlement-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
+                          <PaymentSchedule booking={booking} />
+                          <RentalBalance key={`rental-balance-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
+                          {booking.deposit?.required ? <BookingDeposit key={`deposit-${booking.id}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} reload={request.reload} now={now} recorded={depositRecorded} onRecorded={setDepositRecorded} /> : (
+                            <NoShowForm key={`no-show-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} now={now} onDone={request.reload} standalone />
+                          )}
+                        </>
+                      ),
+                    },
+                    {
+                      id: "handover",
+                      label: "Giao–nhận & GPLX",
+                      hidden: !(detail.records?.length || (isStaff && license)),
+                      content: (
+                        <div className="space-y-5">
+                          {isStaff && license ? (
+                            <section className="panel">
+                              <h2 className="mb-4 text-lg font-semibold">
+                                GPLX khách hàng
+                              </h2>
+                              <dl className="grid gap-3 text-sm">
+                                <div>
+                                  <dt className="text-slate-500">Số GPLX</dt>
+                                  <dd className="mt-1 font-semibold font-mono">
+                                    {license.licenseNumber}
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-slate-500">Hệ / Hạng</dt>
+                                  <dd className="mt-1 font-semibold">
+                                    {licenseSchemeLabels[license.scheme] || "Chưa xác định"} / {license.licenseClass}
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-slate-500">Hạn dùng</dt>
+                                  <dd className="mt-1 font-semibold">
+                                    {dateOnly(license.expiresOn)}
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-slate-500">Chỉ số tự động</dt>
+                                  <dd className="mt-1 font-semibold">
+                                    {license.automaticOnly ? "Có" : "Không"}
+                                  </dd>
+                                </div>
+                                <div>
+                                  <dt className="text-slate-500">Trạng thái xác minh</dt>
+                                  <dd className="mt-1 font-semibold">
+                                    {licenseStatusLabels[license.status] || "Chưa xác định"}
+                                  </dd>
+                                </div>
+                              </dl>
+                              <p className="mt-3 text-xs text-slate-600">
+                                Nhân viên đối chiếu bản gốc trước khi giao xe. Checkbox
+                                xác nhận bên dưới không thay thế việc kiểm tra thực tế.
+                              </p>
+                            </section>
+                          ) : null}
+                          {isStaff && license && assignedBranchIds.has(booking.pickupBranchId) && ["PENDING", "CONFIRMED"].includes(booking.status) ? (
+                            <div className="panel"><LicensePhotos key={`${booking.id}-${license.version}`} license={license} bookingId={booking.id} onSaved={request.reload} /></div>
+                          ) : null}
+                          {detail.records?.length ? (
+                            <section className="panel">
+                              <h2 className="mb-4 text-lg font-semibold">
+                                Biên bản giao nhận
+                              </h2>
+                              <div className="space-y-4">
+                                {detail.records.map((record, index) => (
+                                  <article
+                                    className="border-t border-slate-100 pt-4"
+                                    key={`${record.kind}-${index}`}
+                                  >
+                                    <h3 className="font-semibold">
+                                      {record.kind === "HANDOVER"
+                                        ? "Giao xe"
+                                        : "Nhận trả xe"}
+                                    </h3>
+                                    <p className="mt-1 text-sm text-slate-500">
+                                      {area === "admin" ? adminDateFormat(record.occurred_at, { withTime: true }) : dateTime(record.occurred_at)}
+                                    </p>
+                                    <p className="mt-2 text-sm leading-6">
+                                      {record.condition_note}
+                                    </p>
+                                    {record.odometer_km !== null && record.odometer_km !== undefined ? (
+                                      <p className="mt-1 text-sm" data-testid={`readings-${record.kind}`}>
+                                        Nhiên liệu {fuelLabel(record.fuel_level)} · đồng hồ {kmLabel(record.odometer_km)}
+                                        {record.kind === "RETURN" && readingsComparison(detail.records) ? ` · ${readingsComparison(detail.records)}` : ""}
+                                      </p>
+                                    ) : null}
+                                    {record.maintenance ? (
+                                      <p className="mt-2 text-sm text-amber-800">
+                                        Đã chuyển tình trạng xe sang bảo trì.
+                                      </p>
+                                    ) : null}
+                                  </article>
+                                ))}
+                              </div>
+                            </section>
+                          ) : null}
+                        </div>
+                      ),
+                    },
+                    {
+                      id: "incidents",
+                      label: "Sự cố",
+                      content: (
+                        <IncidentSection
+                          booking={booking}
+                          records={detail.records || []}
+                          area={area}
+                        />
+                      ),
+                    },
+                  ]}
+                />
+                {actionColumn}
+              </div>
             )}
-            <div className="grid gap-6 lg:grid-cols-[1fr_330px]">
-              <div className="space-y-5">
-                <section className="panel">
-                  <h2 className="mb-4 text-lg font-semibold">Thông tin thuê</h2>
-                  <dl className="grid gap-4 text-sm sm:grid-cols-2">
-                    {[
-                      ["Khách hàng", booking.customerName],
-                      ["Xe", booking.vehicleName],
-                      [booking.policyVersion === 'calendar-2026-10-17' ? "Ngày nhận" : "Thời gian nhận", area === "admin" ? adminBookingDate(booking, booking.startAt) : bookingDate(booking, booking.startAt)],
-                      [booking.policyVersion === 'calendar-2026-10-17' ? "Ngày trả" : "Thời gian trả", area === "admin" ? adminBookingDate(booking, booking.endAt) : bookingDate(booking, booking.endAt)],
-                      ["Chi nhánh nhận", booking.pickupName],
-                      [
-                        "Chi nhánh trả",
-                        booking.actualReturnBranchId
-                          ? `${booking.returnName} · đã nhận`
-                          : booking.returnName,
-                      ],
-                      [
-                        "Giá thuê",
-                        `${booking.rentalDays} ngày × ${money(booking.dailyPrice)}`,
-                      ],
-                      ["Phí tuyến", money(booking.oneWayFee)],
-                      ["Tổng tiền lúc đặt", money(booking.total)],
-                    ].map(([label, value]) => (
-                      <div key={label}>
-                        <dt className="text-slate-500">{label}</dt>
-                        <dd className="mt-1 font-semibold">{value || "—"}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                  <p className="mt-4 text-xs text-slate-500">
-                    Tổng tiền không xác nhận đã thanh toán.
-                  </p>
-                </section>
-                <ScheduleWarnings booking={booking} area={area} />
-                <BookingProgress booking={booking} history={detail.history} role={currentUser?.role} actions={availableActions} area={area} now={now} />
-                {area === "user" && contractBlocksHandover ? (
-                  <div data-testid="user-contract-reminder">
-                    <Notice>
-                      Bạn cần đọc và bấm Đồng ý hợp đồng trước khi nhận xe.{" "}
-                      <Link className="font-semibold underline" to={`/user/bookings/${booking.id}/contract`}>Mở hợp đồng</Link>
-                    </Notice>
-                  </div>
-                ) : null}
-                {detail.records?.length ? (
-                  <section className="panel">
-                    <h2 className="mb-4 text-lg font-semibold">
-                      Biên bản giao nhận
-                    </h2>
-                    <div className="space-y-4">
-                      {detail.records.map((record, index) => (
-                        <article
-                          className="border-t border-slate-100 pt-4"
-                          key={`${record.kind}-${index}`}
-                        >
-                          <h3 className="font-semibold">
-                            {record.kind === "HANDOVER"
-                              ? "Giao xe"
-                              : "Nhận trả xe"}
-                          </h3>
-                          <p className="mt-1 text-sm text-slate-500">
-                            {area === "admin" ? adminDateFormat(record.occurred_at, { withTime: true }) : dateTime(record.occurred_at)}
-                          </p>
-                          <p className="mt-2 text-sm leading-6">
-                            {record.condition_note}
-                          </p>
-                          {record.odometer_km !== null && record.odometer_km !== undefined ? (
-                            <p className="mt-1 text-sm" data-testid={`readings-${record.kind}`}>
-                              Nhiên liệu {fuelLabel(record.fuel_level)} · đồng hồ {kmLabel(record.odometer_km)}
-                              {record.kind === "RETURN" && readingsComparison(detail.records) ? ` · ${readingsComparison(detail.records)}` : ""}
-                            </p>
-                          ) : null}
-                          {record.maintenance ? (
-                            <p className="mt-2 text-sm text-amber-800">
-                              Đã chuyển tình trạng xe sang bảo trì.
-                            </p>
-                          ) : null}
-                        </article>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
-                <BookingReviewSection
-                  booking={booking}
-                  area={area}
-                  bookingReviewRequest={bookingReviewRequest}
-                  submitReview={submitReview}
-                  rating={rating}
-                  setRating={setRating}
-                  review={review}
-                  setReview={setReview}
-                  reviewBusy={reviewBusy}
-                />
-                <IncidentSection
-                  booking={booking}
-                  records={detail.records || []}
-                  area={area}
-                />
-              </div>
-              <div className="space-y-4">
-                {isStaff && branchAssignmentsRequest.loading ? (
-                  <p role="status" className="panel text-sm text-slate-600">
-                    Đang tải phân công chi nhánh...
-                  </p>
-                ) : null}
-                {isStaff && branchAssignmentsRequest.error ? (
-                  <section className="panel space-y-3">
-                    <Notice error>{branchAssignmentsRequest.error}</Notice>
-                    <button
-                      className="btn-secondary"
-                      onClick={branchAssignmentsRequest.reload}
-                    >
-                      Tải lại phân công
-                    </button>
-                  </section>
-                ) : null}
-                {isStaff &&
-                !branchAssignmentsRequest.loading &&
-                !branchAssignmentsRequest.error &&
-                !assignedBranchIds.size ? (
-                  <Notice error>
-                    Tài khoản nhân viên chưa được phân công chi nhánh; không có
-                    thao tác vận hành khả dụng.
-                  </Notice>
-                ) : null}
-                {isStaff && license ? (
-                  <section className="panel">
-                    <h2 className="mb-4 text-lg font-semibold">
-                      GPLX khách hàng
-                    </h2>
-                    <dl className="grid gap-3 text-sm">
-                      <div>
-                        <dt className="text-slate-500">Số GPLX</dt>
-                        <dd className="mt-1 font-semibold font-mono">
-                          {license.licenseNumber}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">Hệ / Hạng</dt>
-                        <dd className="mt-1 font-semibold">
-                          {licenseSchemeLabels[license.scheme] || "Chưa xác định"} / {license.licenseClass}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">Hạn dùng</dt>
-                        <dd className="mt-1 font-semibold">
-                          {dateOnly(license.expiresOn)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">Chỉ số tự động</dt>
-                        <dd className="mt-1 font-semibold">
-                          {license.automaticOnly ? "Có" : "Không"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-slate-500">Trạng thái xác minh</dt>
-                        <dd className="mt-1 font-semibold">
-                          {licenseStatusLabels[license.status] || "Chưa xác định"}
-                        </dd>
-                      </div>
-                    </dl>
-                    <p className="mt-3 text-xs text-slate-600">
-                      Nhân viên đối chiếu bản gốc trước khi giao xe. Checkbox
-                      xác nhận bên dưới không thay thế việc kiểm tra thực tế.
-                    </p>
-                  </section>
-                ) : null}
-                {isStaff && license && assignedBranchIds.has(booking.pickupBranchId) && ["PENDING", "CONFIRMED"].includes(booking.status) ? (
-                  <div className="panel"><LicensePhotos key={`${booking.id}-${license.version}`} license={license} bookingId={booking.id} onSaved={request.reload} /></div>
-                ) : null}
-                {availableActions.includes('RETURNED') && booking.returnPolicy ? <ReturnReceipt key={`${booking.id}-${booking.version}`} booking={booking} records={detail.records || []} onSaved={request.reload} /> : null}
-                {regularActions.length ? (
-                  <form
-                    className="panel h-fit space-y-4"
-                    onSubmit={submitAction}
-                  >
-                  <h2 className="text-lg font-semibold">{area === "user" ? "Hủy đơn thuê" : "Thao tác được phép"}</h2>
-                  {area === "user" ? (
-                    <p className="text-sm text-slate-600">Chọn hủy đơn và nhập lý do. Đơn chỉ bị hủy sau khi bạn bấm xác nhận và hệ thống xử lý thành công.</p>
-                  ) : null}
-                  <Field label={area === "user" ? "Yêu cầu xử lý" : "Chuyển trạng thái"}>
-                    <select
-                      required
-                      value={next}
-                      onChange={(event) => setNext(event.target.value)}
-                    >
-                      <option value="">Chọn thao tác</option>
-                      {regularActions.map((action) => (
-                        <option key={action} value={action}>
-                          {bookingActionLabels[action] || bookingStatusLabels[action] || "Thao tác chưa xác định"}
-                        </option>
-                      ))}
-                    </select>
-                  </Field>
-                  {["REJECTED", "CANCELLED"].includes(next) ? (
-                    <Field label="Lý do">
-                      <textarea
-                        required
-                        maxLength={2000}
-                        value={reason}
-                        onChange={(event) => setReason(event.target.value)}
-                      />
-                    </Field>
-                  ) : null}
-                  {next === 'CANCELLED' && area !== 'user' ? <Field label={booking.deposit?.required ? "Nguyên nhân hủy và chính sách hoàn cọc" : "Nguyên nhân hủy"}>
-                    <select required value={cancellationKind} onChange={event => { setCancellationKind(event.target.value); setCustomerContacted(false); }}>
-                      <option value="">Chọn nguyên nhân</option>
-                      {cancellationCauses(booking).map(cause => <option key={cause.value} value={cause.value}>{cause.label}</option>)}
-                    </select>
-                  </Field> : null}
-                  {next === 'CANCELLED' && area !== 'user' && cancellationCauses(booking).find(cause => cause.value === cancellationKind)?.refund ? (
-                    <p className="text-sm text-muted" data-testid="cancel-refund-rule">{cancellationCauses(booking).find(cause => cause.value === cancellationKind).refund}</p>
-                  ) : null}
-                  {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'LATE_CUSTOMER' && customerReportNeeded(booking, now, currentUser?.role) ? (
-                    <>
-                      <p className="text-sm text-muted" data-testid="customer-report-rule">Đã hết ngày nhận: ghi thời điểm và kênh khách báo hủy. Khách báo sau khi hết ngày nhận thì ghi nhận khách không đến nhận (no-show).</p>
-                      <Field label="Thời điểm khách báo hủy (giờ Việt Nam)">
-                        <input type="datetime-local" required value={customerReportedAt} onChange={event => setCustomerReportedAt(event.target.value)} />
-                      </Field>
-                      <Field label="Kênh khách báo hủy">
-                        <select required value={reportChannel} onChange={event => setReportChannel(event.target.value)}>
-                          <option value="">Chọn kênh</option>
-                          {REPORT_CHANNELS.map(channel => <option key={channel.value} value={channel.value}>{channel.label}</option>)}
-                        </select>
-                      </Field>
-                    </>
-                  ) : null}
-                  {next === 'CANCELLED' && area !== 'user' && cancellationKind === 'BUSINESS' ? (
-                    <label className="flex gap-3 text-sm">
-                      <input type="checkbox" required checked={customerContacted} onChange={event => setCustomerContacted(event.target.checked)} />
-                      <span>Đã liên hệ báo khách rằng chi nhánh không giao được xe và ghi rõ lý do bên trên.</span>
-                    </label>
-                  ) : null}
-                  {["IN_PROGRESS", "RETURNED"].includes(next) ? (
-                    <Field label="Tình trạng xe / ghi chú">
-                      <textarea
-                        required
-                        maxLength={2000}
-                        value={condition}
-                        onChange={(event) => setCondition(event.target.value)}
-                      />
-                    </Field>
-                  ) : null}
-                  {["IN_PROGRESS", "RETURNED"].includes(next) ? (
-                    <HandoverReadingsFields
-                      kind={next === "IN_PROGRESS" ? "HANDOVER" : "RETURN"}
-                      fuel={fuelLevel}
-                      odometer={odometerKm}
-                      onFuel={setFuelLevel}
-                      onOdometer={setOdometerKm}
-                      required={next === "IN_PROGRESS" || Boolean(handoverBaseline(detail.records))}
-                      baseline={next === "RETURNED" ? handoverBaseline(detail.records) : null}
-                      disabled={busy}
-                    />
-                  ) : null}
-                  {next === "IN_PROGRESS" ? (
-                    <label className="flex gap-3 text-sm">
-                      <input
-                        type="checkbox"
-                        required
-                        checked={licenseChecked}
-                        onChange={(event) =>
-                          setLicenseChecked(event.target.checked)
-                        }
-                      />{" "}
-                      Đã kiểm tra GPLX và xe phù hợp đến hết chuyến.
-                    </label>
-                  ) : null}
-                  {next === "IN_PROGRESS" && contractBlocksHandover ? (
-                    <div data-testid="handover-contract-block">
-                      <Notice error>Chưa giao xe được: khách chưa bấm Đồng ý hợp đồng. Nhờ khách mở hợp đồng trong tài khoản của mình và bấm Đồng ý, rồi tải lại trạng thái.</Notice>
-                      <button type="button" className="btn-secondary mt-2" onClick={() => contractRequest.reload()}>Tải lại trạng thái hợp đồng</button>
-                    </div>
-                  ) : null}
-                  {next === "IN_PROGRESS" && rentalBalanceBlocksHandover(booking) ? (
-                    <Notice error>{`Chưa giao xe được: cần ghi nhận phần tiền thuê còn lại (${money(booking.rentalBalance.dueAmount)}) ở khối "Phần tiền thuê còn lại" trước.`}</Notice>
-                  ) : null}
-                  {next === "RETURNED" ? (
-                    <label className="flex gap-3 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={maintenance}
-                        onChange={(event) =>
-                          setMaintenance(event.target.checked)
-                        }
-                      />{" "}
-                      Xe cần bảo trì sau khi nhận.
-                    </label>
-                  ) : null}
-                  {error ? <Notice error>{error}</Notice> : null}
-                  <button className="btn" disabled={busy || !next || (next === "IN_PROGRESS" && (rentalBalanceBlocksHandover(booking) || contractBlocksHandover))}>
-                    {busy ? "Đang xử lý..." : next === "CANCELLED" ? "Xác nhận hủy đơn" : bookingActionLabels[next] || "Chọn thao tác"}
-                  </button>
-                  </form>
-                ) : null}
-                {currentUser?.role === "USER" &&
-                ["PENDING", "CONFIRMED"].includes(booking.status) &&
-                nearPickup(booking, now) ? (
-                  <Notice>
-                    Đã sát giờ nhận xe (dưới 24 giờ). Vui lòng liên hệ nhân viên để được hỗ trợ hủy.
-                  </Notice>
-                ) : null}
-              </div>
-              </div>
             </>
         )}
       </RequestState>
@@ -2400,6 +2606,8 @@ export function ApiProfilePage() {
   const licenseRequest = useApiData("/me/license");
   const [profileParams] = useSearchParams();
   const returnTo = safeReturnTo(profileParams.get("returnTo"));
+  // RT-TABS: kept outside RequestState so saving (which reloads) does not jump back to the first tab.
+  const [profileTab, setProfileTab] = useState(() => (returnTo ? "license" : profileParams.get("tab") || "profile"));
   const navigate = useNavigate();
   const { logout, refreshUser, token } = useAuth();
   const [licenseScheme, setLicenseScheme] = useState("VN_2025");
@@ -2536,6 +2744,8 @@ export function ApiProfilePage() {
       title="Thông tin cá nhân"
       description="Quản lý hồ sơ và bằng lái phục vụ xác minh trước khi giao xe."
     >
+      <MyViolationNotices />
+      <MyCompensationClaims />
       <RequestState
         loading={loading}
         error={loadError}
@@ -2557,124 +2767,153 @@ export function ApiProfilePage() {
         ) : null}
         {message ? <Notice>{message}</Notice> : null}
         {error ? <Notice error>{error}</Notice> : null}
-        <div className="grid gap-5 lg:grid-cols-2">
-          <form className="panel space-y-4" onSubmit={update}>
-            <h2 className="text-lg font-semibold">Hồ sơ</h2>
-            <Field label="Họ và tên">
-              <input
-                name="fullName"
-                required
-                maxLength={100}
-                defaultValue={profile.fullName || ""}
-              />
-            </Field>
-            <Field label="Email">
-              <input readOnly value={profile.email || ""} />
-            </Field>
-            <Field label="Số điện thoại" hint="7–15 chữ số, có thể bắt đầu bằng +; chỉ kiểm tra định dạng, chưa xác minh sở hữu.">
-              <input
-                name="phone"
-                type="tel"
-                autoComplete="tel"
-                pattern="[+0-9 -]*"
-                maxLength={20}
-                defaultValue={profile.phone || ""}
-              />
-            </Field>
-            <button className="btn" disabled={busy}>
-              Lưu hồ sơ
-            </button>
-          </form>
-          <form className="panel space-y-4" onSubmit={changePassword}>
-            <h2 className="text-lg font-semibold">Đổi mật khẩu</h2>
-            <PasswordField label="Mật khẩu hiện tại" name="current" required maxLength={72} autoComplete="current-password" />
-            <PasswordField label="Mật khẩu mới" name="next" required minLength={8} maxLength={72} autoComplete="new-password" />
-            <p className="text-sm text-slate-600">{passwordHint}</p>
-            <PasswordField label="Nhập lại mật khẩu mới" name="confirmation" required autoComplete="new-password" />
-            <p className="text-sm text-slate-600">
-              Đổi thành công sẽ đăng xuất thiết bị này và thu hồi các phiên trên thiết bị khác. Bạn cần đăng nhập lại.
-            </p>
-            <button className="btn-secondary" disabled={busy}>
-              Đổi mật khẩu
-            </button>
-          </form>
-          <form
-            className="panel space-y-4 lg:col-span-2"
-            onSubmit={updateLicense}
-          >
-            <h2 className="text-lg font-semibold">
-              Thông tin giấy phép lái xe
-            </h2>
-            <p className="text-sm text-slate-600">
-              Khai báo thông tin và tải hai mặt GPLX bên dưới trước khi gửi yêu cầu thuê. Nhân viên vẫn đối chiếu bản gốc khi giao xe.
-            </p>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Số giấy phép">
-                <input
-                  name="licenseNumber"
-                  required
-                  maxLength={40}
-                  defaultValue={license?.licenseNumber || ""}
-                />
-              </Field>
-              <Field label="Hạng bằng">
-                <select
-                  key={licenseScheme}
-                  name="licenseClass"
-                  required
-                  defaultValue={
-                    licenseClasses.includes(license?.licenseClass)
-                      ? license.licenseClass
-                      : licenseClasses[0]
-                  }
+        <Tabs
+          label="Phần của hồ sơ"
+          value={profileTab}
+          onChange={setProfileTab}
+          tabs={[
+            {
+              id: "profile",
+              label: "Hồ sơ",
+              content: (
+                <div className="max-w-2xl">
+                <form className="panel space-y-4" onSubmit={update}>
+                  <h2 className="text-lg font-semibold">Hồ sơ</h2>
+                  <Field label="Họ và tên">
+                    <input
+                      name="fullName"
+                      required
+                      maxLength={100}
+                      defaultValue={profile.fullName || ""}
+                    />
+                  </Field>
+                  <Field label="Email">
+                    <input readOnly value={profile.email || ""} />
+                  </Field>
+                  <Field label="Số điện thoại" hint="7–15 chữ số, có thể bắt đầu bằng +; chỉ kiểm tra định dạng, chưa xác minh sở hữu.">
+                    <input
+                      name="phone"
+                      type="tel"
+                      autoComplete="tel"
+                      pattern="[+0-9 -]*"
+                      maxLength={20}
+                      defaultValue={profile.phone || ""}
+                    />
+                  </Field>
+                  <button className="btn" disabled={busy}>
+                    Lưu hồ sơ
+                  </button>
+                </form>
+                </div>
+              ),
+            },
+            {
+              id: "license",
+              label: "GPLX",
+              content: (
+                <div className="space-y-5">
+                <form
+                  className="panel space-y-4"
+                  onSubmit={updateLicense}
                 >
-                  {licenseClasses.map((licenseClass) => (
-                    <option key={licenseClass} value={licenseClass}>
-                      {licenseClass}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Hệ giấy phép">
-                <select
-                  name="scheme"
-                  required
-                  value={licenseScheme}
-                  onChange={(event) => setLicenseScheme(event.target.value)}
-                >
-                  <option value="VN_PRE_2025">Việt Nam trước 2025</option>
-                  <option value="VN_2025">Việt Nam 2025</option>
-                </select>
-              </Field>
-              <Field label="Ngày hết hạn">
-                <input
-                  name="expiresOn"
-                  type="date"
-                  required
-                  defaultValue={license?.expiresOn || ""}
-                />
-              </Field>
-            </div>
-            <label className="flex gap-3 text-sm">
-              <input
-                name="automaticOnly"
-                type="checkbox"
-                defaultChecked={license?.automaticOnly || false}
-              />{" "}
-              Chỉ được điều khiển xe số tự động
-            </label>
-            {license ? (
-              <p className="text-sm text-slate-600">
-                Đối chiếu bản gốc tại chi nhánh: {licenseStatusLabels[license.status] || "Chưa xác định"}.
-                {" "}Kết quả kiểm tra ảnh GPLX nằm ở mục ảnh bên dưới.
-              </p>
-            ) : null}
-            <button className="btn" disabled={busy}>
-              Lưu thông tin GPLX
-            </button>
-          </form>
-          <div className="panel lg:col-span-2"><LicensePhotos key={license?.version ?? "new"} license={license} onSaved={licenseRequest.reload} /></div>
-        </div>
+                  <h2 className="text-lg font-semibold">
+                    Thông tin giấy phép lái xe
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    Khai báo thông tin và tải hai mặt GPLX bên dưới trước khi gửi yêu cầu thuê. Nhân viên vẫn đối chiếu bản gốc khi giao xe.
+                  </p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Số giấy phép">
+                      <input
+                        name="licenseNumber"
+                        required
+                        maxLength={40}
+                        defaultValue={license?.licenseNumber || ""}
+                      />
+                    </Field>
+                    <Field label="Hạng bằng">
+                      <select
+                        key={licenseScheme}
+                        name="licenseClass"
+                        required
+                        defaultValue={
+                          licenseClasses.includes(license?.licenseClass)
+                            ? license.licenseClass
+                            : licenseClasses[0]
+                        }
+                      >
+                        {licenseClasses.map((licenseClass) => (
+                          <option key={licenseClass} value={licenseClass}>
+                            {licenseClass}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Hệ giấy phép">
+                      <select
+                        name="scheme"
+                        required
+                        value={licenseScheme}
+                        onChange={(event) => setLicenseScheme(event.target.value)}
+                      >
+                        <option value="VN_PRE_2025">Việt Nam trước 2025</option>
+                        <option value="VN_2025">Việt Nam 2025</option>
+                      </select>
+                    </Field>
+                    <Field label="Ngày hết hạn">
+                      <input
+                        name="expiresOn"
+                        type="date"
+                        required
+                        defaultValue={license?.expiresOn || ""}
+                      />
+                    </Field>
+                  </div>
+                  <label className="flex gap-3 text-sm">
+                    <input
+                      name="automaticOnly"
+                      type="checkbox"
+                      defaultChecked={license?.automaticOnly || false}
+                    />{" "}
+                    Chỉ được điều khiển xe số tự động
+                  </label>
+                  {license ? (
+                    <p className="text-sm text-slate-600">
+                      Đối chiếu bản gốc tại chi nhánh: {licenseStatusLabels[license.status] || "Chưa xác định"}.
+                      {" "}Kết quả kiểm tra ảnh GPLX nằm ở mục ảnh bên dưới.
+                    </p>
+                  ) : null}
+                  <button className="btn" disabled={busy}>
+                    Lưu thông tin GPLX
+                  </button>
+                </form>
+                <div className="panel"><LicensePhotos key={license?.version ?? "new"} license={license} onSaved={licenseRequest.reload} /></div>
+                </div>
+              ),
+            },
+            {
+              id: "security",
+              label: "Bảo mật",
+              content: (
+                <div className="max-w-2xl">
+                <form className="panel space-y-4" onSubmit={changePassword}>
+                  <h2 className="text-lg font-semibold">Đổi mật khẩu</h2>
+                  <PasswordField label="Mật khẩu hiện tại" name="current" required maxLength={72} autoComplete="current-password" />
+                  <PasswordField label="Mật khẩu mới" name="next" required minLength={8} maxLength={72} autoComplete="new-password" />
+                  <p className="text-sm text-slate-600">{passwordHint}</p>
+                  <PasswordField label="Nhập lại mật khẩu mới" name="confirmation" required autoComplete="new-password" />
+                  <p className="text-sm text-slate-600">
+                    Đổi thành công sẽ đăng xuất thiết bị này và thu hồi các phiên trên thiết bị khác. Bạn cần đăng nhập lại.
+                  </p>
+                  <button className="btn-secondary" disabled={busy}>
+                    Đổi mật khẩu
+                  </button>
+                </form>
+                </div>
+              ),
+            },
+          ]}
+        />
       </RequestState>
     </Page>
   );

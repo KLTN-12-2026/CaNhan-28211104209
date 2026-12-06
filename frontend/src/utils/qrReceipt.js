@@ -17,8 +17,8 @@ export function validateReceipt(form, verified) {
   if (!instant || vietnamNowInput(new Date(instant)) !== (form.transferTime.length === 16 ? `${form.transferTime}:00` : form.transferTime))
     return 'Nhập thời điểm chuyển hợp lệ theo giờ Việt Nam.';
   if (!form.sourceAccount.trim() || form.sourceAccount.trim().length > 100)
-    return 'Nhập tài khoản nguồn giả lập từ 1 đến 100 ký tự.';
-  if (!verified) return 'Cần xác nhận đã đối chiếu khoản DEMO.';
+    return 'Nhập tài khoản nguồn từ 1 đến 100 ký tự.';
+  if (!verified) return 'Cần xác nhận đã đối chiếu khoản chuyển.';
   return '';
 }
 

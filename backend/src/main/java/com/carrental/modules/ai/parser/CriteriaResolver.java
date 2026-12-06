@@ -143,7 +143,28 @@ public final class CriteriaResolver {
         }
         return found.size() == 1 ? found.iterator().next() : null;
     }
-    private static final java.util.regex.Pattern COUPLE = java.util.regex.Pattern.compile(
+    /**
+     * RT-CHAT-MODEL-SEATS: a party or seat count above what one search may hold (10–60, "nhóm 12 người", "xe 16 chỗ"),
+     * read only to tell the customer how many cars it takes; it is never a search criterion. Null when there is none,
+     * several, or a smaller one.
+     */
+    public static Integer statedLargeGroup(String text) {
+        String words = StatedCriteria.words(text);
+        String t = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC).toLowerCase(java.util.Locale.ROOT);
+        var found = new java.util.LinkedHashSet<Integer>();
+        var people = LARGE_PEOPLE.matcher(words);
+        while (people.find()) found.add(Integer.parseInt(people.group(1)));
+        var seats = LARGE_SEATS.matcher(t);
+        while (seats.find()) if (!NO_SEATS_BEFORE.matcher(t.substring(0, seats.start())).find()) found.add(Integer.parseInt(seats.group(1)));
+        if (found.size() != 1) return null;
+        int n = found.iterator().next();
+        return n >= 10 && n <= 60 ? n : null;
+    }
+    private static final java.util.regex.Pattern LARGE_PEOPLE = java.util.regex.Pattern.compile(
+        "(?<![0-9])([0-9]{2})\\s*(?:nguoi|khach|thanh vien)\\b(?!\\s+(?:ban|khac|nua|lai|quen|than)\\b)");
+    private static final java.util.regex.Pattern LARGE_SEATS = java.util.regex.Pattern.compile(
+        "(?<![\\p{L}\\p{N}])([0-9]{2})\\s*chỗ(?![\\p{L}])(?!\\s+(?:đậu|đỗ|để|nghỉ))");
+    private static final java.util.regex.Pattern COUPLE =java.util.regex.Pattern.compile(
         "\\b(?:2|hai)\\s+vo chong\\b(?!(?:\\s+\\S+){0,3}?\\s+(?:va|voi|them|kem|con|be|chau|cung\\s+(?:bo|me|ong|ba|ban|con|be|chau|gia|anh|chi|em|[0-9]+|hai|bon))\\b)");
     private static final java.util.regex.Pattern ALONE = java.util.regex.Pattern.compile(
         "\\b(?:mot|1)\\s+minh\\b");
@@ -166,6 +187,17 @@ public final class CriteriaResolver {
         }
         var amount = ExplicitBudget.answeredAmount(text);
         return amount.isPresent() ? amount.getAsLong() : null;
+    }
+
+    /** Chat accepts a daily ceiling as well as an unqualified trip total. */
+    public static boolean chatDailyBudget(String text) {
+        return java.util.regex.Pattern.compile("(?iu)(?:mỗi|moi|một|mot|hàng|hang)\\s+(?:ngày|ngay)|/\\s*(?:ngày|ngay)")
+            .matcher(text).find();
+    }
+
+    public static Long chatBudget(String text) {
+        String amountText = text.replaceAll("(?iu)(?:mỗi|moi|một|mot|hàng|hang)\\s+(?:ngày|ngay)|/\\s*(?:ngày|ngay)", " ");
+        return statedBudget(amountText, true);
     }
 
     /** Full dates written in the text (YYYY-MM-DD or day/month/year), in order, as ISO strings. */
@@ -254,6 +286,12 @@ public final class CriteriaResolver {
         + "(?:\\s+(?:ngay|vao|hom|luc|dip)\\b(?:\\s+\\S+){0,4}?)?\\s+nua\\b"
         + "|\\b(?:khong|ko|chang|chua)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
         + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho|toi|minh|em|anh|chi))*$"
+        // RT-CHAT-STOP: "tạm dừng tìm xe nha, …" anywhere ("tạm đừng" is not said), and "dừng/ngừng tìm xe" followed by
+        // the customer's own reason, "…, mình phải xem lại ngày đã", "…, mình đã thuê chỗ khác". "Đừng tìm xe số sàn"
+        // and "đừng tìm xe, mình cần số tự động" still change a criterion.
+        + "|\\btam\\s+(?:dung|ngung)\\s+(?:viec\\s+)?tim\\b"
+        + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho))*"
+        + "\\s+" + PERSON + "\\s+(?:phai|se|da|xem lai|tu|tinh|chot|muon hoi|hoi)\\b"
         // N3: "không cần nữa, cảm ơn", "chưa cần tìm nữa đâu".
         + "|\\b(?:khong|ko|chang|chua)\\s+can(?:\\s+(?:tim|thue|xem))?\\s+nua\\b"
         + "|\\bkhoi\\s+tim\\b"
@@ -375,7 +413,19 @@ public final class CriteriaResolver {
      * ("đổ" stays out: folded it is also "do", as in "do xe hỏng nên cần thuê xe 7 chỗ".)
      */
     private static final java.util.regex.Pattern OTHER_PURPOSE = java.util.regex.Pattern.compile(
-        "\\b(?:ban|sua|rua|mua)\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "\\s+(?:buyt|bus|khach)\\b");
+        "\\b(?:ban|sua|rua|mua)\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "\\s+(?:buyt|bus|khach)\\b"
+        + "|" + "(?:" + "\\bgui\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "(?:\\s+(?:cua\\s+)?" + PERSON
+        + ")?\\s+rieng\\b|\\bbai\\s+(?:do|dau|gui)\\b|\\bcho\\s+(?:do|dau|gui)\\s+" + VEHICLE + "\\b" + ")");
+    /**
+     * RT-CHAT-PURPOSE: leaving or parking the customer's own car ("gửi ô tô riêng ở chi nhánh", "xe của mình riêng",
+     * "bãi đỗ", "chỗ gửi xe") is not a rental either (part of OTHER_PURPOSE above, kept in step with it).
+     */
+    private static final java.util.regex.Pattern PARKING_OWN_CAR = java.util.regex.Pattern.compile(
+        "\\bgui\\b(?:\\s+\\S+){0,2}?\\s+" + VEHICLE + "\\b|\\b" + VEHICLE + "(?:\\s+(?:cua\\s+)?" + PERSON
+        + ")?\\s+rieng\\b|\\bbai\\s+(?:do|dau|gui)\\b|\\bcho\\s+(?:do|dau|gui)\\s+" + VEHICLE + "\\b");
+
+    /** RT-CHAT-PURPOSE: the message is about leaving or parking the customer's own car, never a vehicle search. */
+    public static boolean aboutParkingOwnCar(String text) { return PARKING_OWN_CAR.matcher(StatedCriteria.words(text)).find(); }
 
     public static boolean wantsVehicle(String text) {
         String words = StatedCriteria.words(text);
@@ -403,6 +453,22 @@ public final class CriteriaResolver {
     /** N1: the message has words that may speak of a booking the customer made ("đơn", "mình đặt", "cọc của tôi", "đã … chưa"). */
     public static boolean mayMeanOwnBooking(String text) {
         return asksAboutOwnBooking(text) || BOOKING_WORDS.matcher(StatedCriteria.words(text)).find();
+    }
+
+    private static final java.util.regex.Pattern BOOKING_POLICY = java.util.regex.Pattern.compile(
+        "\\b(?:neu|quy dinh|chinh sach|dieu kien|mat phi|hoan tien|hoan coc|phi|co bi|co duoc)\\b"
+        + "|\\b(?:duoc|dc)\\s+(?:khong|ko|k)\\b");
+    private static final java.util.regex.Pattern BOOKING_FACT = java.util.regex.Pattern.compile(
+        "\\b(?:kiem tra|check|tra cuu|xem giup|xem ho|xem lai)\\b"
+        + "|\\b(?:duyet|xac nhan|hoan tat|thanh toan|hoan tien|hoan coc)\\s+(?:chua|roi|xong)\\b"
+        + "|\\b(?:trang thai|toi dau roi|sao roi|con bao lau)\\b"
+        + "|\\b(?:da|dang)\\s+(?:bi\\s+)?(?:tinh|thu|tru)\\s+(?:phi|tien|coc)\\b");
+
+    /** A booking policy question is not a request for its actual status, figures or an action on it. */
+    public static boolean asksBookingPolicy(String text) {
+        String words = StatedCriteria.words(text);
+        return mayMeanOwnBooking(text) && BOOKING_POLICY.matcher(words).find()
+            && !BOOKING_FACT.matcher(words).find() && !asksToActOnBehalf(text);
     }
 
     /**
@@ -532,6 +598,46 @@ public final class CriteriaResolver {
      * "hôm đó", so one day is never read as both the pickup and the return.
      */
     public static String withRelativeDates(String text, java.time.LocalDate today) {
+        return withRelativeDates(text, today, null);
+    }
+
+    /**
+     * TS1-CHATDAY (owner request 30/11/2026, "nhận 20/12 … trả vào ngày 22"): as above, then a bare day "ngày 22"
+     * (no month) is read in the month of the pickup day — the first full date of the message, else the pickup day
+     * already in the search — or in the next month when it is earlier than that day ("nhận 28/12, trả ngày 2" is
+     * 02/01). The pickup day itself and a day not on that calendar are left as written.
+     */
+    public static String withRelativeDates(String text, java.time.LocalDate today, String pickupDate) {
+        String dated = relativeDates(text, today);
+        if (dated == null) return null;
+        var full = fullDates(dated);
+        String anchor = !full.isEmpty() ? full.get(0) : pickupDate;
+        if (anchor == null) return dated;
+        try { return withBareDays(dated, java.time.LocalDate.parse(anchor)); }
+        catch (java.time.DateTimeException notADay) { return dated; } // a carried value is re-checked later, never trusted here
+    }
+
+    private static final java.util.regex.Pattern BARE_DAY = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}\\p{N}/])(ngày|ngay)\\s+([0-9]{1,2})(?![0-9]|\\s*(?:[/.-]\\s*[0-9]|tháng|thang|người|nguoi|chỗ|cho\\b|triệu|trieu|tr\\b|k\\b|nghìn|nghin|ngàn|ngan|đ|d\\b))");
+
+    static String withBareDays(String text, java.time.LocalDate anchor) {
+        var m = BARE_DAY.matcher(text);
+        var out = new StringBuilder();
+        while (m.find()) {
+            int day = Integer.parseInt(m.group(2));
+            java.time.LocalDate read = null;
+            try {
+                if (day > anchor.getDayOfMonth()) read = anchor.withDayOfMonth(day);
+                else if (day < anchor.getDayOfMonth()) read = anchor.plusMonths(1).withDayOfMonth(day);
+            } catch (java.time.DateTimeException notOnTheCalendar) { read = null; }
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                read == null ? m.group() : m.group(1) + " " + read.format(DAY_MONTH_YEAR)));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    private static String relativeDates(String text, java.time.LocalDate today) {
         if (text == null || today == null) return text;
         var m = RELATIVE_DAY.matcher(Normalizer.normalize(text, Normalizer.Form.NFC));
         var out = new StringBuilder();
@@ -544,7 +650,53 @@ public final class CriteriaResolver {
                 seen.add(day) ? part + day.format(DAY_MONTH_YEAR) : "hôm đó"));
         }
         m.appendTail(out);
+        return withYears(out.toString(), today);
+    }
+
+    /**
+     * TS1-CHATYEAR (owner request 30/11/2026): a day and month written without the year ("20/12", "ngày 5 tháng 1")
+     * is read as this year when that day is today or later, so the customer is not asked for the year of a coming
+     * day. A day of this year that has already passed is left as it is: the chat then asks the customer to confirm
+     * the same day next year ({@link #pastDayWithoutYear}). A day and month that is not on this year's calendar is
+     * also left as it is.
+     */
+    public static String withYears(String text, java.time.LocalDate today) {
+        if (text == null || today == null) return text;
+        String numeric = numericDates(text);
+        if (!DATE_WITHOUT_YEAR.matcher(numeric).find()) return text;
+        var m = DATE_WITHOUT_YEAR.matcher(numeric);
+        var out = new StringBuilder();
+        while (m.find()) {
+            var day = thisYear(m.group(), today);
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                day != null && !day.isBefore(today) ? day.format(DAY_MONTH_YEAR) : m.group()));
+        }
+        m.appendTail(out);
         return out.toString();
+    }
+
+    /**
+     * TS1-CHATYEAR: the first day and month without a year that, read as this year, has already passed; null if
+     * there is none. The chat asks whether the customer means that day next year instead of guessing.
+     */
+    public static java.time.LocalDate pastDayWithoutYear(String text, java.time.LocalDate today) {
+        if (text == null || today == null) return null;
+        var m = DATE_WITHOUT_YEAR.matcher(FULL_DATE.matcher(numericDates(text)).replaceAll(" "));
+        while (m.find()) {
+            var day = thisYear(m.group(), today);
+            if (day != null && day.isBefore(today)) return day;
+        }
+        return null;
+    }
+
+    private static final java.util.regex.Pattern DAY_AND_MONTH = java.util.regex.Pattern.compile("([0-9]{1,2})\\D+([0-9]{1,2})");
+
+    private static java.time.LocalDate thisYear(String dayAndMonth, java.time.LocalDate today) {
+        var m = DAY_AND_MONTH.matcher(dayAndMonth);
+        if (!m.find()) return null;
+        try {
+            return java.time.LocalDate.of(today.getYear(), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1)));
+        } catch (java.time.DateTimeException notOnTheCalendar) { return null; }
     }
 
     /** A full date that is not on the calendar, such as 31/02/2026 or "31 tháng 2 năm 2026". */

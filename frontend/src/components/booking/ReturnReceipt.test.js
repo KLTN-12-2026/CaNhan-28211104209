@@ -98,3 +98,10 @@ test('L5: after a handover with readings the policy return requires them and sen
   await click('Xem trước nhận trả');await click('Xác nhận đã nhận xe');
   const post=requests.find(r=>r.method==='post');assert.equal(post.body.fuelLevel,4);assert.equal(post.body.odometerKm,12210);assert.equal(post.body.expectedLateAmount,1950000);
 });
+
+test('v2 preview renders backend breakdown including rounded penalty without recalculation',async()=>{
+ await mount(c=>c.url.endsWith('/return-preview')?{version:3,assessment:{...assessment,lateDays:2,dailyPriceVnd:333333,lateRent:666666,latePenalty:66667,lateTotal:733333,amountVnd:733333}}:{});
+ await note();await click('Xem trước nhận trả');
+ assert.match(container.textContent,/Tiền thuê ngày trễ/);assert.match(container.textContent,/Phạt trả muộn 10%/);
+ assert.match(container.textContent,/666[.,]666/);assert.match(container.textContent,/66[.,]667/);assert.match(container.textContent,/733[.,]333/);
+});

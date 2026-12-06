@@ -37,7 +37,7 @@ function field(label){return [...container.querySelectorAll('label')].find(l=>l.
 async function change(label,value){await act(async()=>{const e=field(label);Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(e,value);e.dispatchEvent(new dom.window.Event('input',{bubbles:true}));e.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});}
 async function click(name){await act(async()=>button(name).click());}
 async function ready(){
-  for(const[label,value]of [['Mã tham chiếu giao dịch','REF-TEST'],['Số tiền thực nhận (VND)','90000'],['Thời điểm chuyển (giờ VN)','2026-10-25T10:30'],['Tài khoản nguồn (giả lập)','DEMO']])await change(label,value);
+  for(const[label,value]of [['Mã tham chiếu giao dịch','REF-TEST'],['Số tiền thực nhận (VND)','90000'],['Thời điểm chuyển (giờ VN)','2026-10-25T10:30'],['Tài khoản nguồn','DEMO']])await change(label,value);
   await act(async()=>container.querySelector('input[type="checkbox"]').click());await click('Xác minh và ghi nhận');
 }
 function error(status){const e=Error('fixture error');if(status)e.response={status,data:{message:`HTTP ${status}`}};return e;}
@@ -61,7 +61,7 @@ test('time button is opt-in, editable; validation and cancel do not POST',async(
 test('synchronous guard allows one POST, locks input and resets only after ledger/order readback',async()=>{
   const pending=deferred();let payload;
   await mount(c=>{if(c.method==='post'){payload=c.body;return pending.promise;}return c.url.endsWith('/deposit')?ledger(payload):{booking:{...booking,status:'PENDING',deposit:{missingAmount:90000}}};});
-  await ready();await act(async()=>{button('Xác nhận ghi nhận DEMO').click();button('Xác nhận ghi nhận DEMO')?.click();});
+  await ready();await act(async()=>{button('Xác nhận ghi nhận khoản cọc').click();button('Xác nhận ghi nhận khoản cọc')?.click();});
   assert.equal(requests.filter(r=>r.method==='post').length,1);assert.equal(field('Mã tham chiếu giao dịch').matches(':disabled'),true);assert.match(container.textContent,/Đang ghi nhận/);
   assert.equal(payload.transferTime,'2026-10-25T03:30:00.000Z');
   await act(async()=>pending.resolve({}));assert.equal(refreshes,1);assert.equal(field('Mã tham chiếu giao dịch').value,'');assert.match(container.textContent,/kiểm tra tình trạng đối soát/);
@@ -69,7 +69,7 @@ test('synchronous guard allows one POST, locks input and resets only after ledge
 test('success with failed readback says recorded, never offers retry POST',async()=>{
   let payload,failed=true;
   await mount(c=>{if(c.method==='post'){payload=c.body;return {};}if(failed)throw error();return c.url.endsWith('/deposit')?ledger(payload):{booking:{...booking,status:'CONFIRMED'}};});
-  await ready();await click('Xác nhận ghi nhận DEMO');
+  await ready();await click('Xác nhận ghi nhận khoản cọc');
   assert.match(container.textContent,/máy chủ chấp nhận.*chưa tải được trạng thái khoản nhận mới/);
   assert.doesNotMatch(container.textContent,/Chưa thấy giao dịch|Chưa tìm thấy bản ghi/);
   assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
@@ -78,37 +78,37 @@ test('success with failed readback says recorded, never offers retry POST',async
 });
 test('timeout after server store correlates existing receipt without retry',async()=>{
   let payload;await mount(c=>{if(c.method==='post'){payload=c.body;throw error();}return c.url.endsWith('/deposit')?ledger(payload):{booking:{...booking,status:'PENDING',deposit:{missingAmount:90000}}};});
-  await ready();await click('Xác nhận ghi nhận DEMO');assert.equal(refreshes,1);assert.equal(requests.filter(r=>r.method==='post').length,1);assert.match(container.textContent,/Đã ghi nhận khoản DEMO/);
+  await ready();await click('Xác nhận ghi nhận khoản cọc');assert.equal(refreshes,1);assert.equal(requests.filter(r=>r.method==='post').length,1);assert.match(container.textContent,/Đã ghi nhận khoản chuyển/);
 });
 test('timeout before store freezes payload/key; explicit retry uses exact old operation',async()=>{
   let payload,stored=false;await mount(c=>{if(c.method==='post'){if(!payload){payload=c.body;throw error();}assert.deepEqual(c.body,payload);stored=true;return {};}return c.url.endsWith('/deposit')?(stored?ledger(payload):{payments:[]}):{booking:{...booking,status:'PENDING',deposit:{missingAmount:90000}}};});
-  await ready();await click('Xác nhận ghi nhận DEMO');assert.match(container.textContent,/Ưu tiên tiếp tục kiểm tra kết quả/);assert.equal(field('Mã tham chiếu giao dịch').matches(':disabled'),true);
+  await ready();await click('Xác nhận ghi nhận khoản cọc');assert.match(container.textContent,/Ưu tiên tiếp tục kiểm tra kết quả/);assert.equal(field('Mã tham chiếu giao dịch').matches(':disabled'),true);
   assert.equal(requests.filter(r=>r.method==='post').length,1);await click('Thử lại đúng yêu cầu cũ');assert.equal(requests.filter(r=>r.method==='post').length,2);assert.equal(refreshes,1);
 });
 for(const status of [400,403,409])test(`HTTP ${status} is not silently retried or treated as money`,async()=>{
   await mount(c=>{if(c.method==='post')throw error(status);return c.url.endsWith('/deposit')?{payments:[]}:{booking:{...booking,status:'PENDING',deposit:{missingAmount:180000}}};});
-  await ready();await click('Xác nhận ghi nhận DEMO');assert.equal(requests.filter(r=>r.method==='post').length,1);assert.equal(refreshes,0);assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
+  await ready();await click('Xác nhận ghi nhận khoản cọc');assert.equal(requests.filter(r=>r.method==='post').length,1);assert.equal(refreshes,0);assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
   assert.equal(field('Mã tham chiếu giao dịch').matches(':disabled'),status!==400);
 });
 test('same reference with conflicting payload is blocked, not mistaken for this receipt',async()=>{
   let payload;await mount(c=>{if(c.method==='post'){payload=c.body;throw error();}return c.url.endsWith('/deposit')?{payments:[{...ledger(payload).payments[0],amount:1}]}:{booking};});
-  await ready();await click('Xác nhận ghi nhận DEMO');assert.match(container.textContent,/dữ liệu không khớp/);assert.equal(refreshes,0);assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
+  await ready();await click('Xác nhận ghi nhận khoản cọc');assert.match(container.textContent,/dữ liệu không khớp/);assert.equal(refreshes,0);assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
 });
 test('unmount during POST suppresses all late readback and callbacks',async()=>{
-  const pending=deferred();await mount(c=>c.method==='post'?pending.promise:{});await ready();await click('Xác nhận ghi nhận DEMO');
+  const pending=deferred();await mount(c=>c.method==='post'?pending.promise:{});await ready();await click('Xác nhận ghi nhận khoản cọc');
   await act(async()=>root.unmount());root=null;await act(async()=>pending.resolve({}));assert.equal(refreshes,0);assert.equal(requests.length,1);
 });
 
 test('matched receipt with failed booking readback stays locked until GET recovers',async()=>{
   let payload,failed=true;
   await mount(c=>{if(c.method==='post'){payload=c.body;return {};}if(c.url.endsWith('/deposit'))return ledger(payload);if(failed)throw error();return {booking:{...booking,status:'CONFIRMED'}};});
-  await ready();await click('Xác nhận ghi nhận DEMO');assert.match(container.textContent,/Đã tìm thấy khoản DEMO.*chưa tải lại được đơn/);assert.equal(refreshes,0);assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
+  await ready();await click('Xác nhận ghi nhận khoản cọc');assert.match(container.textContent,/Đã tìm thấy khoản chuyển.*chưa tải lại được đơn/);assert.equal(refreshes,0);assert.equal(button('Thử lại đúng yêu cầu cũ'),undefined);
   failed=false;await click('Kiểm tra kết quả ghi nhận');assert.equal(refreshes,1);assert.equal(requests.filter(r=>r.method==='post').length,1);
 });
 test('changing booking key prevents old POST from updating the new form',async()=>{
-  const pending=deferred();await mount(c=>c.method==='post'?pending.promise:{});await ready();await click('Xác nhận ghi nhận DEMO');
+  const pending=deferred();await mount(c=>c.method==='post'?pending.promise:{});await ready();await click('Xác nhận ghi nhận khoản cọc');
   await act(async()=>root.render(createElement(Form,{key:'new-booking',booking:{...booking,id:'new-booking'},onRefresh:()=>{refreshes++;}})));
-  await act(async()=>pending.resolve({}));assert.equal(refreshes,0);assert.equal(requests.length,1);assert.equal(field('Mã tham chiếu giao dịch').value,'');assert.doesNotMatch(container.textContent,/Đã ghi nhận khoản DEMO/);
+  await act(async()=>pending.resolve({}));assert.equal(refreshes,0);assert.equal(requests.length,1);assert.equal(field('Mã tham chiếu giao dịch').value,'');assert.doesNotMatch(container.textContent,/Đã ghi nhận khoản chuyển/);
 });
 
 test('late ledger readback after switching bookings cannot update the new form',async()=>{
@@ -118,14 +118,14 @@ test('late ledger readback after switching bookings cannot update the new form',
     if(c.url.endsWith('/deposit'))return pendingLedger.promise.then(data=>({config:c,data,status:200,statusText:'OK',headers:{}}));
     return {booking:{...booking,status:'PENDING',deposit:{missingAmount:90000}}};
   });
-  await ready();await click('Xác nhận ghi nhận DEMO');
+  await ready();await click('Xác nhận ghi nhận khoản cọc');
   assert.equal(requests.filter(r=>r.method==='post').length,1);
   assert.equal(requests.filter(r=>r.method==='get').length,2);
   await act(async()=>root.render(createElement(Form,{key:'next-booking',booking:{...booking,id:'next-booking'},onRefresh:()=>{refreshes++;}})));
   await act(async()=>pendingLedger.resolve(ledger(payload)));
   assert.equal(refreshes,0);
   assert.equal(requests.filter(r=>r.method==='post').length,1);
-  assert.doesNotMatch(container.textContent,/Đã ghi nhận khoản DEMO/);
+  assert.doesNotMatch(container.textContent,/Đã ghi nhận khoản chuyển/);
   assert.equal(field('Mã tham chiếu giao dịch').value,'');
 });
 
@@ -141,7 +141,7 @@ for (const [status, stage, missing] of [
     if (c.method === 'post') { payload=c.body; return {}; }
     return c.url.endsWith('/deposit') ? ledger(payload) : {booking:{...booking,status,deposit:{missingAmount:missing},qrReconciliation:{stage,processingIssue:'RETRY_REQUIRED'}}};
   });
-  await ready(); await click('Xác nhận ghi nhận DEMO');
+  await ready(); await click('Xác nhận ghi nhận khoản cọc');
   assert.equal(requests.filter(r=>r.method==='post').length,1);
   assert.doesNotMatch(container.textContent,/còn thiếu|Cần chuyển thêm/i);
   if(status==='CONFIRMED') assert.match(container.textContent,/Đơn đã xác nhận/);
@@ -155,7 +155,7 @@ test('G5-F01 late receipt form shows the refund warning in form and review, and 
   assert.match(container.querySelector('[aria-label="Cảnh báo đơn hết hạn"]').textContent,/không xác nhận đơn, không giành lại lịch và được đưa vào hoàn/);
   await ready();
   assert.match(container.querySelector('[role="dialog"]').textContent,/Đơn đã hết hạn giữ chỗ\..*được đưa vào hoàn theo chính sách/);
-  await click('Xác nhận ghi nhận DEMO');
+  await click('Xác nhận ghi nhận khoản cọc');
   const posts=requests.filter(r=>r.method==='post');
   assert.equal(posts.length,1);
   assert.deepEqual(Object.keys(posts[0].body).sort(),['amountVnd','expectedVersion','idempotencyKey','sourceAccount','transactionRef','transferNote','transferTime','verified']);
@@ -171,7 +171,7 @@ test('D3 closed-booking receipt form shows the transfer-time policy in form and 
   assert.ok(!container.querySelector('[aria-label="Cảnh báo đơn hết hạn"]'));
   await ready();
   assert.match(container.querySelector('[role="dialog"]').textContent,/Khoản chuyển trước thời điểm hủy\/từ chối được xử lý theo chính sách hủy/);
-  await click('Xác nhận ghi nhận DEMO');
+  await click('Xác nhận ghi nhận khoản cọc');
   const posts=requests.filter(r=>r.method==='post');assert.equal(posts.length,1);
   assert.deepEqual(Object.keys(posts[0].body).sort(),['amountVnd','expectedVersion','idempotencyKey','sourceAccount','transactionRef','transferNote','transferTime','verified']);
 });

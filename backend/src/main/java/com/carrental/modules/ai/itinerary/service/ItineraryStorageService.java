@@ -66,6 +66,10 @@ public class ItineraryStorageService {
         if (request == null || request.title() == null || request.title().isBlank()) {
             throw DomainException.bad("Tiêu đề hành trình không được để trống.");
         }
+        if (request.startBranchId() != null || request.returnToBranch()
+                || (request.fingerprint() != null && request.fingerprint().startsWith("preview-branch:"))) {
+            throw DomainException.bad("Hành trình xuất phát từ chi nhánh hiện chỉ xem trước, chưa lưu được.");
+        }
         String title = request.title().strip();
         if (title.length() > 200) {
             throw DomainException.bad("Tiêu đề hành trình không được vượt quá 200 ký tự.");

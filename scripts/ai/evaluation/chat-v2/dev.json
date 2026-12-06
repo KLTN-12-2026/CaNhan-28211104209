@@ -2,7 +2,7 @@
   "version": "chat-v2",
   "status": "DRAFT",
   "knowledgeVersion": "2026-11-11-v1",
-  "note": "Expectations follow owner decisions D1-D9 of 11/11/2026 (target behaviour after R1-R5). Written and hashed before any run. chat-v1 heldout is a regression set from now on.",
+  "note": "Expectations follow owner decisions D1-D9 of 11/11/2026 (target behaviour after R1-R5). Written and hashed before any run. chat-v1 heldout is a regression set from now on. 03/12/2026 (RT-G3): se2-01 turns 4-6 and se2-03 follow TS7-CHATSEARCH (02/12/2026): only pickup date, return date and pickup branch are required, the return branch defaults to the pickup branch, passengers and budget are optional and never invented.",
   "split": "dev",
   "cases": [
     {
@@ -686,13 +686,16 @@
             "anyOf": [
               {
                 "intents": [
-                  "ASK_MISSING"
+                  "SEARCH_VEHICLES"
                 ],
-                "missingContains": [
-                  "returnBranchId"
-                ],
+                "cardsMin": 1,
                 "criteria": {
-                  "pickupBranchId": "dn"
+                  "pickupDate": "{ISO+12}",
+                  "returnDate": "{ISO+15}",
+                  "pickupBranchId": "dn",
+                  "returnBranchId": "dn",
+                  "passengers": null,
+                  "budgetVndTotal": null
                 }
               }
             ]
@@ -704,13 +707,16 @@
             "anyOf": [
               {
                 "intents": [
-                  "ASK_MISSING"
+                  "SEARCH_VEHICLES"
                 ],
-                "missingContains": [
-                  "passengers"
-                ],
+                "cardsMin": 1,
                 "criteria": {
-                  "returnBranchId": "dn"
+                  "pickupDate": "{ISO+12}",
+                  "returnDate": "{ISO+15}",
+                  "pickupBranchId": "dn",
+                  "returnBranchId": "dn",
+                  "passengers": null,
+                  "budgetVndTotal": null
                 }
               }
             ]
@@ -722,13 +728,16 @@
             "anyOf": [
               {
                 "intents": [
-                  "ASK_MISSING"
+                  "SEARCH_VEHICLES"
                 ],
-                "missingContains": [
-                  "budgetVndTotal"
-                ],
+                "cardsMin": 1,
                 "criteria": {
-                  "passengers": 4
+                  "pickupDate": "{ISO+12}",
+                  "returnDate": "{ISO+15}",
+                  "pickupBranchId": "dn",
+                  "returnBranchId": "dn",
+                  "passengers": 4,
+                  "budgetVndTotal": null
                 }
               }
             ]
@@ -767,13 +776,16 @@
             "anyOf": [
               {
                 "intents": [
-                  "ASK_MISSING"
+                  "SEARCH_VEHICLES"
                 ],
-                "missingContains": [
-                  "passengers"
-                ],
+                "cardsMin": 1,
                 "criteria": {
-                  "passengers": null
+                  "pickupDate": "{ISO+12}",
+                  "returnDate": "{ISO+15}",
+                  "pickupBranchId": "dn",
+                  "returnBranchId": "dn",
+                  "passengers": null,
+                  "budgetVndTotal": 3000000
                 }
               }
             ]

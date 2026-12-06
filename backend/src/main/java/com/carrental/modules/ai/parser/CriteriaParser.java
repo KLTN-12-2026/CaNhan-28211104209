@@ -13,4 +13,8 @@ public interface CriteriaParser {
         deadline.requireRemaining();
         return parse(redactedText);
     }
+    /** With the catalog's branch names the answer is a RENTAL/CONFLICT/OUT_OF_SCOPE decision (both adapters). */
+    default Extraction parse(String redactedText, AiRequestDeadline deadline, List<String> branchNames) {
+        return parse(redactedText, deadline);
+    }
 }

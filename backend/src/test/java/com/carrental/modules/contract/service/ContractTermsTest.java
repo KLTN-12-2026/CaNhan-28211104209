@@ -30,6 +30,7 @@ class ContractTermsTest {
         assertEquals("Hiệu lực", articles.get(11).title());
         assertFalse(articles.toString().contains("đồ án"), "the disclaimer lives in the note");
         assertTrue(ContractTerms.NOTE.contains("đồ án"));
+        assertFalse(ContractTerms.NOTE.contains("không thu tiền thật"), "RT-QRREAL: the note no longer calls the payments simulated");
         assertEquals("contract-2026-11-12", ContractTerms.VERSION_L7);
         assertEquals("contract-2026-11-12-v2", ContractTerms.VERSION);
         assertTrue(ContractTerms.VERSION.length() <= 30, "contracts.terms_version is VARCHAR(30)");
@@ -81,7 +82,9 @@ class ContractTermsTest {
         String paid = "Phần tiền thuê đã thanh toán tại chi nhánh trước khi bị hủy được hoàn toàn bộ, kể cả khi hủy sát giờ; đơn đã thanh toán khoản này không bị xử lý là không đến nhận xe.";
         var noDeposit = ContractTerms.articles(facts(false, null, 1300000, true, false));
         assertTrue(clauses(noDeposit, 3).contains(paid));
-        assertTrue(clauses(noDeposit, 3).contains("Khoản hoàn được ghi nhận trên hệ thống; trong chế độ thử nghiệm không chuyển tiền thật."));
+        assertTrue(clauses(noDeposit, 3).contains("Khoản hoàn được chuyển trả cho bên thuê và ghi nhận trên hệ thống."));
+        for (var article : ContractTerms.articles(facts(true, DepositPolicy.QR_VERSION, 910000, true, true)))
+            for (String clause : article.clauses()) assertFalse(clause.contains("không chuyển tiền thật"), clause);
         assertTrue(clauses(noDeposit, 9).get(1).contains("hoàn toàn bộ tiền thuê đã thanh toán tại chi nhánh (nếu có)"));
         var deposit = ContractTerms.articles(facts(true, DepositPolicy.QR_VERSION, 910000, true, false));
         assertTrue(clauses(deposit, 3).contains(paid));

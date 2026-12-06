@@ -7,6 +7,18 @@ import org.junit.jupiter.api.Test;
 
 /** R3: deterministic readers the chat uses instead of trusting model-filled criteria (REVIEW #6, #7, #8). */
 class ChatReadersTest {
+    @Test void chatBudgetAcceptsExplicitDailyCeilingsButNotAlternativesOrUncertainty() {
+        assertEquals(3_000_000L, CriteriaResolver.chatBudget("tôi có 3 triệu, gợi ý xe"));
+        assertFalse(CriteriaResolver.chatDailyBudget("tôi có 3 triệu, gợi ý xe"));
+        for (String unit : List.of("mỗi ngày", "/ngày", "một ngày")) {
+            assertEquals(1_000_000L, CriteriaResolver.chatBudget("1 triệu " + unit));
+            assertTrue(CriteriaResolver.chatDailyBudget("1 triệu " + unit));
+        }
+        for (String undecided : List.of("1 hoặc 3 triệu mỗi ngày", "1 triệu hay 3 triệu mỗi ngày",
+                "chưa chốt ngân sách", "không có 3 triệu", "9007199254740992 đồng"))
+            assertNull(CriteriaResolver.chatBudget(undecided), undecided);
+    }
+
     @Test
     void partySizeNeedsTheTextToStateIt() {
         assertEquals(4, CriteriaResolver.statedPassengers("Tìm xe cho 4 người", false));

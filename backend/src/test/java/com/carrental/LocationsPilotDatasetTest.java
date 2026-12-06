@@ -139,15 +139,16 @@ class LocationsPilotDatasetTest {
             }
         }
 
-        assertEquals(2, verifiedHoursCount, "Only source-backed weekly schedules should be retained");
-        assertEquals(6, unknownCount, "Unverified schedules must remain UNKNOWN");
+        assertEquals(3, verifiedHoursCount, "Only source-backed weekly schedules should be retained");
+        assertEquals(5, unknownCount, "Unverified schedules must remain UNKNOWN");
         assertEquals(1, durationCount, "Only the sourced Cham Museum estimate should remain");
         assertEquals(4, sourcedAddressCount);
         assertEquals(4, unknownAddressCount);
-        assertEquals(1, activeCount);
-        assertEquals(7, inactiveCount);
-        assertEquals(Set.of("Bảo tàng Mỹ thuật Đà Nẵng"), activeNames);
-        assertTrue(root.path("catalogNote").asText().contains("Seven locations are INACTIVE."));
+        assertEquals(2, activeCount);
+        assertEquals(6, inactiveCount);
+        // P3-APPLY (04/12/2026, owner): the Cham Sculpture Museum is ACTIVE with its official daily hours.
+        assertEquals(Set.of("Bảo tàng Mỹ thuật Đà Nẵng", "Bảo tàng Điêu khắc Chăm Đà Nẵng"), activeNames);
+        assertTrue(root.path("catalogNote").asText().contains("Six locations are INACTIVE."));
     }
 
     @Test

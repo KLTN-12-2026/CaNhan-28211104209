@@ -224,6 +224,23 @@ class ChatRulesFt1Test {
         assertEquals(refusal("K-G02"), ask("Hủy đơn giúp mình, vợ mình lái thay rồi", null).reply());
     }
 
+    /** RT-CHAT-STOP: "tạm dừng tìm" anywhere, and "dừng/ngừng tìm" followed by the customer's own reason. */
+    @Test
+    void pausingOrStoppingWithAReasonStopsTheSearch() throws Exception {
+        for (String stop : List.of("Tạm dừng tìm xe nha, mình phải xem lại ngày đã",
+                "tạm ngừng tìm kiếm giúp mình", "Ngừng tìm xe nhé, mình sẽ tự đặt trên web",
+                "Dừng tìm xe đi mình đã thuê chỗ khác rồi", "Mình tạm dừng tìm xe, để hỏi gia đình đã"))
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+        for (String change : List.of("Đừng tìm xe số sàn", "Đừng tìm xe số sàn, mình cần số tự động",
+                "đừng tìm xe 7 chỗ nhé mình đi 4 người", "Đừng tìm xe, mình cần xe 4 chỗ", "ngừng tìm xe khác giúp mình",
+                "Không dừng tìm, tìm tiếp giúp mình xe 7 chỗ"))
+            assertFalse(CriteriaResolver.stopsSearch(change), change);
+        var a = ask("Tạm dừng tìm xe nha, mình phải xem lại ngày đã",
+            new ChatVehicleSearch.Session("2027-01-10", "2027-01-12", "dn", "dn", 4, null, null, null));
+        assertEquals(ChatVehicleSearch.STOPPED, a.criteria());
+        assertTrue(a.guards().contains(ChatService.Guard.SEARCH_STOPPED));
+    }
+
     @Test
     void boTimStopsTheSearch() throws Exception {
         assertTrue(CriteriaResolver.stopsSearch("Có xe rồi, bỏ tìm giúp mình nhé"));

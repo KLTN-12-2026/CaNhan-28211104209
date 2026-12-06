@@ -1,7 +1,19 @@
 {
-  "version": "2026-11-19-v5",
-  "approvedOn": "2026-11-11",
+  "version": "2026-12-04-v8",
+  "approvedOn": "2026-12-04",
   "answersUnchangedSince": "2026-11-11-v1",
+  "answerChanges": [
+    {
+      "version": "2026-12-03-v6",
+      "entries": ["K-B07", "K-E02", "K-H06"],
+      "reason": "Chủ dự án 03/12/2026: cọc chuyển khoản QR là kênh thật; bỏ \"thử nghiệm, không thu tiền thật\". Số liệu và quy tắc không đổi."
+    },
+    {
+      "version": "2026-12-04-v8",
+      "entries": ["K-A02"],
+      "reason": "Chủ dự án 04/12/2026: hạn mức hỏi trợ lý tăng từ 6 lên 10 câu mỗi ngày cho mỗi tài khoản."
+    }
+  ],
   "hotline": {
     "number": "10008888",
     "sample": true
@@ -42,7 +54,7 @@
         "Trợ lý trả lời tối đa mấy câu mỗi ngày?",
         "Mỗi ngày được hỏi trợ lý mấy lần?"
       ],
-      "answer": "Mỗi tài khoản có 6 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ). Hết lượt, bạn vẫn tìm xe bằng trang Tìm xe hoặc gọi hotline mẫu 10008888 (số minh họa trong bản demo).",
+      "answer": "Mỗi tài khoản có 10 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ). Hết lượt, bạn vẫn tìm xe bằng trang Tìm xe hoặc gọi hotline mẫu 10008888 (số minh họa trong bản demo).",
       "sources": [
         "docs/modules/ai-assistant.md (Hạn mức câu hỏi AI mỗi ngày)"
       ]
@@ -195,7 +207,7 @@
       "group": "B",
       "kind": "ANSWER",
       "status": "APPROVED",
-      "experimental": true,
+      "experimental": false,
       "questions": [
         "Có phải đặt cọc không?",
         "Tiền cọc là bao nhiêu?",
@@ -203,7 +215,7 @@
         "Có cần chuyển tiền giữ chỗ khi đặt xe không?",
         "Tiền giữ chỗ phải trả trước bao nhiêu?"
       ],
-      "answer": "KDrive đang thử nghiệm cọc giữ chỗ (không thu tiền thật). Khi chế độ này được bật cho đơn của bạn: cọc bằng 30% tiền thuê (làm tròn lên đồng, không tính phí tuyến) và được tính vào tiền thuê, không phải tiền đảm bảo thiệt hại. Sau khi nhân viên chi nhánh nhận duyệt hồ sơ GPLX, bạn có tối đa 30 phút để chuyển khoản theo mã QR thử nghiệm (không vượt quá thời hạn giữ lịch của đơn). Nhân viên đối chiếu khoản chuyển; khi đủ cọc, đơn được xác nhận và hợp đồng được phát hành. Bấm \"đã chuyển\" chưa có nghĩa là tiền đã được ghi nhận.",
+      "answer": "KDrive dùng cọc giữ chỗ cho đơn có yêu cầu cọc: cọc bằng 30% tiền thuê (làm tròn lên đồng, không tính phí tuyến) và được tính vào tiền thuê, không phải tiền đảm bảo thiệt hại. Sau khi nhân viên chi nhánh nhận duyệt hồ sơ GPLX, bạn có tối đa 30 phút để chuyển khoản theo mã QR của đơn (không vượt quá thời hạn giữ lịch của đơn). Nhân viên đối chiếu khoản chuyển; khi đủ cọc, đơn được xác nhận và hợp đồng được phát hành. Bấm \"đã chuyển\" chưa có nghĩa là tiền đã được ghi nhận.",
       "sources": [
         "booking-deposit.md (Quy tắc, QR DEMO thủ công)"
       ]
@@ -403,7 +415,7 @@
       "group": "E",
       "kind": "ANSWER",
       "status": "APPROVED",
-      "experimental": true,
+      "experimental": false,
       "questions": [
         "Hủy đơn có được hoàn tiền không?",
         "Hủy đơn có được trả lại tiền cọc không?",
@@ -412,7 +424,7 @@
         "Hủy chuyến thì tiền giữ chỗ bao lâu được trả lại?",
         "Hủy rồi thì tiền cọc được hoàn về như thế nào?"
       ],
-      "answer": "Trong chế độ cọc thử nghiệm (không thu tiền thật): chưa có khoản nào được ghi nhận thì không có gì để hoàn; bạn hủy trước mốc nhận ít nhất 24 giờ hoặc KDrive từ chối/không cung cấp được xe → hoàn toàn bộ; hủy sát giờ hoặc không đến nhận xe → quản trị viên quyết định mức hoàn từ 0–100% và ghi lý do; tiền đến muộn, đơn không xác nhận được hoặc chuyển thừa → hoàn toàn bộ phần không áp dụng. Yêu cầu hoàn đã được duyệt hay đang xử lý chưa có nghĩa là đã hoàn xong.",
+      "answer": "Với đơn có cọc giữ chỗ: chưa có khoản nào được ghi nhận thì không có gì để hoàn; bạn hủy trước mốc nhận ít nhất 24 giờ hoặc KDrive từ chối/không cung cấp được xe → hoàn toàn bộ; hủy sát giờ hoặc không đến nhận xe → quản trị viên quyết định mức hoàn từ 0–100% và ghi lý do; tiền đến muộn, đơn không xác nhận được hoặc chuyển thừa → hoàn toàn bộ phần không áp dụng. Yêu cầu hoàn đã được duyệt hay đang xử lý chưa có nghĩa là đã hoàn xong.",
       "sources": [
         "booking-deposit.md (Hủy và hoàn)"
       ]
@@ -473,6 +485,26 @@
       "sources": [
         "use-cases.md §12",
         "decisions.md"
+      ]
+    },
+    {
+      "id": "K-F04",
+      "group": "F",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Trong quá trình di chuyển nếu xe xảy ra trục trặc thì ai sẽ chịu trách nhiệm?",
+        "Xe tự hỏng khi đang đi thì ai chịu?",
+        "Xe bị lỗi kỹ thuật giữa đường thì tôi có phải trả tiền sửa không?",
+        "Xe chết máy dọc đường thì ai chịu chi phí?",
+        "Xe trục trặc không phải do tôi thì sao?"
+      ],
+      "answer": "Theo hợp đồng, nếu xe gặp sự cố kỹ thuật không do lỗi của bạn, KDrive có trách nhiệm hỗ trợ bạn. Bạn báo ngay cho chi nhánh hoặc qua hệ thống và không tự ý sửa xe. Bạn chỉ chịu phần thiệt hại do lỗi của mình mà bảo hiểm hoặc bên khác không chi trả; nhân viên thẩm định, hệ thống không tự trừ tiền của bạn. Cách hỗ trợ cụ thể (cứu hộ, đổi xe, hoàn tiền) vui lòng hỏi chi nhánh hoặc hotline mẫu 10008888.",
+      "sources": [
+        "Hợp đồng mẫu (ContractTerms): mục \"Sự cố, thiệt hại và bảo hiểm\" và nghĩa vụ Bên cho thuê hỗ trợ khi xe gặp sự cố kỹ thuật không do lỗi của Bên thuê",
+        "use-cases.md §12",
+        "chủ dự án duyệt 04/12/2026"
       ]
     },
     {
@@ -620,7 +652,7 @@
         "Có phải để lại xe máy hay giấy tờ không?",
         "Thuê xe có cần thế chấp không?"
       ],
-      "answer": "Không cần thế chấp tài sản hay để lại giấy tờ; KDrive dùng cọc giữ chỗ (đang thử nghiệm, xem K-B07).",
+      "answer": "Không cần thế chấp tài sản hay để lại giấy tờ; KDrive dùng cọc giữ chỗ (xem K-B07).",
       "sources": [
         "chính sách chủ dự án chốt 11/11/2026"
       ]

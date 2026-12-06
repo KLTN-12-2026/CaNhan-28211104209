@@ -12,7 +12,12 @@ export function ReturnAssessmentSummary({ assessment, preview = false, settlemen
     <p>{({ EARLY: 'Trả sớm', ON_TIME: 'Trả đúng ngày', LATE: 'Trả muộn' })[assessment.timing]}</p>
     <p>Ngày trả đăng ký: {dateOnly(assessment.bookedReturnDate)} · Ngày {preview ? 'ghi nhận dự kiến' : 'trả thực tế'}: {dateOnly(assessment.actualReturnDate)}</p>
     {!preview && <p>Ghi nhận lúc {dateTime(assessment.actualReturnedAt)}</p>}
-    <p>Vượt hạn: {assessment.lateDays} ngày × {money(assessment.dailyPriceVnd)} = <strong>{money(assessment.amountVnd)}</strong></p>
+    {assessment.lateTotal != null ? <>
+      <p>Vượt hạn: {assessment.lateDays} ngày · Giá ngày đã lưu: {money(assessment.dailyPriceVnd)}</p>
+      <p>Tiền thuê ngày trễ: {money(assessment.lateRent)}</p>
+      <p>Phạt trả muộn 10%: {money(assessment.latePenalty)}</p>
+      <p>Tổng trả muộn: <strong>{money(assessment.lateTotal)}</strong></p>
+    </> : <p>Vượt hạn: {assessment.lateDays} ngày × {money(assessment.dailyPriceVnd)} = <strong>{money(assessment.amountVnd)}</strong></p>}
     <p>{settlement && assessment.amountVnd > 0 ? settlement.outstandingAmount === 0 ? 'Khoản vượt hạn đã xử lý đủ. Xem chi tiết thu và miễn/giảm bên dưới.' : 'Chưa xử lý đủ khoản vượt hạn — chưa thể hoàn tất đơn. Xem số đã thu, miễn/giảm và còn phải thu bên dưới.' : assessment.collectionStatus === 'UNPAID' ? 'Chưa thu — chưa thể hoàn tất đơn. Khoản này không tự trừ cọc hoặc được coi là đã thanh toán.' : 'Không phát sinh khoản vượt hạn. Trả sớm không tự giảm tiền thuê hoặc hoàn cọc.'}</p>
   </section>;
 }

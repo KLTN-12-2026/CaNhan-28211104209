@@ -1,6 +1,7 @@
 package com.carrental.modules.ai.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
@@ -100,26 +101,101 @@ class ChatWrittenDateTest {
     }
 
     @Test
-    void aDateWithoutYearIsExplainedAndTheSearchGoesOn() {
+    void aPassedDayWithoutYearAsksToConfirmNextYearAndTheSearchGoesOn() {
+        // TS1-CHATYEAR: on 20/11/2026 "11 tháng 10" of this year has passed; the chat proposes 11/10/2027, never guesses it.
         var a = service.answer(renter, "ngày 11 tháng 10", List.of(), asked("pickupDate"), deadline());
         assertEquals("ASK_MISSING", a.intent());
-        assertEquals("Ngày bạn ghi chưa có năm. " + ChatVehicleSearch.question("pickupDate", active), a.reply());
+        assertEquals("Ngày 11/10 năm nay đã qua. Bạn muốn ngày 11/10/2027 phải không? Nếu đúng, bạn ghi đủ ngày/tháng/năm, ví dụ 11/10/2027. "
+            + ChatVehicleSearch.question(List.of("pickupDate", "returnDate", "pickupBranchId"), active), a.reply());
         assertNull(a.criteria().pickupDate());
         assertEquals("pickupDate", a.criteria().askedField());
         assertEquals(List.of(ChatService.Guard.ANSWERED_WITHOUT_MODEL), a.guards());
         assertEquals(6, quota.status(renter).remaining());
 
-        var r = service.answer(renter, "trả 28/11", List.of(),
+        var confirmed = service.answer(renter, "đúng, ngày 11/10/2027", List.of(), asked("pickupDate"), deadline());
+        assertEquals("2027-10-11", confirmed.criteria().pickupDate());
+        assertEquals("returnDate", confirmed.criteria().askedField());
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
+    }
+
+    @Test
+    void aComingDayWithoutYearIsThisYearWithoutAsking() {
+        // TS1-CHATYEAR (website 30/11/2026: "đúng vậy là ngày 20/12" was asked for its year again).
+        var a = service.answer(renter, "trả 28/11", List.of(),
             new ChatVehicleSearch.Session("2026-11-25", null, null, null, null, null, null, "returnDate"), deadline());
-        assertEquals("Ngày bạn ghi chưa có năm. " + ChatVehicleSearch.question("returnDate", active), r.reply());
-        assertEquals("2026-11-25", r.criteria().pickupDate(), "the pickup day already given is kept");
-        verifyNoInteractions(recommendations);
+        assertEquals("2026-11-25", a.criteria().pickupDate(), "the pickup day already given is kept");
+        assertEquals("2026-11-28", a.criteria().returnDate());
+        assertEquals("pickupBranchId", a.criteria().askedField());
+        assertFalse(a.reply().contains("chưa có năm"), a.reply());
+        assertEquals(List.of(ChatService.Guard.ANSWERED_WITHOUT_MODEL), a.guards());
+
+        var today = service.answer(renter, "nhận ngày 20 tháng 11", List.of(), asked("pickupDate"), deadline());
+        assertEquals("2026-11-20", today.criteria().pickupDate(), "today itself is a coming day");
+        var december = service.answer(renter, "20/12", List.of(), asked("pickupDate"), deadline());
+        assertEquals("2026-12-20", december.criteria().pickupDate());
+        // RT-CHAT-DAY-FREE: only the read-only day check may run before the trip is known; no full search.
+        verify(recommendations, atLeast(0)).chatAvailable(any(), any());
+        verifyNoMoreInteractions(recommendations);
+    }
+
+    @Test
+    void aBareReturnDayIsReadInThePickupMonth() {
+        // TS1-CHATDAY (website 30/11/2026): "ngày 20/12 tôi muốn thuê xe và trả vào ngày 22, với giá tầm khoảng 3 triệu".
+        var today = java.time.LocalDate.of(2026, 11, 30);
+        String website = CriteriaResolver.withRelativeDates(
+            "ngày 20/12 tôi muốn thuê xe và trả vào ngày 22 , với giá tầm khoảng 3 triệu , có xe nào trong khoảng thời gian đó tôi có thể thuê không", today);
+        assertEquals(List.of("2026-12-20", "2026-12-22"), CriteriaResolver.fullDates(website), website);
+        assertTrue(website.contains("trả vào ngày 22/12/2026"), website);
+        assertTrue(website.contains("3 triệu"), website);
+        // Into the next month, and the pickup day kept in the search when the message has no full date.
+        assertEquals("nhận 28/12/2026, trả ngày 02/01/2027", CriteriaResolver.withRelativeDates("nhận 28/12, trả ngày 2", today));
+        assertEquals("trả ngày 22/12/2026", CriteriaResolver.withRelativeDates("trả ngày 22", today, "2026-12-20"));
+        // Not read: no pickup day, the pickup day itself, a day not on that calendar, counts and money after "ngày".
+        assertEquals("trả ngày 22", CriteriaResolver.withRelativeDates("trả ngày 22", today, null));
+        assertEquals("nhận 20/12/2026 trả ngày 20", CriteriaResolver.withRelativeDates("nhận 20/12 trả ngày 20", today));
+        assertEquals("nhận 30/01/2027 trả ngày 31/01/2027", CriteriaResolver.withRelativeDates("nhận 30/01/2027 trả ngày 31", today));
+        assertEquals("nhận 31/01/2027 trả ngày 30", CriteriaResolver.withRelativeDates("nhận 31/01/2027 trả ngày 30", today), "no 30/02");
+        assertEquals("nhận 20/12/2026, mỗi ngày 2 người", CriteriaResolver.withRelativeDates("nhận 20/12, mỗi ngày 2 người", today));
+        assertEquals("nhận 20/12/2026, ngày 25/12/2026", CriteriaResolver.withRelativeDates("nhận 20/12, ngày 25 tháng 12", today));
+
+        var answer = service.answer(renter, "trả vào ngày 22", List.of(),
+            new ChatVehicleSearch.Session("2026-12-20", null, null, null, null, null, null, "returnDate"), deadline());
+        assertEquals("2026-12-22", answer.criteria().returnDate());
+        assertEquals("pickupBranchId", answer.criteria().askedField());
+        assertEquals(List.of(ChatService.Guard.ANSWERED_WITHOUT_MODEL), answer.guards());
+    }
+
+    @Test
+    void yearRulesOnTheirOwn() {
+        var today = java.time.LocalDate.of(2026, 11, 30);
+        assertEquals("thuê xe ngày 20/12/2026 nhé", CriteriaResolver.withYears("thuê xe ngày 20/12 nhé", today));
+        assertEquals("ngày 30/11/2026", CriteriaResolver.withYears("ngày 30 tháng 11", today));
+        assertEquals("từ 20/12/2026 đến 25/12/2026", CriteriaResolver.withYears("từ 20/12 đến 25/12", today));
+        // A full date, a passed day and a day not on this year's calendar are left as written.
+        assertEquals("20/12/2027", CriteriaResolver.withYears("20/12/2027", today));
+        assertEquals("ngày 05/01", CriteriaResolver.withYears("ngày 05/01", today));
+        assertEquals("ngày 31/02", CriteriaResolver.withYears("ngày 31/02", today));
+        assertEquals("4 người, 3 triệu", CriteriaResolver.withYears("4 người, 3 triệu", today));
+        // Late in the year an early-year day is asked about, never moved silently.
+        assertEquals(java.time.LocalDate.of(2026, 1, 5), CriteriaResolver.pastDayWithoutYear("thuê ngày 5/1", today));
+        assertNull(CriteriaResolver.pastDayWithoutYear("thuê ngày 5/12", today));
+        assertNull(CriteriaResolver.pastDayWithoutYear("thuê ngày 05/01/2027", today));
+        assertEquals("Ngày 05/01 năm nay đã qua. Bạn muốn ngày 05/01/2027 phải không? Nếu đúng, bạn ghi đủ ngày/tháng/năm, ví dụ 05/01/2027. ",
+            ChatVehicleSearch.dateProblem("ngày 5/1", today));
+        assertEquals("Ngày bạn ghi chưa có năm. ", ChatVehicleSearch.dateProblem("ngày 29/02", today), "not on this year's calendar");
+        // The website message of 30/11/2026, as the chat hands it to the model and the rules.
+        String website = CriteriaResolver.withRelativeDates("ngày 20/12 tôi muốn thuê xe 4 chỗ , ngày hôm đó có xe nào rảnh không", today);
+        assertEquals("ngày 20/12/2026 tôi muốn thuê xe 4 chỗ , ngày hôm đó có xe nào rảnh không", website);
+        assertEquals(List.of("2026-12-20"), CriteriaResolver.fullDates(website));
+        assertFalse(CriteriaResolver.hasDateWithoutYear(website));
     }
 
     @Test
     void aDayNotOnTheCalendarIsExplainedNotMoved() {
         var a = service.answer(renter, "31 tháng 2 năm 2027", List.of(), asked("pickupDate"), deadline());
-        assertEquals("Ngày bạn ghi không có trên lịch. " + ChatVehicleSearch.question("pickupDate", active), a.reply());
+        assertEquals("Ngày bạn ghi không có trên lịch. " + ChatVehicleSearch.question(List.of("pickupDate", "returnDate", "pickupBranchId"), active), a.reply());
         assertNull(a.criteria().pickupDate());
     }
 

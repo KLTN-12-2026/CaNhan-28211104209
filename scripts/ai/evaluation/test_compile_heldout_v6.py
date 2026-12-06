@@ -67,8 +67,9 @@ class CompileHeldoutV6Tests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             v6.main(['check', '--author', 'x', '--written-on', '2026-12-02'])  # --writer is required
         self.assertEqual('chat-v6', v6.V6.name)
-        self.assertFalse((v6.V6 / 'heldout.json').exists(), 'the pack ships without a heldout')
-        self.assertFalse((v6.V6 / 'heldout-input.csv').exists(), 'the pack ships without a written input')
+        # Since 04/12/2026 the pack carries the frozen set; test_chat_scoring.py pins both files by hash.
+        self.assertTrue((v6.V6 / 'heldout.json').is_file(), 'the frozen heldout sits where the defaults point')
+        self.assertTrue((v6.V6 / 'heldout-input.csv').is_file(), 'the frozen written input sits where the defaults point')
 
     def test_the_code_table_prints_every_answer_whole(self):
         text = v6.index_markdown(KB)

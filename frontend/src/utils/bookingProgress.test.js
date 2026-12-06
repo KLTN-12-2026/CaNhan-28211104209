@@ -52,7 +52,7 @@ test("staff wrong branch and admin get no handover action; user links remain rol
 test("guide covers actual rental contract, FAQ and valid public entry points", () => {
   const html = renderToStaticMarkup(h(Router, null, h(Guide)));
   for (const text of ["4 ngày thuê", "ngày tiếp theo", "Đơn cũ", "block 24 giờ", "ít nhất 24 giờ", "tối đa 2 giờ", "GPLX bản gốc", "không xác nhận đã thanh toán", "hệ bằng cũ hoặc mới",
-    "hai mặt ảnh GPLX", "Có phải đặt cọc không?", "30% tiền thuê", "không phải tiền đảm bảo thiệt hại", "không thu tiền thật", "cho biết đơn của bạn có cần cọc"]) assert.ok(html.includes(text), text);
+    "hai mặt ảnh GPLX", "Có phải đặt cọc không?", "30% tiền thuê", "không phải tiền đảm bảo thiệt hại", "mã QR của đơn", "cho biết đơn của bạn có cần cọc"]) assert.ok(html.includes(text), text);
   assert.match(html, /href="\/vehicles"/);assert.match(html, /href="\/media\/vehicles\/licenses.html"/);
   assert.equal((html.match(/<details /g) || []).length, 8);
   // The deposit FAQ repeats the owner-approved knowledge entry K-B07 word for word.
@@ -60,5 +60,7 @@ test("guide covers actual rental contract, FAQ and valid public entry points", (
   const approved = knowledge.entries.find(entry => entry.id === "K-B07");
   assert.equal(approved.status, "APPROVED");
   assert.ok(html.includes(approved.answer.replaceAll('"', "&quot;")), "FAQ cọc khớp nguyên văn K-B07");
+  // RT-QRREAL2 (03/12/2026): the QR deposit is a real transfer channel, so the guide no longer calls it a trial.
+  assert.doesNotMatch(html, /không thu tiền thật|thử nghiệm cọc|cọc thử nghiệm|QR thử nghiệm/);
   assert.doesNotMatch(html, /href="\/staff|href="\/admin/);
 });

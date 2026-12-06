@@ -7,6 +7,7 @@ import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse.*;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.carrental.security.Actor;
+import com.carrental.modules.branch.service.BranchService;
 import com.carrental.security.VerifiedEmailGuard;
 import com.carrental.modules.location.service.CatalogRevision;
 import com.carrental.modules.location.service.LocationService;
@@ -28,8 +29,30 @@ public class ItineraryPreviewService {
 
     private final LocationService locationService;
     private final OsrmRoutingClient osrmRoutingClient;
-    private final QwenItinerarySequencePlanner sequencePlanner;
     private final Clock clock;
+    private final BranchService branchService;
+
+    private record Endpoint(String type, String id, OsrmRoutingClient.Point point) {
+        static Endpoint location(PublicView view) {
+            return new Endpoint("LOCATION", view.id(), new OsrmRoutingClient.Point(
+                view.latitude().doubleValue(), view.longitude().doubleValue()));
+        }
+    }
+    private record Pair(Endpoint from, Endpoint to) {}
+    /** One request's immutable branch selection and directed routing memo, also shared with suggestions. */
+    private static final class RouteContext {
+        final BranchService.Coordinates branch;
+        final boolean returnToBranch;
+        final Map<Pair, LegResult> memo = new HashMap<>();
+        RouteContext(BranchService.Coordinates branch, boolean returnToBranch) {
+            this.branch = branch;
+            this.returnToBranch = returnToBranch;
+        }
+        Endpoint branchEndpoint() {
+            return new Endpoint("BRANCH", branch.branchId(), new OsrmRoutingClient.Point(
+                branch.latitude().doubleValue(), branch.longitude().doubleValue()));
+        }
+    }
 
     public record EffectiveInterval(int startMinute, int endMinute) {}
 
@@ -46,17 +69,24 @@ public class ItineraryPreviewService {
     public ItineraryPreviewService(
             LocationService locationService,
             OsrmRoutingClient osrmRoutingClient,
-            QwenItinerarySequencePlanner sequencePlanner,
-            Clock clock) {
+            Clock clock, BranchService branchService) {
         this.locationService = locationService;
         this.osrmRoutingClient = osrmRoutingClient;
-        this.sequencePlanner = sequencePlanner;
         this.clock = clock;
+        this.branchService = branchService;
+    }
+
+    public ItineraryPreviewService(LocationService locations, OsrmRoutingClient routing, Clock clock) {
+        this(locations, routing, clock, null);
     }
 
     public ItineraryPreviewResponse preview(Actor actor, ItineraryPreviewRequest request) {
+        return preview(actor, request, AiRequestDeadline.start(AiRequestDeadline.Operation.ITINERARY_PREVIEW));
+    }
+
+    /** G4: the controller passes one deadline shared by the search and the explanation that follows it. */
+    public ItineraryPreviewResponse preview(Actor actor, ItineraryPreviewRequest request, AiRequestDeadline deadline) {
         if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
-        AiRequestDeadline deadline = AiRequestDeadline.start(AiRequestDeadline.Operation.ITINERARY_PREVIEW);
         actor.require("USER");
         validateRequest(request);
 
@@ -97,81 +127,56 @@ public class ItineraryPreviewService {
             request.preferredCategoryId()
         );
 
+        var branch = request.startBranchId() == null ? null : branchService.activeCoordinates(request.startBranchId());
+        RouteContext legs = new RouteContext(branch, request.returnToBranch());
+        ItineraryPreviewResponse result = plan(criteria, catalog, startLocation, request.tripDate(), startTime, endTime,
+            request.preferredCategoryId(), deadline, legs);
+        // RT-ITIN-NOPLAN: suggestions only after the full search; an early stop (start closed that day) stays
+        // free of routing calls (G6-R1).
+        if (result.status() != Status.NO_FEASIBLE_PLAN || result.planSource() == null) {
+            return result;
+        }
+        return result.withSuggestions(suggestions(criteria, catalog, startLocation, request.tripDate(), startTime,
+            endTime, request.preferredCategoryId(), deadline, legs));
+    }
+
+    /** One plan for fixed criteria: the procedure used for the preview and, unchanged, for every suggestion. */
+    private ItineraryPreviewResponse plan(CriteriaInfo criteria, List<PublicView> catalog, PublicView startLocation,
+            LocalDate tripDate, LocalTime startTime, LocalTime endTime, String preferredCategoryId,
+            AiRequestDeadline deadline, RouteContext legs) {
         if (startLocation.metadata() == null || startLocation.metadata().durationMinutes() == null) {
             return needsData(criteria, List.of("Địa điểm bắt đầu thiếu thông tin lịch trình hoặc thời lượng tham quan được kiểm chứng."));
         }
 
-        List<EffectiveInterval> startIntervals = effectiveIntervals(startLocation.metadata(), request.tripDate());
+        List<EffectiveInterval> startIntervals = effectiveIntervals(startLocation.metadata(), tripDate);
         if (startIntervals.isEmpty()) {
+            // RT-ITIN-P1A: missing verified hours is a data gap (NEEDS_DATA), not proof that the place is closed.
+            if (startLocation.metadata().hoursOn(tripDate).state() == State.UNKNOWN) {
+                return needsData(criteria, List.of("Địa điểm bắt đầu '" + startLocation.name()
+                    + "' chưa có giờ mở cửa được kiểm chứng cho ngày " + tripDate + "; chưa thể kết luận địa điểm đóng cửa."));
+            }
             return noFeasiblePlan(criteria, List.of(startLocation.id()),
-                List.of("Địa điểm bắt đầu '" + startLocation.name() + "' đóng cửa hoặc chưa có lịch mở cửa vào ngày " + request.tripDate() + "."));
+                List.of("Địa điểm bắt đầu '" + startLocation.name() + "' đóng cửa vào ngày " + tripDate + "."));
         }
 
         // Tập ứng viên hữu hạn, không phụ thuộc thứ tự/tên catalog: điểm đầu, rồi loại ưu tiên, rồi ID (G6.2)
         ItineraryCandidateSelector.Selection selection = ItineraryCandidateSelector.select(
-            catalog, startLocation, request.preferredCategoryId(),
-            view -> !effectiveIntervals(view.metadata(), request.tripDate()).isEmpty());
+            catalog, startLocation, preferredCategoryId,
+            view -> !effectiveIntervals(view.metadata(), tripDate).isEmpty());
 
         CandidateSet candidateSet = candidateSet(selection);
         if (selection.eligibleCount() < 2) {
-            return needsData(criteria, List.of("Không đủ địa điểm có thông tin mở cửa hợp lệ để lập hành trình tối thiểu 2 điểm."))
+            return needsData(criteria, List.of("Không đủ địa điểm có thông tin mở cửa hợp lệ để lập hành trình tối thiểu 2 điểm.",
+                    closedVersusUnknown(catalog, startLocation, tripDate)))
                 .withPlanContext(null, candidateSet);
         }
 
-        List<PublicView> filteredCandidates = selection.candidates();
-
-        int availableWindowMinutes = (endTime.getHour() * 60 + endTime.getMinute()) - (startTime.getHour() * 60 + startTime.getMinute());
-        int targetCount = 2;
-        if (availableWindowMinutes >= 360 && filteredCandidates.size() >= 4) {
-            targetCount = 4;
-        } else if (availableWindowMinutes >= 240 && filteredCandidates.size() >= 3) {
-            targetCount = 3;
-        }
-
-        List<QwenItinerarySequencePlanner.Candidate> plannerCandidates = filteredCandidates.stream()
-            .map(c -> new QwenItinerarySequencePlanner.Candidate(c.id(), c.name(), c.categoryName()))
-            .toList();
-
-        QwenItinerarySequencePlanner.SequenceResult planResult;
-        try {
-            planResult = sequencePlanner.planSequence(startLocation.id(), plannerCandidates, targetCount, deadline);
-        } catch (QwenItinerarySequencePlanner.QwenPlanningException qpe) {
-            if (qpe.getStatusCode() == 429) {
-                throw new DomainException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, qpe.getMessage());
-            }
-            return unavailable(criteria, List.of(), List.of(qpe.getMessage())).withPlanContext(null, candidateSet);
-        }
-
-        List<String> orderedIds = planResult.orderedLocationIds();
-        Map<String, PublicView> viewMap = new HashMap<>();
-        for (PublicView v : filteredCandidates) {
-            viewMap.put(v.id(), v);
-        }
-        List<PublicView> orderedLocations = orderedIds.stream().map(viewMap::get).toList();
-
-        Map<String, LegResult> legs = new HashMap<>();
-        ScheduleComputationResult scheduleResult = computeSchedule(
-            criteria, orderedLocations, request.tripDate(), startTime, endTime, deadline, legs);
-        if (scheduleResult.errorResponse != null) {
-            if (scheduleResult.errorResponse.status() != Status.NO_FEASIBLE_PLAN) {
-                return scheduleResult.errorResponse.withPlanContext(null, candidateSet);
-            }
-            // G6.3: Qwen's order does not fit; examine every 2..4 order in the same finite set before concluding.
-            var searched = searchFeasibleOrder(criteria, filteredCandidates, request.preferredCategoryId(),
-                request.tripDate(), startTime, endTime, deadline, scheduleResult.errorResponse, legs);
-            boolean concluded = searched.status() == Status.VALIDATED || searched.status() == Status.NO_FEASIBLE_PLAN;
-            return searched.withPlanContext(concluded ? ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH : null, candidateSet);
-        }
-
-        return new ItineraryPreviewResponse(
-            Status.VALIDATED,
-            criteria,
-            orderedIds,
-            scheduleResult.items,
-            scheduleResult.totals,
-            scheduleResult.fingerprint,
-            List.of()
-        ).withPlanContext(ItineraryPreviewResponse.PLAN_SOURCE_QWEN, candidateSet);
+        // G3 (RT-ITIN-P2-SEARCH): the backend chooses the order itself. Every 2..4 stop order of the finite
+        // candidate set is examined and ranked; no language model proposes or filters the order.
+        var searched = searchFeasibleOrder(criteria, selection.candidates(), preferredCategoryId,
+            tripDate, startTime, endTime, deadline, legs);
+        boolean concluded = searched.status() == Status.VALIDATED || searched.status() == Status.NO_FEASIBLE_PLAN;
+        return searched.withPlanContext(concluded ? ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH : null, candidateSet);
     }
 
     private static CandidateSet candidateSet(ItineraryCandidateSelector.Selection selection) {
@@ -186,12 +191,20 @@ public class ItineraryPreviewService {
     static final int MAX_STOPS = 4;
 
     private static final class SearchState {
-        final Map<String, LegResult> legs;
-        SearchState(Map<String, LegResult> legs) { this.legs = legs; }
+        final RouteContext legs;
+        SearchState(RouteContext legs) { this.legs = legs; }
         List<PublicView> best;
         int[] bestKey;
         int examined;
+        /** First order rejected as infeasible (candidates in ID order): its reason explains a NO_FEASIBLE_PLAN. */
+        ItineraryPreviewResponse firstFailure;
         ItineraryPreviewResponse unavailable;
+        /**
+         * RT-ITIN-NOPLAN: why each 2-stop order failed. Every longer order extends one of them, so when no order
+         * fits these reasons explain the whole search. startFailure: the start alone does not fit.
+         */
+        final Map<Failure, List<String>> pairFailures = new EnumMap<>(Failure.class);
+        Failure startFailure;
     }
 
     private ItineraryPreviewResponse searchFeasibleOrder(
@@ -202,8 +215,7 @@ public class ItineraryPreviewService {
             LocalTime startTime,
             LocalTime endTime,
             AiRequestDeadline deadline,
-            ItineraryPreviewResponse qwenFailure,
-            Map<String, LegResult> legs) {
+            RouteContext legs) {
         var state = new SearchState(legs);
         var prefix = new ArrayList<PublicView>();
         prefix.add(candidates.get(0));
@@ -212,10 +224,13 @@ public class ItineraryPreviewService {
             return state.unavailable;
         }
         if (state.best == null) {
-            var notices = new ArrayList<>(qwenFailure.notices());
+            var notices = new ArrayList<String>(state.firstFailure == null ? List.of() : state.firstFailure.notices());
             notices.add("Đã xét toàn bộ " + state.examined + " thứ tự 2–" + MAX_STOPS
                 + " điểm trong " + candidates.size() + " địa điểm ứng viên; không có thứ tự khả thi.");
-            return noFeasiblePlan(criteria, qwenFailure.orderedLocationIds(), notices);
+            String reasons = reasonSummary(state, candidates.get(0), startTime, endTime);
+            if (reasons != null) notices.add(reasons);
+            return noFeasiblePlan(criteria, state.firstFailure == null ? List.of(candidates.get(0).id())
+                : state.firstFailure.orderedLocationIds(), notices);
         }
         // The winner's legs are already in the shared pair cache; save recomputes the same pair legs.
         ScheduleComputationResult chosen = computeSchedule(criteria, state.best, tripDate, startTime, endTime, deadline, state.legs);
@@ -230,7 +245,7 @@ public class ItineraryPreviewService {
             chosen.totals,
             chosen.fingerprint,
             List.of()
-        );
+        ).withBranchJourney(chosen.branchJourney);
     }
 
     private void extendSearch(
@@ -253,13 +268,29 @@ public class ItineraryPreviewService {
             prefix.add(next);
             List<PublicView> chain = List.copyOf(prefix);
             state.examined++;
-            ScheduleComputationResult result = scheduleWith(criteria, chain, tripDate, startTime, endTime,
-                i -> memoLeg(state.legs, chain.get(i), chain.get(i + 1), deadline));
+            ScheduleComputationResult result = computePrefix(criteria, chain, tripDate, startTime, endTime, deadline, state.legs);
             if (result.errorResponse == null) {
-                consider(state, chain, result.totals, preferredCategoryId);
+                ScheduleComputationResult complete = finishAtBranch(result, criteria, chain, endTime, deadline, state.legs);
+                if (complete.errorResponse == null) {
+                    Totals ranking = complete.totals;
+                    if (complete.branchJourney != null) ranking = new Totals(ranking.totalDwellMinutes(),
+                        ranking.totalWaitMinutes(), complete.branchJourney.totalTravelMinutes(),
+                        complete.branchJourney.totalDistanceKm() * 1000, ranking.locationCount());
+                    consider(state, chain, ranking, preferredCategoryId);
+                } else if (complete.errorResponse.status() == Status.UNAVAILABLE) {
+                    state.unavailable = complete.errorResponse;
+                } else if (state.firstFailure == null) state.firstFailure = complete.errorResponse;
+                // A failed return leg cannot prune an otherwise feasible prefix: a later stop may return.
                 extendSearch(state, criteria, candidates, prefix, preferredCategoryId, tripDate, startTime, endTime, deadline);
             } else if (result.errorResponse.status() == Status.UNAVAILABLE) {
                 state.unavailable = result.errorResponse;
+            } else {
+                if (state.firstFailure == null) state.firstFailure = result.errorResponse;
+                if (chain.size() == 2 && result.failure != null) {
+                    if (result.failedStop == 0) state.startFailure = result.failure;
+                    else if (result.failedStop > 0)
+                        state.pairFailures.computeIfAbsent(result.failure, f -> new ArrayList<>()).add(next.name());
+                }
             }
             // A failing prefix fails every extension: earlier stops never depend on later ones.
             prefix.remove(prefix.size() - 1);
@@ -269,11 +300,13 @@ public class ItineraryPreviewService {
         }
     }
 
-    private LegResult memoLeg(Map<String, LegResult> legs, PublicView from, PublicView to, AiRequestDeadline deadline) {
-        return legs.computeIfAbsent(from.id() + "->" + to.id(), key -> {
-            var estimate = route(List.of(
-                new OsrmRoutingClient.Point(from.latitude().doubleValue(), from.longitude().doubleValue()),
-                new OsrmRoutingClient.Point(to.latitude().doubleValue(), to.longitude().doubleValue())), deadline);
+    private LegResult memoLeg(RouteContext legs, PublicView from, PublicView to, AiRequestDeadline deadline) {
+        return memoLeg(legs, Endpoint.location(from), Endpoint.location(to), deadline);
+    }
+
+    private LegResult memoLeg(RouteContext legs, Endpoint from, Endpoint to, AiRequestDeadline deadline) {
+        return legs.memo.computeIfAbsent(new Pair(from, to), key -> {
+            var estimate = route(List.of(from.point(), to.point()), deadline);
             if (estimate.status() != OsrmRoutingClient.Status.VERIFIED) {
                 return new LegResult(estimate.status(), null);
             }
@@ -310,6 +343,102 @@ public class ItineraryPreviewService {
             if (c != 0) return c;
         }
         return Integer.compare(ids.size(), otherIds.size());
+    }
+
+    /** RT-ITIN-NOPLAN: one line saying why no order fits, grouped by reason, places in candidate order. */
+    static String reasonSummary(SearchState state, PublicView start, LocalTime startTime, LocalTime endTime) {
+        if (state.startFailure != null) {
+            String why = switch (state.startFailure) {
+                case PAST_END -> "tham quan xong sau giờ kết thúc " + endTime;
+                case CLOSED_ON_ARRIVAL -> "không có khung giờ mở cửa đủ thời gian tham quan khi bắt đầu lúc " + startTime;
+                default -> "tham quan xong sau nửa đêm";
+            };
+            return "Lý do: riêng điểm đầu '" + start.name() + "' đã không vừa khung giờ " + startTime + "–" + endTime
+                + " (" + why + ").";
+        }
+        if (state.pairFailures.isEmpty()) return null;
+        var parts = new ArrayList<String>();
+        state.pairFailures.forEach((failure, names) -> parts.add(switch (failure) {
+            case PAST_END -> "tham quan xong sau giờ kết thúc " + endTime;
+            case CLOSED_ON_ARRIVAL -> "không còn khung giờ mở cửa đủ thời gian tham quan khi tới";
+            case NO_ROUTE -> "không có tuyến lái xe từ điểm đầu";
+            case PAST_MIDNIGHT -> "quá nửa đêm";
+        } + ": " + String.join(", ", names)));
+        return "Lý do với từng điểm sau điểm đầu '" + start.name() + "': " + String.join("; ", parts) + ".";
+    }
+
+    /** RT-ITIN-NOPLAN: time changes tried in order, smallest first: {start delta, end delta} in minutes. */
+    private static final int[][] TIME_TRIES = {{0, 60}, {-60, 0}, {0, 120}, {-120, 0}, {0, 180}};
+    static final int MAX_START_TRIES = 3;
+    static final int MAX_START_SUGGESTIONS = 2;
+    /** Suggestions stop when less than this is left of the preview budget. */
+    private static final Duration SUGGESTION_RESERVE = Duration.ofSeconds(5);
+    private static final int LAST_MINUTE = 23 * 60 + 59;
+
+    /**
+     * RT-ITIN-NOPLAN: alternatives offered with NO_FEASIBLE_PLAN. Each is kept only when {@link #plan} — the
+     * preview procedure itself, sharing this request's leg cache — returns VALIDATED for it. Nothing else is
+     * relaxed (date, preferred category, stop count) and the main result is never changed. Routing that fails or
+     * a budget running low ends the search with what was found so far.
+     */
+    private List<Suggestion> suggestions(CriteriaInfo base, List<PublicView> catalog, PublicView start,
+            LocalDate tripDate, LocalTime startTime, LocalTime endTime, String preferredCategoryId,
+            AiRequestDeadline deadline, RouteContext legs) {
+        var out = new ArrayList<Suggestion>();
+        try {
+            {
+                int startMin = startTime.getHour() * 60 + startTime.getMinute();
+                int endMin = endTime.getHour() * 60 + endTime.getMinute();
+                var tried = new HashSet<String>();
+                for (int[] delta : TIME_TRIES) {
+                    int s = startMin + delta[0];
+                    int e = Math.min(endMin + delta[1], LAST_MINUTE);
+                    if (s < 0 || (delta[1] > 0 && e <= endMin) || !tried.add(s + "-" + e)) continue;
+                    LocalTime ns = LocalTime.of(s / 60, s % 60);
+                    LocalTime ne = LocalTime.of(e / 60, e % 60);
+                    // Read the clock now, not at request start: the search may have crossed the suggested minute.
+                    ZonedDateTime nowVn = ZonedDateTime.now(clock.withZone(VN_ZONE));
+                    if (tripDate.equals(nowVn.toLocalDate()) && ns.isBefore(nowVn.toLocalTime())) continue;
+                    if (budgetLow(deadline)) return out;
+                    var r = plan(criteria(tripDate, ns, ne, start, preferredCategoryId), catalog, start, tripDate, ns, ne,
+                        preferredCategoryId, deadline, legs);
+                    if (r.status() == Status.UNAVAILABLE) return out;
+                    if (r.status() == Status.VALIDATED) {
+                        out.add(new Suggestion(delta[1] > 0 ? ItineraryPreviewResponse.SUGGEST_LATER_END
+                            : ItineraryPreviewResponse.SUGGEST_EARLIER_START, ns.toString(), ne.toString(),
+                            start.id(), start.name(), r.orderedLocationIds().size()));
+                        break;
+                    }
+                }
+            }
+            var others = ItineraryCandidateSelector.select(catalog, start, preferredCategoryId,
+                view -> !effectiveIntervals(view.metadata(), tripDate).isEmpty()).candidates();
+            int tries = 0, found = 0;
+            for (PublicView alt : others.subList(1, others.size())) {
+                if (tries++ >= MAX_START_TRIES || found >= MAX_START_SUGGESTIONS || budgetLow(deadline)) break;
+                var r = plan(criteria(tripDate, startTime, endTime, alt, preferredCategoryId), catalog, alt, tripDate,
+                    startTime, endTime, preferredCategoryId, deadline, legs);
+                if (r.status() == Status.UNAVAILABLE) break;
+                if (r.status() == Status.VALIDATED) {
+                    found++;
+                    out.add(new Suggestion(ItineraryPreviewResponse.SUGGEST_OTHER_START, startTime.toString(),
+                        endTime.toString(), alt.id(), alt.name(), r.orderedLocationIds().size()));
+                }
+            }
+        } catch (DomainException | AiRequestDeadline.DeadlineExceededException stop) {
+            // Capacity or budget ran out while looking for alternatives: keep what was verified so far.
+        }
+        return out;
+    }
+
+    private static boolean budgetLow(AiRequestDeadline deadline) {
+        return deadline.remaining().compareTo(SUGGESTION_RESERVE) < 0;
+    }
+
+    private static CriteriaInfo criteria(LocalDate tripDate, LocalTime start, LocalTime end, PublicView startLocation,
+            String preferredCategoryId) {
+        return new CriteriaInfo(CONTRACT_VERSION, PLAN_VERSION, tripDate.toString(), start.toString(), end.toString(),
+            startLocation.id(), startLocation.name(), preferredCategoryId);
     }
 
     public VerifiedSchedule revalidateOrderedLocations(
@@ -410,7 +539,7 @@ public class ItineraryPreviewService {
         );
 
         ScheduleComputationResult scheduleResult = computeSchedule(
-            criteria, orderedLocations, tripDate, startTime, endTime, deadline, new HashMap<>());
+            criteria, orderedLocations, tripDate, startTime, endTime, deadline, new RouteContext(null, false));
         if (scheduleResult.errorResponse != null) {
             throw DomainException.conflict("Lịch trình không còn khả thi dựa trên thông tin hiện hành: "
                 + String.join("; ", scheduleResult.errorResponse.notices()));
@@ -454,28 +583,40 @@ public class ItineraryPreviewService {
     }
 
     private static class ScheduleComputationResult {
+        BranchJourney branchJourney;
         final List<ScheduleItem> items;
         final Totals totals;
         final String fingerprint;
         final ItineraryPreviewResponse errorResponse;
+        /** RT-ITIN-NOPLAN: why the order is infeasible and which stop is to blame (0 = the start itself). */
+        final Failure failure;
+        final int failedStop;
 
         ScheduleComputationResult(List<ScheduleItem> items, Totals totals, String fingerprint) {
             this.items = items;
             this.totals = totals;
             this.fingerprint = fingerprint;
             this.errorResponse = null;
+            this.failure = null;
+            this.failedStop = -1;
         }
 
         ScheduleComputationResult(ItineraryPreviewResponse errorResponse) {
+            this(errorResponse, null, -1);
+        }
+
+        ScheduleComputationResult(ItineraryPreviewResponse errorResponse, Failure failure, int failedStop) {
             this.items = null;
             this.totals = null;
             this.fingerprint = null;
             this.errorResponse = errorResponse;
+            this.failure = failure;
+            this.failedStop = failedStop;
         }
     }
 
     /**
-     * Every leg is a directed 2-point OSRM route (G6.4b-F1): the same definition is used for Qwen's order,
+     * Every leg is a directed 2-point OSRM route (G6.4b-F1): the same definition is used for
      * the backend search, the displayed schedule and save revalidation. A multi-waypoint route can impose
      * through-waypoint constraints and differ from the pair route used to choose the order.
      * {@code legs} is shared within one request so each directed pair is routed at most once.
@@ -487,10 +628,83 @@ public class ItineraryPreviewService {
             LocalTime startTime,
             LocalTime endTime,
             AiRequestDeadline deadline,
-            Map<String, LegResult> legs) {
-        return scheduleWith(criteria, orderedLocations, tripDate, startTime, endTime,
-            i -> memoLeg(legs, orderedLocations.get(i), orderedLocations.get(i + 1), deadline));
+            RouteContext legs) {
+        var result = finishAtBranch(computePrefix(criteria, orderedLocations, tripDate, startTime, endTime, deadline, legs),
+            criteria, orderedLocations, endTime, deadline, legs);
+        if (result.errorResponse == null && result.branchJourney != null) {
+            var signed = new ScheduleComputationResult(result.items, result.totals,
+                "preview-branch:" + CatalogRevision.of(result.fingerprint, startTime.toString(),
+                    legs.branch.toString(), Boolean.toString(legs.returnToBranch), result.branchJourney.toString()));
+            signed.branchJourney = result.branchJourney;
+            return signed;
+        }
+        return result;
     }
+
+    private ScheduleComputationResult computePrefix(CriteriaInfo criteria, List<PublicView> locations,
+            LocalDate date, LocalTime start, LocalTime end, AiRequestDeadline deadline, RouteContext routes) {
+        BranchLeg outbound = null;
+        LocalTime arrival = start;
+        if (routes.branch != null) {
+            LegResult leg = memoLeg(routes, routes.branchEndpoint(), Endpoint.location(locations.getFirst()), deadline);
+            var error = branchLegError(leg, criteria, locations);
+            if (error != null) return error;
+            outbound = branchLeg(routes.branch, leg.leg());
+            int minutes = parseMinutes(start.toString()) + outbound.travelMinutes();
+            if (minutes >= 1440 || minutes > parseMinutes(end.toString()))
+                return branchTooLate(criteria, locations);
+            arrival = LocalTime.of(minutes / 60, minutes % 60);
+        }
+        var result = scheduleWith(criteria, locations, date, arrival, end,
+            i -> memoLeg(routes, locations.get(i), locations.get(i + 1), deadline));
+        if (result.errorResponse == null && outbound != null) {
+            // Branch previews cannot be replayed as a location-only save even if branch fields are stripped.
+            result = new ScheduleComputationResult(result.items, result.totals, "preview-branch:" + result.fingerprint);
+            result.branchJourney = new BranchJourney(outbound, null,
+                result.totals.totalTravelMinutes() + outbound.travelMinutes(),
+                result.totals.totalDistanceMeters() / 1000.0 + outbound.distanceKm(), result.items.getLast().departure());
+        }
+        return result;
+    }
+
+    private ScheduleComputationResult finishAtBranch(ScheduleComputationResult prefix, CriteriaInfo criteria,
+            List<PublicView> locations, LocalTime end, AiRequestDeadline deadline, RouteContext routes) {
+        if (prefix.errorResponse != null || !routes.returnToBranch) return prefix;
+        var leg = memoLeg(routes, Endpoint.location(locations.getLast()), routes.branchEndpoint(), deadline);
+        var error = branchLegError(leg, criteria, locations);
+        if (error != null) return error;
+        BranchLeg inbound = branchLeg(routes.branch, leg.leg());
+        int finish = parseMinutes(prefix.items.getLast().departure()) + inbound.travelMinutes();
+        if (finish >= 1440 || finish > parseMinutes(end.toString())) return branchTooLate(criteria, locations);
+        var journey = prefix.branchJourney;
+        prefix.branchJourney = new BranchJourney(journey.outbound(), inbound,
+            journey.totalTravelMinutes() + inbound.travelMinutes(), journey.totalDistanceKm() + inbound.distanceKm(),
+            LocalTime.of(finish / 60, finish % 60).toString());
+        return prefix;
+    }
+
+    private static BranchLeg branchLeg(BranchService.Coordinates branch, OsrmRoutingClient.Leg leg) {
+        return new BranchLeg(branch.branchId(), branch.name(), (int) Math.ceil(leg.durationSeconds() / 60.0),
+            leg.distanceMeters() / 1000.0);
+    }
+
+    private ScheduleComputationResult branchLegError(LegResult leg, CriteriaInfo criteria, List<PublicView> locations) {
+        if (leg.status() == OsrmRoutingClient.Status.UNAVAILABLE)
+            return new ScheduleComputationResult(unavailable(criteria, ids(locations),
+                List.of("Dịch vụ định tuyến OSRM cho chặng chi nhánh hiện không khả dụng.")));
+        if (leg.status() != OsrmRoutingClient.Status.VERIFIED || leg.leg() == null)
+            return new ScheduleComputationResult(noFeasiblePlan(criteria, ids(locations),
+                List.of("Không tìm được tuyến đường lái xe cho chặng chi nhánh.")), Failure.NO_ROUTE, -1);
+        return null;
+    }
+
+    private ScheduleComputationResult branchTooLate(CriteriaInfo criteria, List<PublicView> locations) {
+        return new ScheduleComputationResult(noFeasiblePlan(criteria, ids(locations),
+            List.of("Chặng chi nhánh làm hành trình vượt quá giờ kết thúc trong ngày.")), Failure.PAST_END, -1);
+    }
+
+    /** RT-ITIN-NOPLAN: why one order is infeasible; enum order is the order of the reason summary. */
+    enum Failure { PAST_END, CLOSED_ON_ARRIVAL, NO_ROUTE, PAST_MIDNIGHT }
 
     /** One leg between stop i and i+1, or why it is unusable. */
     private record LegResult(OsrmRoutingClient.Status status, OsrmRoutingClient.Leg leg) {}
@@ -529,21 +743,24 @@ public class ItineraryPreviewService {
             int wait = calculateWaitMinutes(arrival, dwell, intervals);
             if (wait < 0) {
                 return new ScheduleComputationResult(noFeasiblePlan(criteria, orderedIds,
-                    List.of("Địa điểm '" + loc.name() + "' không có khung giờ mở cửa phù hợp cho thời điểm đến lúc " + arrival + ".")));
+                    List.of("Địa điểm '" + loc.name() + "' không có khung giờ mở cửa phù hợp cho thời điểm đến lúc " + arrival + ".")),
+                    Failure.CLOSED_ON_ARRIVAL, i);
             }
 
             int arrivalMins = arrival.getHour() * 60 + arrival.getMinute();
             int departureMins = arrivalMins + wait + dwell;
             if (departureMins >= 24 * 60) {
                 return new ScheduleComputationResult(noFeasiblePlan(criteria, orderedIds,
-                    List.of("Thời gian kết thúc tham quan tại '" + loc.name() + "' vượt quá trong ngày.")));
+                    List.of("Thời gian kết thúc tham quan tại '" + loc.name() + "' vượt quá trong ngày.")),
+                    Failure.PAST_MIDNIGHT, i);
             }
 
             LocalTime departure = LocalTime.of(departureMins / 60, departureMins % 60);
             if (departure.isAfter(endTime)) {
                 return new ScheduleComputationResult(noFeasiblePlan(criteria, orderedIds,
                     List.of("Thời gian tham quan tại '" + loc.name() + "' kết thúc lúc " + departure
-                        + ", vượt quá giờ kết thúc hành trình " + endTime + ".")));
+                        + ", vượt quá giờ kết thúc hành trình " + endTime + ".")),
+                    Failure.PAST_END, i);
             }
 
             Integer travelMinutes = null;
@@ -556,7 +773,8 @@ public class ItineraryPreviewService {
                 }
                 if (legResult.status() != OsrmRoutingClient.Status.VERIFIED || legResult.leg() == null) {
                     return new ScheduleComputationResult(noFeasiblePlan(criteria, orderedIds,
-                        List.of("Không tìm được tuyến đường lái xe khả thi giữa các điểm tham quan đã chọn.")));
+                        List.of("Không tìm được tuyến đường lái xe khả thi giữa các điểm tham quan đã chọn.")),
+                        Failure.NO_ROUTE, i + 1);
                 }
                 OsrmRoutingClient.Leg leg = legResult.leg();
                 travelDistanceMeters = leg.distanceMeters();
@@ -564,7 +782,8 @@ public class ItineraryPreviewService {
                 int nextArrivalMins = departureMins + travelMinutes;
                 if (nextArrivalMins >= 24 * 60) {
                     return new ScheduleComputationResult(noFeasiblePlan(criteria, orderedIds,
-                        List.of("Thời gian di chuyển từ '" + loc.name() + "' đến điểm kế tiếp vượt quá trong ngày.")));
+                        List.of("Thời gian di chuyển từ '" + loc.name() + "' đến điểm kế tiếp vượt quá trong ngày.")),
+                        Failure.PAST_MIDNIGHT, i + 1);
                 }
                 current = LocalTime.of(nextArrivalMins / 60, nextArrivalMins % 60);
             }
@@ -639,6 +858,17 @@ public class ItineraryPreviewService {
                 "Dịch vụ định tuyến đang bận xử lý yêu cầu khác; vui lòng thử lại."
             );
         }
+    }
+
+    /** RT-ITIN-P1A: says how many other places have no verified hours that day versus how many are closed. */
+    private String closedVersusUnknown(List<PublicView> catalog, PublicView start, LocalDate date) {
+        int unknown = 0, closed = 0;
+        for (PublicView view : catalog) {
+            if (view.id().equals(start.id()) || !effectiveIntervals(view.metadata(), date).isEmpty()) continue;
+            if (view.metadata() == null || view.metadata().hoursOn(date).state() == State.UNKNOWN) unknown++;
+            else closed++;
+        }
+        return "Ngày " + date + ": " + unknown + " địa điểm khác chưa có giờ mở cửa được kiểm chứng, " + closed + " địa điểm đóng cửa.";
     }
 
     public List<EffectiveInterval> effectiveIntervals(VisitMetadata metadata, LocalDate date) {
@@ -787,6 +1017,10 @@ public class ItineraryPreviewService {
 
     private void validateRequest(ItineraryPreviewRequest request) {
         if (request == null) throw DomainException.bad("Dữ liệu yêu cầu không được để trống.");
+        if (request.returnToBranch() && request.startBranchId() == null)
+            throw DomainException.bad("Cần chọn chi nhánh xuất phát khi yêu cầu quay về chi nhánh.");
+        if (request.startBranchId() != null && request.startBranchId().isBlank())
+            throw DomainException.bad("Chi nhánh xuất phát không hợp lệ.");
         if (request.tripDate() == null) throw DomainException.bad("Ngày hành trình không được để trống.");
         if (request.startTime() == null || !request.startTime().matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))
             throw DomainException.bad("Giờ bắt đầu phải theo định dạng HH:mm.");

@@ -6,7 +6,6 @@ import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewRequest;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse;
 import com.carrental.modules.ai.itinerary.service.ItineraryPreviewService;
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.carrental.modules.ai.routing.LocationRouteService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,7 +33,6 @@ import static org.mockito.Mockito.*;
 class ItineraryPreviewServiceTest {
     @Mock private LocationService locations;
     @Mock private OsrmRoutingClient routing;
-    @Mock private QwenItinerarySequencePlanner planner;
 
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-20T00:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
     private final Actor user = new Actor("u1", "USER", "Khách hàng");
@@ -47,7 +45,7 @@ class ItineraryPreviewServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ItineraryPreviewService(locations, routing, planner, clock);
+        service = new ItineraryPreviewService(locations, routing, clock);
 
         var hoursA = new Hours(State.INTERVALS, List.of(new Interval("07:30", "17:00", false)));
         var metaA = new VisitMetadata("Asia/Ho_Chi_Minh", Map.of(DayOfWeek.TUESDAY, hoursA), Map.of(), 60,
@@ -71,9 +69,8 @@ class ItineraryPreviewServiceTest {
 
     @Test
     void successfulPreviewWithCalculatedTimelineAndFingerprint() {
-        when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB, locC));
-        when(planner.planSequence(eq("loc-a"), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of("loc-a", "loc-b"), "QWEN_OPTIMIZED"));
+        // Two places: the only feasible order is loc-a -> loc-b (the search examines it like any other).
+        when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
 
         // 2026-10-20 là Thứ Ba
         LocalDate tripDate = LocalDate.parse("2026-10-20");
@@ -119,13 +116,10 @@ class ItineraryPreviewServiceTest {
     @Test
     void directPreviewItineraryPreviewAndSaveAllMapSharedOsrmSaturationTo429() {
         when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
-        when(planner.planSequence(eq("loc-a"), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(
-                List.of("loc-a", "loc-b"), "QWEN_OPTIMIZED"));
         var capacity = new AiProviderCapacity();
         var sharedRouter = new OsrmRoutingClient(
             new ObjectMapper(), URI.create("http://127.0.0.1:1"), capacity);
-        var itinerary = new ItineraryPreviewService(locations, sharedRouter, planner, clock);
+        var itinerary = new ItineraryPreviewService(locations, sharedRouter, clock);
         var directRoute = new LocationRouteService(locations, sharedRouter, true);
 
         try (var first = capacity.acquire(AiProviderCapacity.Provider.OSRM);
@@ -141,7 +135,6 @@ class ItineraryPreviewServiceTest {
                     "loc-a", null, List.of("loc-a", "loc-b"), "fingerprint"))
                 .status.value());
         }
-        verify(planner, times(1)).planSequence(eq("loc-a"), anyList(), anyInt(), any(AiRequestDeadline.class));
     }
 
     @Test
@@ -167,31 +160,16 @@ class ItineraryPreviewServiceTest {
     }
 
     @Test
-    void returnsUnavailableWhenQwenFailsOrIsDisabled() {
+    void returnsUnavailableWhenOsrmIsUnavailable() {
         when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
-        when(planner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(503, "Dịch vụ AI hiện không khả dụng (bị tắt)."));
+        when(routing.route(anyList(), any(AiRequestDeadline.class)))
+            .thenReturn(new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.UNAVAILABLE, null, null, null, List.of()));
 
-        LocalDate validDate = LocalDate.parse("2026-10-20");
-        ItineraryPreviewRequest req = new ItineraryPreviewRequest(validDate, "08:00", "14:00", "loc-a", null);
-
-        var res = service.preview(user, req);
+        var res = service.preview(user, new ItineraryPreviewRequest(LocalDate.parse("2026-10-20"), "08:00", "14:00", "loc-a", null));
         assertEquals(ItineraryPreviewResponse.Status.UNAVAILABLE, res.status());
-        assertTrue(res.notices().get(0).contains("không khả dụng"));
+        assertEquals(List.of("Dịch vụ định tuyến OSRM hiện không khả dụng."), res.notices());
         assertNull(res.fingerprint());
-    }
-
-    @Test
-    void throwsTooManyRequestsWhenQwenIsBusy() {
-        when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
-        when(planner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(429, "Dịch vụ AI đang bận"));
-
-        LocalDate validDate = LocalDate.parse("2026-10-20");
-        ItineraryPreviewRequest req = new ItineraryPreviewRequest(validDate, "08:00", "14:00", "loc-a", null);
-
-        DomainException ex = assertThrows(DomainException.class, () -> service.preview(user, req));
-        assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.status);
+        assertNull(res.planSource(), "routing failure is not a search result");
     }
 
     @Test
@@ -210,8 +188,6 @@ class ItineraryPreviewServiceTest {
     @Test
     void returnsNoFeasiblePlanWhenOsrmHasNoRoute() {
         when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
-        when(planner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of("loc-a", "loc-b"), "QWEN_OPTIMIZED"));
 
         LocalDate validDate = LocalDate.parse("2026-10-20");
         ItineraryPreviewRequest req = new ItineraryPreviewRequest(validDate, "08:00", "12:00", "loc-a", null);
@@ -221,13 +197,13 @@ class ItineraryPreviewServiceTest {
         var res = service.preview(user, req);
         assertEquals(ItineraryPreviewResponse.Status.NO_FEASIBLE_PLAN, res.status());
         assertTrue(res.notices().get(0).contains("Không tìm được tuyến đường lái xe"));
+        assertTrue(res.notices().get(1).startsWith("Đã xét toàn bộ 1 thứ tự"), res.notices().toString());
+        assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH, res.planSource());
     }
 
     @Test
     void returnsNoFeasiblePlanWhenTimeExceedsEndTime() {
         when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
-        when(planner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of("loc-a", "loc-b"), "QWEN_OPTIMIZED"));
 
         LocalDate validDate = LocalDate.parse("2026-10-20");
         // Giờ bắt đầu 08:00, dwell 60, đi 90 phút (đến 10:30), dwell 90 phút -> 12:00 vượt quá endTime 11:00
@@ -272,8 +248,6 @@ class ItineraryPreviewServiceTest {
     @Test
     void changedWeeklyScheduleOrEvidenceProducesDifferentFingerprint() {
         when(locations.activeCatalog(user)).thenReturn(List.of(locA, locB));
-        when(planner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of("loc-a", "loc-b"), "QWEN_OPTIMIZED"));
         var leg1 = new OsrmRoutingClient.Leg(10000.0, 900.0);
         when(routing.route(anyList(), any(AiRequestDeadline.class))).thenReturn(new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.VERIFIED, 10000.0, 900.0, "OSM", List.of(leg1)));
 
@@ -351,32 +325,26 @@ class ItineraryPreviewServiceTest {
         assertTrue(ex.getMessage().contains("đã thay đổi"));
     }
 
-    /** G6.2 regression: the planner sees the same candidates in ID order whatever the catalog (name) order is. */
+    /** G6.2 regression, G3 form: the chosen order does not depend on the catalog (name) order. */
     @Test
-    void plannerReceivesIdOrderedCandidatesIndependentOfCatalogOrder() {
+    void orderAndFingerprintDoNotDependOnCatalogOrder() {
         LocalDate tripDate = LocalDate.parse("2026-10-20");
         var estimate = new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.VERIFIED, 10000.0, 900.0, "OSM",
             List.of(new OsrmRoutingClient.Leg(10000.0, 900.0)));
         when(routing.route(anyList(), any(AiRequestDeadline.class))).thenReturn(estimate);
-        when(planner.planSequence(eq("loc-a"), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of("loc-a", "loc-b"), "QWEN_OPTIMIZED"));
-        var seen = new ArrayList<List<String>>();
+        var results = new ArrayList<ItineraryPreviewResponse>();
         for (var catalog : List.of(List.of(locA, locB, locC), List.of(locC, locB, locA), List.of(locB, locA, locC))) {
             when(locations.activeCatalog(user)).thenReturn(catalog);
             var res = service.preview(user, new ItineraryPreviewRequest(tripDate, "08:00", "14:00", "loc-a", null));
             assertEquals(ItineraryPreviewResponse.Status.VALIDATED, res.status());
+            assertEquals(List.of("loc-a", "loc-b", "loc-c"), res.candidateSet().candidateIds());
+            results.add(res);
         }
-        @SuppressWarnings("unchecked")
-        org.mockito.ArgumentCaptor<List<QwenItinerarySequencePlanner.Candidate>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
-        verify(planner, times(3)).planSequence(eq("loc-a"), captor.capture(), anyInt(), any(AiRequestDeadline.class));
-        for (var candidates : captor.getAllValues()) seen.add(candidates.stream().map(QwenItinerarySequencePlanner.Candidate::id).toList());
-        assertEquals(List.of(List.of("loc-a", "loc-b", "loc-c"), List.of("loc-a", "loc-b", "loc-c"), List.of("loc-a", "loc-b", "loc-c")), seen);
-
-        clearInvocations(planner);
-        when(locations.activeCatalog(user)).thenReturn(List.of(locC, locB, locA));
-        service.preview(user, new ItineraryPreviewRequest(tripDate, "08:00", "14:00", "loc-a", "cat-1"));
-        verify(planner).planSequence(eq("loc-a"), captor.capture(), anyInt(), any(AiRequestDeadline.class));
-        assertEquals(List.of("loc-a", "loc-b", "loc-c"), captor.getValue().stream().map(QwenItinerarySequencePlanner.Candidate::id).toList(),
-            "preferred category only reorders non-start candidates; none of loc-b/loc-c is cat-1, so ID order stays");
+        // 08:00-14:00 fits all three; equal legs, so the IDs decide: a, b, c.
+        assertEquals(List.of("loc-a", "loc-b", "loc-c"), results.get(0).orderedLocationIds());
+        for (var res : results) {
+            assertEquals(results.get(0).orderedLocationIds(), res.orderedLocationIds());
+            assertEquals(results.get(0).fingerprint(), res.fingerprint());
+        }
     }
 }

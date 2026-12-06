@@ -20,7 +20,7 @@ function newKey() {
 
 /**
  * L4 (Q1/Q2): remaining rent = total − deposit, recorded once by pickup-branch Staff before handover;
- * Admin reverses a wrong record with a reason. DEMO only, never real money; an invoice does not prove payment.
+ * Admin reverses a wrong record with a reason. An invoice does not prove payment.
  */
 export default function RentalBalance({ booking, role, assignedPickup, onSaved }) {
   const balance = booking?.rentalBalance;
@@ -105,7 +105,6 @@ export default function RentalBalance({ booking, role, assignedPickup, onSaved }
   return (
     <section className="panel mb-5 space-y-3" aria-label="Phần tiền thuê còn lại">
       <h2 className="text-lg font-semibold">Phần tiền thuê còn lại — {rentalBalanceStatusLabels[balance.status] || "Chưa xác định"}</h2>
-      {balance.demo ? <Notice>Mô phỏng — Không chuyển tiền thật. Ghi nhận dưới đây là DEMO.</Notice> : null}
       <p>
         {balance.status === "DUE" ? "Còn lại cần thanh toán" : "Phần tiền thuê còn lại sau cọc"}: <strong>{money(balance.dueAmount)}</strong>
         {booking.deposit?.required ? ` (tổng ${money(booking.total)} trừ cọc ${money(booking.deposit.amount)} đã tính vào tiền thuê).` : ` (toàn bộ tổng ${money(booking.total)}; đơn không có cọc).`}

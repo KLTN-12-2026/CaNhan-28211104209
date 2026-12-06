@@ -85,3 +85,43 @@ test('physical check label is separated from the photo review', async () => {
   assert.doesNotMatch(container.textContent, /Trạng thái xác minh/);
   assert.match(container.textContent, /Chưa đủ ảnh/);
 });
+
+// RT-TABS: the profile page is split into "Hồ sơ", "GPLX" and "Bảo mật".
+const selectedTab = () => container.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+const panelHolding = (selector) => container.querySelector(selector)?.closest('[role="tabpanel"]');
+test('profile tabs: Hồ sơ first, GPLX when coming back from a quote, ?tab picks a known tab only', async () => {
+  await mount('');
+  assert.deepEqual([...container.querySelectorAll('[role="tab"]')].map(t => t.textContent), ['Hồ sơ', 'GPLX', 'Bảo mật']);
+  assert.equal(selectedTab(), 'Hồ sơ');
+  assert.equal(panelHolding('input[name="fullName"]').hidden, false);
+  assert.equal(panelHolding('input[name="licenseNumber"]').hidden, true);
+  assert.equal(panelHolding('input[name="current"]').hidden, true, 'password change sits in Bảo mật');
+  await mount(`?returnTo=${encodeURIComponent(backPath)}`);
+  assert.equal(selectedTab(), 'GPLX', 'arriving from a quote opens the licence tab');
+  assert.equal(panelHolding('input[name="licenseNumber"]').hidden, false);
+  assert.equal(backLink().closest('[role="tabpanel"]'), null, 'the way back stays above the tabs');
+  await mount('?tab=license');
+  assert.equal(selectedTab(), 'GPLX');
+  await mount('?tab=security');
+  assert.equal(selectedTab(), 'Bảo mật');
+  await mount('?tab=admin');
+  assert.equal(selectedTab(), 'Hồ sơ', 'an unknown tab falls back to Hồ sơ');
+});
+test('switching profile tabs keeps what was typed', async () => {
+  await mount('');
+  const name = container.querySelector('input[name="fullName"]');
+  name.value = 'Tên đang sửa';
+  const tab = (label) => [...container.querySelectorAll('[role="tab"]')].find(t => t.textContent === label);
+  await act(async () => tab('GPLX').click());
+  assert.equal(selectedTab(), 'GPLX');
+  await act(async () => tab('Hồ sơ').click());
+  assert.equal(container.querySelector('input[name="fullName"]').value, 'Tên đang sửa');
+});
+test('saving the licence reloads the page but stays on the GPLX tab', async () => {
+  await mount('?tab=license');
+  const form = container.querySelector('input[name="licenseNumber"]').closest('form');
+  await act(async () => { form.dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); });
+  assert.match(container.textContent, /Đã lưu thông tin GPLX/);
+  assert.equal(selectedTab(), 'GPLX');
+  assert.equal(panelHolding('input[name="licenseNumber"]').hidden, false);
+});

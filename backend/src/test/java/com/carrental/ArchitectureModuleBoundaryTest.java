@@ -24,7 +24,7 @@ class ArchitectureModuleBoundaryTest {
         Map.entry("contract", Set.of("booking")),
         Map.entry("invoice", Set.of("booking")),
         Map.entry("review", Set.of("booking")),
-        Map.entry("ai", Set.of("vehicle", "booking", "location"))
+        Map.entry("ai", Set.of("vehicle", "booking", "location", "branch"))
     );
 
     static String stripImportsAndComments(String sourceCode) {

@@ -11,8 +11,15 @@ public record ItineraryPreviewRequest(
     @NotBlank String startTime,
     @NotBlank String endTime,
     @NotBlank String startLocationId,
-    String preferredCategoryId
+    String preferredCategoryId,
+    String startBranchId,
+    boolean returnToBranch
 ) {
+    public ItineraryPreviewRequest(LocalDate tripDate, String startTime, String endTime,
+            String startLocationId, String preferredCategoryId) {
+        this(tripDate, startTime, endTime, startLocationId, preferredCategoryId, null, false);
+    }
+
     public LocalTime parsedStartTime() {
         return parseTime(startTime, "Giờ bắt đầu");
     }

@@ -106,9 +106,10 @@ class FreezePinTests(unittest.TestCase):
 
     def test_the_real_groups_name_the_files_the_freeze_is_about(self):
         prompts = fp.GROUPS['prompts']
-        for name in ('ChatPromptBuilder.java', 'QwenChatModel.java', 'QwenCriteriaParser.java', 'QwenItinerarySequencePlanner.java'):
+        for name in ('ChatPromptBuilder.java', 'QwenChatModel.java', 'QwenCriteriaParser.java', 'CriteriaExtractionContract.java'):
             self.assertTrue(any(p.endswith(name) for p in prompts), name)
             self.assertTrue(any((fp.REPO / p).is_file() for p in prompts if p.endswith(name)), name + ' exists')
+        self.assertFalse(any(p.endswith('QwenItinerarySequencePlanner.java') for p in prompts), 'G3: planner removed')
         self.assertEqual(['scripts/ai/evaluation/latency-thresholds.json'], fp.GROUPS['thresholds'])
         self.assertIn('backend/src/main/resources/ai/kdrive-knowledge.json', fp.GROUPS['catalog'])
 

@@ -28,6 +28,11 @@ spring:
 app:
   mail:
     mode: ${MAIL_MODE:}
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    from-name: ${MAIL_FROM_NAME:KDrive}
   email-otp-secret: ${EMAIL_OTP_SECRET:}
   return-settlement-demo: ${RETURN_SETTLEMENT_DEMO:true}
   return-policy-enabled: ${RETURN_POLICY_ENABLED:false}
@@ -37,8 +42,12 @@ app:
   rental-balance-demo: ${RENTAL_BALANCE_DEMO:true}
   deposit-method: ${DEPOSIT_METHOD:VNPAY_SANDBOX}
   deposit-enabled: ${DEPOSIT_ENABLED:false}
-  # TS1-QRIMG: optional PNG/JPEG of a bank QR shown for illustration on the DEMO deposit page (kept outside Git).
+  # TS1-QRIMG: optional PNG/JPEG of the bank QR shown on the QR deposit page (kept outside Git).
   deposit-qr-image: ${DEPOSIT_QR_IMAGE:}
+  # RT-QRREAL: receiving account printed in the transfer details (values kept outside Git; empty = "theo mã QR").
+  deposit-receiver-name: ${DEPOSIT_RECEIVER_NAME:}
+  deposit-receiver-bank: ${DEPOSIT_RECEIVER_BANK:}
+  deposit-receiver-account: ${DEPOSIT_RECEIVER_ACCOUNT:}
   vnpay-tmn-code: ${VNPAY_TMN_CODE:}
   vnpay-hash-secret: ${VNPAY_HASH_SECRET:}
   vnpay-return-url: ${VNPAY_RETURN_URL:http://localhost:5173/user/payment-return}
@@ -49,7 +58,19 @@ app:
   seed-enabled: ${SEED_ENABLED:false}
   seed-password: ${SEED_PASSWORD:}
   ai-recommendation-enabled: ${AI_RECOMMENDATION_ENABLED:false}
-  gemini-parser-enabled: ${GEMINI_PARSER_ENABLED:false}
+  # G1 (RT-GEM-CHAT): Gemini is the default chat model (free tier); AI_CHAT_PROVIDER=qwen selects local Qwen instead.
+  ai-chat-provider: ${AI_CHAT_PROVIDER:gemini}
+  # Read here (not only by @Value) so launchers that pass application.yml variables also pass the key.
+  gemini-api-key: ${GEMINI_API_KEY:}
+  gemini-chat-model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}
+  # One budget shared by every Gemini call, under the free tier of flash-lite (500/day, 15/minute).
+  gemini-daily-limit: ${GEMINI_DAILY_LIMIT:450}
+  gemini-per-minute-limit: ${GEMINI_PER_MINUTE_LIMIT:12}
+  # G2 (RT-GEM-PARSER): the criteria reader of the recommendation form; AI_CRITERIA_PROVIDER=qwen selects local Qwen.
+  ai-criteria-provider: ${AI_CRITERIA_PROVIDER:gemini}
+  # G4 (RT-ITIN-P2-EXPLAIN): Gemini words a VALIDATED itinerary; template = backend wording only, no Gemini call.
+  ai-itinerary-explanation: ${AI_ITINERARY_EXPLANATION:gemini}
+  gemini-itinerary-model: ${GEMINI_ITINERARY_MODEL:gemini-3.5-flash-lite}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
   qwen-model: ${QWEN_MODEL:qwen3:4b}
@@ -61,6 +82,6 @@ app:
   ai-embedding-model: ${AI_EMBEDDING_MODEL:qwen3-embedding:0.6b-q8_0}
   # Layers of the embedding model on the GPU; 0 keeps it on the CPU so it does not push the chat model out.
   ai-embedding-num-gpu: ${AI_EMBEDDING_NUM_GPU:0}
-  ai-daily-limit: ${AI_DAILY_LIMIT:6}
+  ai-daily-limit: ${AI_DAILY_LIMIT:10}
   ai-hotline: ${AI_HOTLINE:10008888}
   ai-hotline-sample: ${AI_HOTLINE_SAMPLE:true}

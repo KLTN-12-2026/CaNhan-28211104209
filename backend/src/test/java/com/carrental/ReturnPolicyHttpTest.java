@@ -73,15 +73,15 @@ class ReturnPolicyHttpTest {
     JsonNode body(org.springframework.mock.web.MockHttpServletResponse r)throws Exception{return json.readTree(r.getContentAsString());}
     @Test void quoteRequiresNoAckAndCreateRejectsMissingFalseOrStaleConsent()throws Exception{
         var i=bookingInput();var q=post(user,"/bookings/quote",i);assertEquals(200,q.getStatus());
-        assertEquals("same-branch-return-v1",body(q).at("/returnPolicy/version").asText());assertTrue(body(q).at("/returnPolicy/acceptedAt").isNull());
+        assertEquals("return-v2",body(q).at("/returnPolicy/version").asText());assertTrue(body(q).at("/returnPolicy/acceptedAt").isNull());
         assertEquals(409,post(user,"/bookings",i).getStatus());
-        i.put("returnPolicyVersion","same-branch-return-v1");assertEquals(400,post(user,"/bookings",i).getStatus());
+        i.put("returnPolicyVersion","return-v2");assertEquals(400,post(user,"/bookings",i).getStatus());
         i.put("returnPolicyAccepted",false);assertEquals(400,post(user,"/bookings",i).getStatus());
         i.put("returnPolicyAccepted",true);i.put("returnPolicyVersion","stale-v0");assertEquals(409,post(user,"/bookings",i).getStatus());
         assertEquals(0,jdbc.queryForObject("select count(*) from bookings",Integer.class));
     }
     @Test void acceptedSnapshotUsesServerClockAndIgnoresClientTerms()throws Exception{
-        var i=bookingInput();i.put("returnPolicyVersion","same-branch-return-v1");i.put("returnPolicyAccepted",true);i.put("returnPolicyAcceptedAt","2000-01-01T00:00:00Z");i.put("returnPolicy",Map.of("dailyPriceVnd",1,"text","fake"));
+        var i=bookingInput();i.put("returnPolicyVersion","return-v2");i.put("returnPolicyAccepted",true);i.put("returnPolicyAcceptedAt","2000-01-01T00:00:00Z");i.put("returnPolicy",Map.of("dailyPriceVnd",1,"text","fake"));
         var r=post(user,"/bookings",i);assertEquals(201,r.getStatus(),r.getContentAsString());var policy=body(r).get("returnPolicy");
         assertEquals(clock.instant().toString(),policy.get("acceptedAt").asText());assertEquals(650000,policy.at("/terms/dailyPriceVnd").asLong());assertEquals("Asia/Ho_Chi_Minh",policy.at("/terms/timeZone").asText());assertNotEquals("fake",policy.at("/terms/text").asText());
         assertEquals(policy,body(get(user,"/bookings/"+body(r).get("id").asText())).at("/booking/returnPolicy"));
@@ -89,21 +89,21 @@ class ReturnPolicyHttpTest {
     @Test void disabledFlagKeepsOldApiAndRefusesStaleOptIn()throws Exception{
         org.springframework.test.util.ReflectionTestUtils.setField(bookings,"returnPolicyEnabled",false);
         var i=bookingInput();assertTrue(body(post(user,"/bookings/quote",i)).get("returnPolicy").isNull());
-        var stale=new LinkedHashMap<>(i);stale.put("returnPolicyVersion","same-branch-return-v1");stale.put("returnPolicyAccepted",true);assertEquals(409,post(user,"/bookings",stale).getStatus());
+        var stale=new LinkedHashMap<>(i);stale.put("returnPolicyVersion","return-v2");stale.put("returnPolicyAccepted",true);assertEquals(409,post(user,"/bookings",stale).getStatus());
         var r=post(user,"/bookings",i);assertEquals(201,r.getStatus());assertTrue(body(r).get("returnPolicy").isNull());
     }
     @Test void changingFlagAfterQuoteRequiresNewQuote()throws Exception{
         var i=bookingInput();var q=post(user,"/bookings/quote",i);assertEquals(200,q.getStatus());i.put("returnPolicyVersion",body(q).at("/returnPolicy/version").asText());i.put("returnPolicyAccepted",true);
         org.springframework.test.util.ReflectionTestUtils.setField(bookings,"returnPolicyEnabled",false);assertEquals(409,post(user,"/bookings",i).getStatus());assertEquals(0,jdbc.queryForObject("select count(*) from bookings",Integer.class));
     }
-    @Test void crossBranchAndLegacyAreNotOptedIn()throws Exception{
-        var i=bookingInput();i.put("returnBranchId","hn");i.put("expectedTotal",2800000);var r=post(user,"/bookings",i);assertEquals(201,r.getStatus(),r.getContentAsString());assertTrue(body(r).get("returnPolicy").isNull());
+    @Test void crossBranchRequiresV2ConsentAndLegacyIsNotOptedIn()throws Exception{
+        var i=bookingInput();i.put("returnBranchId","hn");i.put("expectedTotal",2800000);i.put("returnPolicyVersion","return-v2");i.put("returnPolicyAccepted",true);var r=post(user,"/bookings",i);assertEquals(201,r.getStatus(),r.getContentAsString());assertEquals("return-v2",body(r).at("/returnPolicy/version").asText());
         assertEquals(200,post(user,"/bookings/"+body(r).get("id").asText()+"/actions",Map.of("next","CANCELLED","version",body(r).get("version").asLong(),"reason","End cross-branch fixture")).getStatus());
         i=bookingInput();i.remove("pickupDate");i.remove("returnDate");i.put("startAt","2026-11-01T03:00:00Z");i.put("endAt","2026-11-03T03:00:00Z");r=post(user,"/bookings",i);assertEquals(201,r.getStatus(),r.getContentAsString());assertTrue(body(r).get("returnPolicy").isNull());
     }
     void assertStoredAndContract(String id,String snapshot)throws Exception{
         assertEquals(snapshot,jdbc.queryForObject("select return_policy_snapshot from bookings where id=?",String.class,id));
-        var c=get(user,"/bookings/"+id+"/contract");assertEquals(200,c.getStatus());var stored=json.readTree(body(c).get(0).get("snapshot").asText());assertEquals(650000,stored.at("/returnPolicy/terms/dailyPriceVnd").asLong());assertEquals("same-branch-return-v1",stored.at("/returnPolicy/version").asText());assertEquals(clock.instant().toString(),stored.at("/returnPolicy/acceptedAt").asText());
+        var c=get(user,"/bookings/"+id+"/contract");assertEquals(200,c.getStatus());var stored=json.readTree(body(c).get(0).get("snapshot").asText());assertEquals(650000,stored.at("/returnPolicy/terms/dailyPriceVnd").asLong());assertEquals("return-v2",stored.at("/returnPolicy/version").asText());assertEquals(clock.instant().toString(),stored.at("/returnPolicy/acceptedAt").asText());
     }
     @Test void normalConfirmationUsesImmutableSnapshotAfterPriceAndFlagChange()throws Exception{
         org.springframework.test.util.ReflectionTestUtils.setField(bookings,"depositEnabled",false);var b=create();var snapshot=jdbc.queryForObject("select return_policy_snapshot from bookings where id=?",String.class,b.id());

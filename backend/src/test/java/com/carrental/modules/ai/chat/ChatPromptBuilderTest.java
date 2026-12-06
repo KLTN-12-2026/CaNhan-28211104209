@@ -141,9 +141,19 @@ class ChatPromptBuilderTest {
             ChatPromptBuilder.trim(List.of(new Turn(Role.USER, "u".repeat(501)), new Turn(Role.ASSISTANT, "a".repeat(700)))),
             "a customer turn over 500 characters is left out, an assistant turn of 700 is kept");
         assertEquals(List.of(), ChatPromptBuilder.trim(List.of(new Turn(Role.ASSISTANT, "a".repeat(1001)))));
-        // The longest approved entry is longer than a question and must survive as history.
-        int longest = KB.entries().stream().mapToInt(x -> x.answer().length()).max().orElseThrow();
-        assertTrue(longest > ChatPromptBuilder.MAX_MESSAGE && longest <= ChatPromptBuilder.MAX_ASSISTANT_TURN, "longest entry " + longest);
+        // The longest approved reply the chat can send (one entry with its trial notice, or two entries joined, at most
+        // ChatService.MAX_ANSWER_ENTRIES) is longer than a question and must survive as history. RT-QRREAL2: since K-B07
+        // lost its trial wording no single entry passes 500 characters, so the joined replies carry this check.
+        var service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
+            new org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(QwenChatModel.class));
+        var answers = KB.entries().stream().filter(x -> x.kind() == KnowledgeBase.Kind.ANSWER).map(KnowledgeBase.Entry::id).toList();
+        assertEquals(2, ChatService.MAX_ANSWER_ENTRIES);
+        int longest = 0;
+        for (String first : answers) {
+            longest = Math.max(longest, service.approvedText(List.of(first)).length());
+            for (String second : answers) if (!first.equals(second)) longest = Math.max(longest, service.approvedText(List.of(first, second)).length());
+        }
+        assertTrue(longest > ChatPromptBuilder.MAX_MESSAGE && longest <= ChatPromptBuilder.MAX_ASSISTANT_TURN, "longest reply " + longest);
     }
 
     @Test

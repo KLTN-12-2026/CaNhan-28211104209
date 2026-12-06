@@ -44,6 +44,7 @@ class ReturnSettlementHttpTest {
     final Actor user=new Actor("demo-user","USER","Synthetic"),staff=new Actor("demo-staff-dn","STAFF","Synthetic"),admin=new Actor("demo-admin","ADMIN","Synthetic");
     @org.springframework.boot.test.mock.mockito.SpyBean com.carrental.modules.contract.service.ContractService contracts;
     @BeforeEach void setup(){
+        keepV1 = true;
         org.mockito.Mockito.reset(contracts);
         jdbc.update("delete from staff_branches where user_id='demo-staff-hn' and branch_id='dn'");
         org.springframework.test.util.ReflectionTestUtils.setField(bookings,"returnPolicyEnabled",true);
@@ -65,14 +66,17 @@ class ReturnSettlementHttpTest {
     }
     JsonNode body(org.springframework.mock.web.MockHttpServletResponse r) throws Exception { return json.readTree(r.getContentAsString()); }
     BookingService.View current(String id) { return bookings.view(bookings.require(user, id)); }
+    boolean keepV1 = true;
     BookingService.View open(boolean policy, boolean calendar, String returnedBranch) throws Exception {
         org.springframework.test.util.ReflectionTestUtils.setField(bookings, "returnPolicyEnabled", policy);
         var b = bookings.create(user, new BookingService.Input("v1", "dn", returnedBranch,
             calendar ? null : Instant.parse("2026-10-26T03:00:00Z"), calendar ? null : Instant.parse("2026-10-28T03:00:00Z"),
             returnedBranch.equals("dn") ? 1300000L : 2800000L,
             calendar ? LocalDate.of(2026,10,26) : null, calendar ? LocalDate.of(2026,10,28) : null,
-            policy && calendar && returnedBranch.equals("dn") ? "same-branch-return-v1" : null,
-            policy && calendar && returnedBranch.equals("dn") ? true : null));
+            policy && calendar ? "return-v2" : null,
+            policy && calendar ? true : null));
+        // Regression fixture models an already saved v1 booking before confirmation.
+        if (keepV1 && b.returnPolicy()!=null) jdbc.update("update bookings set return_policy_version='same-branch-return-v1' where id=?",b.id());
         assertEquals(200, post(staff, "/bookings/"+b.id()+"/actions", Map.of("next","CONFIRMED","version",b.version())).getStatus());
         clock.value=Instant.parse("2026-10-26T03:00:00Z"); b=current(b.id());
         assertEquals(200, post(staff,"/bookings/"+b.id()+"/actions",Map.of("fuelLevel",6,"odometerKm",12000L,"next","IN_PROGRESS","version",b.version(),"condition","Synthetic handover","licenseChecked",true)).getStatus());
@@ -164,4 +168,95 @@ class ReturnSettlementHttpTest {
         try{var x=pool.submit(()->{start.await();return record(admin,b.id(),reverse).getStatus();});var y=pool.submit(()->{start.await();return post(staff,"/bookings/"+b.id()+"/actions",Map.of("next","COMPLETED","version",paid.version())).getStatus();});start.countDown();var statuses=new ArrayList<>(List.of(x.get(20,java.util.concurrent.TimeUnit.SECONDS),y.get(20,java.util.concurrent.TimeUnit.SECONDS)));Collections.sort(statuses);assertEquals(List.of(200,409),statuses);}finally{pool.shutdownNow();assertTrue(pool.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS));}
         var result=current(b.id());if(result.status().equals("COMPLETED")){assertEquals(0,result.returnSettlement().outstandingAmount());assertEquals(1,invoices(b.id()));}else{assertEquals("RETURNED",result.status());assertEquals(1950000,result.returnSettlement().outstandingAmount());assertEquals(0,invoices(b.id()));}
     }
+    Map<String,Object> penalty(String id,long amount,String reason) {
+        return Map.of("amountVnd",amount,"reason",reason,"expectedVersion",current(id).version());
+    }
+    int decide(String id,String pid,String status,String reason,long version)throws Exception {
+        var input=new LinkedHashMap<String,Object>();input.put("status",status);input.put("expectedVersion",version);
+        if(reason!=null)input.put("reason",reason);
+        return post(admin,"/bookings/"+id+"/other-penalties/"+pid+"/decision",input).getStatus();
+    }
+    @Test void v2PenaltyApprovalCollectionAndInvoice()throws Exception {
+        keepV1=false;var b=late();String id=b.id();String path="/bookings/"+id+"/other-penalties";
+        assertEquals(1950000,b.returnAssessment().lateRent());assertEquals(195000,b.returnAssessment().latePenalty());assertEquals(2145000,b.returnAssessment().lateTotal());
+        assertEquals(200,post(staff,path,penalty(id,100000,"Other violation")).getStatus());
+        var pending=current(id);assertEquals(b.version()+1,pending.version());assertEquals(2145000,pending.returnSettlement().originalAmount());assertEquals(409,complete(id));
+        var p=pending.returnAssessment().otherPenalties().get(0);assertEquals("PENDING_APPROVAL",p.status());assertEquals(staff.id(),p.proposedBy());
+        assertEquals(403,post(staff,path+"/"+p.id()+"/decision",Map.of("status","APPROVED","expectedVersion",pending.version())).getStatus());
+        assertEquals(409,decide(id,p.id(),"APPROVED",null,b.version()));
+        assertEquals(400,decide(id,p.id(),"REJECTED",null,pending.version()));
+        assertEquals(200,decide(id,p.id(),"APPROVED",null,pending.version()));
+        assertEquals(2245000,current(id).returnSettlement().originalAmount());assertEquals(409,complete(id));
+        assertEquals(409,decide(id,p.id(),"REJECTED","Too late",current(id).version()));
+        assertEquals(200,record(staff,id,entry(id,"RECEIPT",2245000)).getStatus());assertEquals(200,complete(id));
+        assertEquals(3545000,jdbc.queryForObject("select total from invoices where booking_id=?",Long.class,id));
+        var items=jdbc.queryForMap("select name,amount from invoice_items where invoice_id=(select id from invoices where booking_id=?) and name like 'Phạt khác%'",id);
+        assertEquals("Phạt khác (đã duyệt): Other violation",items.get("name"));assertEquals(100000,((Number)items.get("amount")).longValue());
+        assertEquals(195000,jdbc.queryForObject("select amount from invoice_items where invoice_id=(select id from invoices where booking_id=?) and name='Phạt trả muộn 10%'",Long.class,id));
+        assertEquals(1950000,jdbc.queryForObject("select amount from invoice_items where invoice_id=(select id from invoices where booking_id=?) and name='Tiền thuê ngày trễ'",Long.class,id));
+        assertEquals(409,post(staff,path,penalty(id,1,"After completion")).getStatus());
+    }
+    @Test void penaltyValidationRejectionAndWaiverOnTime()throws Exception {
+        keepV1=false;var b=open(true,true,"dn");clock.value=Instant.parse("2026-10-28T03:00:00Z");
+        String id=b.id(),path="/bookings/"+id+"/other-penalties";
+        assertEquals(409,post(staff,path,penalty(id,100,"Before return")).getStatus());
+        assertEquals(200,post(staff,"/bookings/"+id+"/actions",receipt(id)).getStatus());
+        for(var actor:List.of(user,admin,otherStaff))assertEquals(403,post(actor,path,penalty(id,100,"Wrong actor")).getStatus());
+        for(long amount:List.of(0L,-1L))assertEquals(400,post(staff,path,penalty(id,amount,"Invalid amount")).getStatus());
+        assertEquals(400,post(staff,path,penalty(id,1," ")).getStatus());
+        assertEquals(400,post(staff,path,Map.of("amountVnd",1.5,"reason","Fraction","expectedVersion",current(id).version())).getStatus());
+        assertEquals(400,post(staff,path,Map.of("amountVnd",1,"expectedVersion",current(id).version())).getStatus());
+        assertTrue(current(id).returnAssessment().otherPenalties().isEmpty());
+        var input=penalty(id,100,"First proposal");assertEquals(200,post(staff,path,input).getStatus());assertEquals(409,post(staff,path,input).getStatus());
+        var p=current(id).returnAssessment().otherPenalties().get(0);
+        assertEquals(409,complete(id));assertEquals(200,decide(id,p.id(),"REJECTED","No evidence",current(id).version()));
+        assertEquals(0,current(id).returnSettlement().originalAmount());
+        assertEquals(200,post(staff,path,penalty(id,200,"Second proposal")).getStatus());
+        p=current(id).returnAssessment().otherPenalties().get(1);assertEquals(200,decide(id,p.id(),"APPROVED",null,current(id).version()));
+        assertEquals(200,record(admin,id,entry(id,"WAIVER",200)).getStatus());assertEquals(200,complete(id));
+        assertEquals(1300000,jdbc.queryForObject("select sum(amount) from invoice_items where invoice_id=(select id from invoices where booking_id=?)",Long.class,id));
+    }
+    @Test void oneWayV2OnlyReturnBranchCanAssessProposeAndCollect()throws Exception {
+        keepV1=false;var b=open(true,true,"hn");String id=b.id();clock.value=Instant.parse("2026-10-30T03:00:00Z");
+        assertEquals(403,get(staff,"/bookings/"+id+"/return-preview").getStatus());
+        var preview=body(get(otherStaff,"/bookings/"+id+"/return-preview"));
+        assertEquals(2,preview.at("/assessment/lateDays").asInt());assertEquals(1300000,preview.at("/assessment/lateRent").asLong());assertEquals(130000,preview.at("/assessment/latePenalty").asLong());
+        var input=Map.of("next","RETURNED","version",b.version(),"condition","One way return","returnPreviewDate","2026-10-30","expectedLateAmount",1430000,"fuelLevel",5,"odometerKm",12150);
+        assertEquals(403,post(staff,"/bookings/"+id+"/actions",input).getStatus());assertEquals(200,post(otherStaff,"/bookings/"+id+"/actions",input).getStatus());
+        assertEquals(403,post(staff,"/bookings/"+id+"/other-penalties",penalty(id,1,"Wrong branch")).getStatus());
+        assertEquals(200,record(otherStaff,id,entry(id,"RECEIPT",1430000)).getStatus());
+        assertEquals(200,post(otherStaff,"/bookings/"+id+"/actions",Map.of("next","COMPLETED","version",current(id).version())).getStatus());
+    }
+
+    @Test void legacyProposalDoesNotBackfillLateCharge()throws Exception {
+        var b=open(false,false,"dn");clock.value=Instant.parse("2026-10-31T03:00:00Z");String id=b.id();
+        assertEquals(200,post(staff,"/bookings/"+id+"/actions",Map.of("next","RETURNED","version",b.version(),"condition","Legacy return","fuelLevel",5,"odometerKm",12150)).getStatus());
+        assertNull(current(id).returnAssessment());
+        assertEquals(200,post(staff,"/bookings/"+id+"/other-penalties",penalty(id,100,"Explicit proposal")).getStatus());
+        var a=current(id).returnAssessment();assertEquals(0,a.amountVnd());assertNull(a.lateTotal());assertEquals(0,current(id).returnSettlement().originalAmount());
+        var p=a.otherPenalties().get(0);assertEquals(200,decide(id,p.id(),"REJECTED","No evidence",current(id).version()));assertEquals(200,complete(id));
+    }
+    @Test void concurrentProposalsWithSameVersionOnlyPersistOne()throws Exception {
+        keepV1=false;var b=late();var input=penalty(b.id(),100,"Concurrent proposal");
+        var start=new java.util.concurrent.CountDownLatch(1);var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var x=pool.submit(()->{start.await();return post(staff,"/bookings/"+b.id()+"/other-penalties",input).getStatus();});
+            var y=pool.submit(()->{start.await();return post(staff,"/bookings/"+b.id()+"/other-penalties",input).getStatus();});
+            start.countDown();var statuses=new ArrayList<>(List.of(x.get(20,java.util.concurrent.TimeUnit.SECONDS),y.get(20,java.util.concurrent.TimeUnit.SECONDS)));
+            Collections.sort(statuses);assertEquals(List.of(200,409),statuses);
+        } finally {pool.shutdownNow();assertTrue(pool.awaitTermination(10,java.util.concurrent.TimeUnit.SECONDS));}
+        assertEquals(1,current(b.id()).returnAssessment().otherPenalties().size());assertEquals(b.version()+1,current(b.id()).version());
+        assertEquals(2145000,current(b.id()).returnSettlement().originalAmount());
+    }
+    @Test void v2PartialWaiverKeepsInvoiceRowsNonnegativeAndSnapshotGross()throws Exception {
+        keepV1=false;var b=late();String id=b.id();
+        assertEquals(200,record(admin,id,entry(id,"WAIVER",2000000)).getStatus());
+        assertEquals(200,record(staff,id,entry(id,"RECEIPT",145000)).getStatus());assertEquals(200,complete(id));
+        assertEquals(0,jdbc.queryForObject("select amount from invoice_items where invoice_id=(select id from invoices where booking_id=?) and name='Tiền thuê ngày trễ'",Long.class,id));
+        assertEquals(145000,jdbc.queryForObject("select amount from invoice_items where invoice_id=(select id from invoices where booking_id=?) and name='Phạt trả muộn 10%'",Long.class,id));
+        assertEquals(1445000,jdbc.queryForObject("select sum(amount) from invoice_items where invoice_id=(select id from invoices where booking_id=?)",Long.class,id));
+        var snapshot=json.readTree(jdbc.queryForObject("select snapshot from invoices where booking_id=?",String.class,id));
+        assertEquals(2145000,snapshot.at("/returnAssessment/lateTotal").asLong());assertEquals(2000000,snapshot.at("/returnSettlement/waivedAmount").asLong());
+    }
+
 }

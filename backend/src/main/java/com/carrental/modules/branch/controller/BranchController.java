@@ -12,6 +12,9 @@ import java.util.List;
  public record StatusInput(@NotBlank @Pattern(regexp="ACTIVE|INACTIVE") String status,@NotNull @PositiveOrZero Long expectedVersion){}
  public record RouteInput(@NotBlank String pickupBranchId,@NotBlank String returnBranchId,@Min(0) @Max(100000000)long fee,boolean enabled,@NotNull @PositiveOrZero Long expectedVersion){}
  public record Assignment(@NotBlank String userId,@NotBlank String branchId){}
+ public record CoordinatesInput(@DecimalMin("-90") @DecimalMax("90") java.math.BigDecimal latitude,@DecimalMin("-180") @DecimalMax("180") java.math.BigDecimal longitude,@NotNull @PositiveOrZero Long expectedVersion){}
+ @GetMapping("/admin/branch-coordinates") public List<BranchService.Coordinates> coordinates(@AuthenticationPrincipal Actor a){return service.allCoordinates(a);}
+ @PutMapping("/admin/branches/{id}/coordinates") public BranchService.Coordinates locate(@AuthenticationPrincipal Actor a,@PathVariable String id,@Valid @RequestBody CoordinatesInput i){return service.locate(a,id,i.latitude(),i.longitude(),i.expectedVersion());}
  @GetMapping("/branches") public Object branches(){return service.list();}
  @GetMapping("/branch-routes") public Object routes(){return service.routes();}
  @GetMapping("/me/branches") public Object assignments(@AuthenticationPrincipal Actor a){return service.assignments(a);}

@@ -36,7 +36,7 @@ class ChatServiceTest {
     final AtomicReference<String> content = new AtomicReference<>();
     final AtomicReference<String> envelope = new AtomicReference<>();
     /** N2: the stub's answer to the confirmation call; confirmation calls are not in {@link #requests}. */
-    final AtomicReference<String> confirm = new AtomicReference<>("{\"kq\":\"co\"}");
+    final AtomicReference<String> confirm = new AtomicReference<>("{\"y_chinh\":\"x\",\"kq\":\"co\"}");
     final AtomicInteger confirmCalls = new AtomicInteger();
     final AtomicInteger status = new AtomicInteger(200);
     HttpServer stub;
@@ -370,7 +370,7 @@ class ChatServiceTest {
         model("ANSWER", QwenChatModel.CODE_ANSWER, "K-B03");
         assertEquals(List.of("K-B03"), ask(loose).citations());
         assertEquals(1, confirmCalls.get());
-        for (String no : List.of("{\"kq\":\"khong\"}", "not json", "{}")) {
+        for (String no : List.of("{\"y_chinh\":\"x\",\"kq\":\"khong\"}", "not json", "{}")) {
             confirm.set(no);
             var a = ask(loose);
             assertEquals(List.of(), a.citations(), no);
@@ -492,10 +492,15 @@ class ChatServiceTest {
     /** R1 / D1: trial policies always open with the fixed notice (REVIEW #1, B5). */
     @Test
     void trialPoliciesAlwaysCarryTheNotice() throws Exception {
+        model("ANSWER", "Trả muộn bị tính thêm.", "K-D05");
+        var late = ask("Trả xe trễ bị phạt bao nhiêu?");
+        assertEquals(ChatService.EXPERIMENTAL_NOTICE + " " + answer("K-D05"), late.reply());
+        assertEquals(List.of(), late.guards());
+        // RT-QRREAL2 (03/12/2026): the QR deposit is a real channel; K-B07 is word for word, with no trial notice.
         model("ANSWER", "Cọc bằng 30% tiền thuê và không tính phí tuyến.", "K-B07");
         var deposit = ask("Tiền cọc là bao nhiêu?");
-        assertEquals(ChatService.EXPERIMENTAL_NOTICE + " " + answer("K-B07"), deposit.reply());
-        assertEquals(List.of(), deposit.guards());
+        assertEquals(answer("K-B07"), deposit.reply());
+        assertFalse(deposit.reply().contains("thử nghiệm") || deposit.reply().contains("không thu tiền thật"), deposit.reply());
         model("ANSWER", "Không có gì cả.", "K-H06");
         var collateral = ask("Có phải để lại xe máy hay giấy tờ không?");
         assertEquals(answer("K-H06"), collateral.reply(), "a non-trial entry has no notice");
@@ -514,7 +519,7 @@ class ChatServiceTest {
         assertEquals(new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
             new StaticListableBeanFactory().getBeanProvider(QwenChatModel.class)).approvedText(expected), a.reply());
         assertEquals(List.of(Guard.UNKNOWN_CITATION), a.guards());
-        assertTrue(a.reply().contains(ChatService.EXPERIMENTAL_NOTICE), "K-E02 is a trial policy");
+        assertFalse(a.reply().contains(ChatService.EXPERIMENTAL_NOTICE), "RT-QRREAL2: K-E02 is no longer a trial policy");
         assertTrue(a.citations().size() <= ChatService.MAX_ANSWER_ENTRIES);
     }
 

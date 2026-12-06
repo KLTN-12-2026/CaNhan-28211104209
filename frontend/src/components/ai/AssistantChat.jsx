@@ -4,7 +4,7 @@ import { Minus, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { DEMO_MODE } from '../../demo/config';
 import { useApiData } from '../../hooks/useApiData';
 import { sendChat } from '../../api/assistantChat';
-import { assistantQuota, assistantQuotaExhausted, assistantSearch } from '../../utils/assistant';
+import { assistantQuota, assistantQuotaExhausted } from '../../utils/assistant';
 import { money } from '../common/PageKit';
 import { CHAT_CUT_NOTICE, CHAT_MAX_MESSAGE, CHAT_SUGGESTIONS, chatHistory, limitChatInput, nextCriteria } from '../../utils/assistantChat';
 import { getErrorMessage } from '../../utils/roles';
@@ -13,13 +13,21 @@ import RouteExplorer from './RouteExplorer';
 /** Trip parameters for vehicle links, only when the turn's criteria are complete. */
 function tripSuffix(criteria) {
   const c = criteria || {};
-  return c.pickupDate && c.returnDate && c.pickupBranchId && c.returnBranchId && Number.isSafeInteger(c.budgetVndTotal) ? assistantSearch(c) : '';
+  if (!c.pickupDate || !c.returnDate || !c.pickupBranchId || !c.returnBranchId) return '';
+  // The catalog filter uses total including fees; chat budgets cover rental only.
+  const params = new URLSearchParams({ start: c.pickupDate, end: c.returnDate, pickupBranchId: c.pickupBranchId, returnBranchId: c.returnBranchId });
+  return `?${params}`;
 }
 
 function cardReasons(card, criteria) {
   const reasons = [];
-  if (Number.isInteger(criteria?.passengers)) reasons.push(`Đủ chỗ cho ${criteria.passengers} người`);
+  if (card.reasonCodes.includes('MODEL_MATCH')) reasons.push('Đúng mẫu bạn hỏi');
+  if (card.reasonCodes.includes('SIMILAR_MODEL')) reasons.push('Mẫu đang có tại KDrive');
+  if (card.reasonCodes.includes('DAY_AVAILABLE')) reasons.push('Còn trống ngày nhận · giá thuê 1 ngày');
+  if (card.reasonCodes.includes('GROUP_OPTION')) reasons.push(`Một xe trong phương án thuê nhiều xe · ${card.seats} chỗ`);
+  else if (Number.isInteger(criteria?.passengers) && card.seats >= criteria.passengers) reasons.push(`Đủ chỗ cho ${criteria.passengers} người`);
   if (card.reasonCodes.includes('WITHIN_TOTAL_BUDGET')) reasons.push('Trong tổng ngân sách');
+  if (card.reasonCodes.includes('WITHIN_DAILY_BUDGET')) reasons.push('Trong ngân sách mỗi ngày');
   if (card.reasonCodes.includes('TRANSMISSION_MATCH')) reasons.push('Khớp hộp số ưu tiên');
   return reasons.join(' · ');
 }
@@ -31,8 +39,12 @@ function ChatCards({ cards, criteria }) {
     {cards.map((card, index) => <article key={card.vehicleId}>
       {index === 0 && <span className="assistant-best">Gợi ý đầu tiên</span>}
       <h4>{card.vehicleName}</h4>
-      <strong>{money(card.total)}</strong>
-      <span className="assistant-total">Tổng tiền thuê và phí tuyến · {card.rentalDays} ngày</span>
+      <strong>{money(card.dailyPrice ?? card.total)}{card.dailyPrice != null ? '/ngày' : ''}</strong>
+      <span className="assistant-total">{card.dailyPrice != null
+        ? criteria?.budgetPeriod === 'DAILY' ? 'Giá tham khảo · trong ngân sách mỗi ngày'
+          : card.affordableDays != null ? `Ngân sách đủ khoảng ${card.affordableDays} ngày tiền thuê` : 'Giá niêm yết tham khảo'
+        : `Tổng tiền thuê và phí tuyến · ${card.rentalDays} ngày`}</span>
+      {card.dailyPrice != null && <p>Chưa kiểm tra lịch trống · chưa gồm phí tuyến</p>}
       {cardReasons(card, criteria) && <p>{cardReasons(card, criteria)}</p>}
       <Link to={`/vehicles/${encodeURIComponent(card.vehicleId)}${suffix}`}>Xem xe <span aria-hidden="true">↗</span></Link>
     </article>)}
@@ -106,7 +118,7 @@ export default function AssistantChat({ visible }) {
     const id = nextId.current++;
     setMessages(old => [...old, { id, role: 'user', text: message, pending: true }]);
     if (fromInput) { setText(''); setCut(false); }
-    // Sending another question keeps the unsent one on offer; sending that one clears it.
+    // Sending that question clears it at once; any answered question clears it too (below).
     setError(''); setUnsent(old => old === message ? null : old); inFlight.current = message;
     const run = ++generation.current, controller = new globalThis.AbortController();
     pending.current = controller; busyRef.current = true; setBusy(true);
@@ -116,6 +128,8 @@ export default function AssistantChat({ visible }) {
       // Cards keep the criteria of their own turn, so their links stay right after later turns.
       setMessages(old => [...old.map(m => m.id === id ? { ...m, pending: false } : m),
         { id: nextId.current++, role: 'assistant', text: data.reply, intent: data.intent, citations: data.citations, cards: data.cards, criteria: data.criteria, options: data.options, followUps: data.followUps }]);
+      // RT-CHAT-UNSENT (owner 04/12/2026): once a question is answered, an older failed one is no longer offered.
+      setUnsent(null);
       setCriteria(old => nextCriteria(old, data.criteria));
       setResponseQuota(data.quota);
       reloadQuota();
