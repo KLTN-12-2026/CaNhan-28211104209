@@ -186,6 +186,10 @@ public class ViolationNoticeHttpTest {
             assertNotNull(item.get("vehicleId"));assertNotNull(item.get("vehicleName"));
         }
         org.mockito.Mockito.verify(sender,org.mockito.Mockito.times(2)).send(org.mockito.ArgumentMatchers.eq(accountService.profile("demo-user").email()),org.mockito.ArgumentMatchers.eq("Thông báo vi phạm KDrive"),org.mockito.ArgumentMatchers.contains("VN-2026-123"));
+        var content=org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(sender,org.mockito.Mockito.times(2)).send(org.mockito.ArgumentMatchers.anyString(),org.mockito.ArgumentMatchers.anyString(),content.capture());
+        for(String body:content.getAllValues()){assertTrue(body.contains("1.500.000 VND"));assertTrue(body.contains("11/10/2026 20:01"));assertTrue(body.contains("20/10/2026"));assertFalse(body.contains("[Asia/Ho_Chi_Minh]"));}
+
     }
     @Test void invalidAmountsMissingFieldsCustodyAndPermissionsDoNotWrite(){
         var fix=createBookingFixture("COMPLETED","hn","dn","dn",true,true);
@@ -238,7 +242,7 @@ public class ViolationNoticeHttpTest {
         var response=post(path,adminToken,payment);assertEquals(HttpStatus.OK,response.getStatusCode());Map paid=response.getBody();
         assertEquals("ASSESSED",paid.get("status"));assertEquals(1500000,((Number)paid.get("requestedAmount")).intValue());
         assertEquals("COMPANY_PAID",((Map)paid.get("fine")).get("paymentStatus"));
-        var claim=post("/"+id+"/actions",adminToken,Map.of("next","CLAIMED","version",version(paid),"note","Gửi yêu cầu hoàn trả"));
+        var claim=post("/"+id+"/actions",adminToken,Map.of("next","CLAIMED","version",version(paid),"note","Gửi yêu cầu hoàn trả","claimDueDate","2026-10-20"));
         assertEquals(HttpStatus.OK,claim.getStatusCode());assertEquals("CLAIMED",claim.getBody().get("status"));
         assertEquals(1,jdbc.queryForObject("select count(*) from incident_events where case_id=? and action='COMPANY_PAID' and requested_amount=1500000",Integer.class,id));
     }

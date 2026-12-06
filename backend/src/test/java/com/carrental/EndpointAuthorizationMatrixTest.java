@@ -207,12 +207,17 @@ class EndpointAuthorizationMatrixTest {
         r("API-107", "POST", "/incidents/{id}/fine-payment", "/incidents/{id}/fine-payment", "UNPAID completed dn->hn notice; customer paid with evidence", "401 401 403 403 403 200 200 404 200"),
         r("API-108", "POST", "/incidents/{id}/resend-notice", "/incidents/{id}/resend-notice", "notice with no successful mail delivery", "401 401 403 403 403 200 200 404 200")
     );
-    // B1 + B2 + B3 + B4 together declare every runtime mapping.
-    static final List<Row> ALL = Stream.of(B1, B2, B3, B4).flatMap(List::stream).toList();
+    static final List<Row> B5 = List.of(
+        r("API-109", "GET", "/incidents/my-claims", "/incidents/my-claims", "owned compensation claims", "401 401 200 200 200 403 403 403 403"),
+        r("API-110", "POST", "/incidents/{id}/claim-payment", "/incidents/{id}/claim-payment", "CLAIMED compensation; full customer payment", "401 401 403 403 403 200 200 404 200"),
+        r("API-111", "POST", "/incidents/{id}/resend-claim", "/incidents/{id}/resend-claim", "claim with no successful email", "401 401 403 403 403 200 200 404 200")
+    );
+    // B1 + B2 + B3 + B4 + B5 together declare every runtime mapping.
+    static final List<Row> ALL = Stream.of(B1, B2, B3, B4, B5).flatMap(List::stream).toList();
     static final List<Row> WRITES = Stream.concat(B2.stream(), B3.stream()).toList();
 
     static Stream<Case> cases() {
-        return ALL.stream().filter(row -> !B4.contains(row)).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
+        return ALL.stream().filter(row -> !B4.contains(row) && !B5.contains(row)).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
     }
 
     @Autowired MockMvc mvc;
@@ -370,12 +375,12 @@ class EndpointAuthorizationMatrixTest {
             }
         });
         List<String> declared = ALL.stream().map(Row::key).toList();
-        assertEquals(108, actual.size()); assertEquals(108, declared.size());
+        assertEquals(111, actual.size()); assertEquals(111, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
         assertEquals(50, B1.size()); assertEquals(24, B2.size()); assertEquals(31, B3.size());
         assertEquals(3, B4.size());
-        assertEquals(108, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
+        assertEquals(111, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
         for (Row row : ALL) assertEquals(9, row.statuses.split(" ").length, row.id);
         assertTrue(WRITES.stream().allMatch(row -> !row.method.equals("GET")), "B2/B3 hold writes only");
         assertTrue(B3.stream().allMatch(row -> row.pattern.startsWith("/admin/") && row.statuses.startsWith(ADMIN_ONLY)), "B3 is admin-only");
@@ -431,6 +436,30 @@ class EndpointAuthorizationMatrixTest {
             assertNotNull(jdbc.queryForObject("select email_sent_at from incident_cases where id=?",Object.class,id));
             assertEquals("UNPAID",jdbc.queryForObject("select fine_payment_status from incident_cases where id=?",String.class,id));
         }
+    }
+
+    static Stream<Case> claimCases() { return B5.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row,who))); }
+    @ParameterizedTest(name = "{0}") @MethodSource("claimCases")
+    void compensationAuthorizationMatrix(Case c) throws Exception {
+        Account owner=account(c.who==Who.U0?Who.U0:Who.U1);
+        Account caller=Set.of(Who.U0,Who.U1).contains(c.who)?owner:actors.get(c.who);
+        Booking booking=booking(owner,"COMPLETED","dn","hn");String id=UUID.randomUUID().toString();
+        jdbc.update("insert into incident_cases(id,booking_id,reported_by,kind,occurred_at,reported_at,description,status,assessed_damage,third_party_coverage,requested_amount,responsibility_basis,version,claim_due_date) values(?,?,?,'DAMAGE',?,?,'Matrix claim','CLAIMED',1500000,0,1500000,'Matrix basis',0,?)",id,booking.id,actors.get(Who.SP).id,java.sql.Timestamp.from(Instant.now().minusSeconds(3600)),java.sql.Timestamp.from(Instant.now()),java.sql.Date.valueOf(LocalDate.now(VN).plusDays(3)));
+        var request=request(HttpMethod.valueOf(c.row.method),"/api/v1"+c.row.url.replace("{id}",id));
+        if(c.row.method.equals("POST"))request.contentType("application/json").content(json.writeValueAsString(c.row.id.equals("API-110")?Map.of("version",0,"next","CUSTOMER_PAID","amount",1500000,"evidence","Matrix claim receipt"):Map.of("version",0)));
+        authenticate(request,c.who,caller);String before=businessState();var response=mvc.perform(request).andReturn().getResponse();
+        assertEquals(c.row.status(c.who),response.getStatus(),c+" -> "+response.getContentAsString());
+        if(response.getStatus()>=400){assertEquals(before,businessState());denied(c,response);}
+        else if(c.row.id.equals("API-109")){
+            var body=json.readTree(response.getContentAsByteArray());var list=body.path("claims");assertTrue(list.isArray());
+            for(var item:list)assertEquals(caller.id,jdbc.queryForObject("select user_id from bookings where id=?",String.class,item.at("/incident/bookingId").asText()));
+            if(Set.of(Who.U0,Who.U1).contains(c.who))assertTrue(java.util.stream.StreamSupport.stream(list.spliterator(),false).anyMatch(item->id.equals(item.at("/incident/id").asText())));else assertTrue(list.isEmpty());
+            assertEquals(0,body.at("/debt/count").asInt());assertEquals(before,businessState());
+        }else if(c.row.id.equals("API-110")){
+            assertEquals("CUSTOMER_PAID",jdbc.queryForObject("select claim_payment_status from incident_cases where id=?",String.class,id));
+            assertEquals("Matrix claim receipt",jdbc.queryForObject("select claim_payment_evidence from incident_cases where id=?",String.class,id));
+            assertEquals(1,count("select count(*) from incident_events where case_id=? and actor_id=? and action='CUSTOMER_PAID'",id,caller.id));
+        }else assertNotNull(jdbc.queryForObject("select claim_email_sent_at from incident_cases where id=?",Object.class,id));
     }
 
     String resolve(String url, Who who) {

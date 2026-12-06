@@ -4,7 +4,11 @@ import com.carrental.security.Actor;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 @RestController @RequestMapping("/api/v1/incidents") public class IncidentController {
- private final IncidentService service;public IncidentController(IncidentService s){service=s;}
+ private final IncidentService service;private final com.carrental.modules.operation.service.CompensationPolicy compensation;
+ public IncidentController(IncidentService s,com.carrental.modules.operation.service.CompensationPolicy c){service=s;compensation=c;}
+ @GetMapping("/my-claims") public Object myClaims(@AuthenticationPrincipal Actor a){a.require("USER");return java.util.Map.of("claims",service.myClaims(a),"debt",compensation.debt(a.id()));}
+ @PostMapping("/{id}/claim-payment") public Object settleClaim(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody IncidentService.ClaimPayment i){return service.settleClaim(a,id,i);}
+ @PostMapping("/{id}/resend-claim") public Object resendClaim(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody IncidentService.Version i){return service.resendClaim(a,id,i);}
  @GetMapping("/my-violations") public Object myNotices(@AuthenticationPrincipal Actor a){return service.myNotices(a);}
  @PostMapping("/{id}/fine-payment") public Object payFine(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody IncidentService.FinePayment i){return service.payFine(a,id,i);}
  @PostMapping("/{id}/resend-notice") public Object resendFine(@AuthenticationPrincipal Actor a,@PathVariable String id,@RequestBody IncidentService.Version i){return service.resendFine(a,id,i);}

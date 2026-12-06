@@ -22,9 +22,13 @@ import java.util.*;
  public record Version(long version){}
  public record FineView(String noticeNumber,String issuingAuthority,String violationAct,Long fineAmount,LocalDate fineDueDate,String paymentStatus,String paymentEvidence,Instant emailSentAt){}
  public record MyNotice(View incident,String vehicleId,String vehicleName){}
- public record Update(String next,long version,long assessedDamage,long thirdPartyCoverage,long requestedAmount,String responsibilityBasis,String note){}
- public record View(String id,String bookingId,String kind,Instant occurredAt,Instant reportedAt,String description,String evidenceReference,String status,long assessedDamage,long thirdPartyCoverage,long requestedAmount,String responsibilityBasis,long version,FineView fine){}
- private View view(IncidentCase c){return new View(c.id,c.bookingId,c.kind,c.occurredAt,c.reportedAt,c.description,c.evidenceReference,c.status,c.assessedDamage,c.thirdPartyCoverage,c.requestedAmount,c.responsibilityBasis,c.version,c.noticeNumber==null?null:new FineView(c.noticeNumber,c.issuingAuthority,c.violationAct,c.fineAmount,c.fineDueDate,c.finePaymentStatus,c.finePaymentEvidence,c.emailSentAt));}
+ public record Update(String next,long version,long assessedDamage,long thirdPartyCoverage,long requestedAmount,String responsibilityBasis,String note,LocalDate claimDueDate){
+  public Update(String next,long version,long assessedDamage,long thirdPartyCoverage,long requestedAmount,String responsibilityBasis,String note){this(next,version,assessedDamage,thirdPartyCoverage,requestedAmount,responsibilityBasis,note,null);}
+ }
+ public record ClaimPayment(String next,Long version,java.math.BigDecimal amount,String evidence){}
+ public record ClaimView(LocalDate dueDate,String paymentStatus,String paymentEvidence,Instant settledAt,Instant emailSentAt){}
+ public record View(String id,String bookingId,String kind,Instant occurredAt,Instant reportedAt,String description,String evidenceReference,String status,long assessedDamage,long thirdPartyCoverage,long requestedAmount,String responsibilityBasis,long version,FineView fine,ClaimView claim){}
+ private View view(IncidentCase c){return new View(c.id,c.bookingId,c.kind,c.occurredAt,c.reportedAt,c.description,c.evidenceReference,c.status,c.assessedDamage,c.thirdPartyCoverage,c.requestedAmount,c.responsibilityBasis,c.version,c.noticeNumber==null?null:new FineView(c.noticeNumber,c.issuingAuthority,c.violationAct,c.fineAmount,c.fineDueDate,c.finePaymentStatus,c.finePaymentEvidence,c.emailSentAt),new ClaimView(c.claimDueDate,c.claimPaymentStatus,c.claimPaymentEvidence,c.claimSettledAt,c.claimEmailSentAt));}
  public List<View> list(Actor a,String bookingId){bookings.require(a,bookingId);return repo.findAll().stream().filter(c->c.bookingId.equals(bookingId)).map(this::view).toList();}
  @Transactional public View create(Actor a,Input i){
   if(i.fine()!=null)staffOrAdmin(a);
@@ -62,6 +66,7 @@ import java.util.*;
   var c=repo.lock(id).orElseThrow(DomainException::missing);bookings.require(a,c.bookingId);
   if(c.version!=i.version())throw DomainException.conflict("Hồ sơ đã thay đổi.");
   if("CLOSED".equals(c.status))throw DomainException.conflict("Hồ sơ đã đóng.");
+  if(c.claimPaymentStatus!=null&&!"CLOSED".equals(i.next()))throw DomainException.conflict("Khoản bồi thường đã xử lý; chỉ được đóng hồ sơ.");
   text(i.note());String next=i.next();if(next==null)throw DomainException.bad("Thiếu trạng thái.");
   if(a.is("USER")){
    if(!"DISPUTED".equals(next)||!"CLAIMED".equals(c.status))throw DomainException.forbidden();
@@ -73,10 +78,13 @@ import java.util.*;
    c.assessedDamage=i.assessedDamage();c.thirdPartyCoverage=i.thirdPartyCoverage();c.requestedAmount=i.requestedAmount();c.responsibilityBasis=i.responsibilityBasis().strip();
   }else if("CLAIMED".equals(next)){
    a.require("ADMIN");if(!"ASSESSED".equals(c.status))throw DomainException.conflict("Cần đánh giá có căn cứ trước khi gửi yêu cầu.");
-  }else if("CLOSED".equals(next)){a.require("ADMIN");}
+     if(c.requestedAmount>0&&(i.claimDueDate()==null||!i.claimDueDate().isAfter(clock.instant().atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate())||i.claimDueDate().getYear()>9999))throw DomainException.bad("Hạn trả bồi thường phải sau hôm nay theo giờ Việt Nam.");
+   c.claimDueDate=c.requestedAmount>0?i.claimDueDate():null;c.claimEmailSentAt=null;
+  }else if("CLOSED".equals(next)){a.require("ADMIN");if(c.requestedAmount>0&&c.claimPaymentStatus==null)throw DomainException.conflict("Cần ghi nhận đã trả hoặc miễn trước khi đóng hồ sơ.");}
   else throw DomainException.bad("Thao tác không được hỗ trợ.");
   String previous=c.status;c.status=next;repo.flush();
-  event(c,a,previous,next,i.note()+" | thiệt hại="+c.assessedDamage+"; bên khác="+c.thirdPartyCoverage+"; yêu cầu="+c.requestedAmount);
+  event(c,a,previous,next,i.note()+" | thiệt hại="+c.assessedDamage+"; bên khác="+c.thirdPartyCoverage+"; yêu cầu="+c.requestedAmount+"; hạn trả="+c.claimDueDate);
+  if("CLAIMED".equals(next)&&c.requestedAmount>0)publisher.publishEvent(new CompensationMail.Requested(c.id,a));
   return view(c);
  }
  public List<MyNotice> myNotices(Actor a){
@@ -103,6 +111,27 @@ import java.util.*;
   var c=repo.lock(id).orElseThrow(DomainException::missing);bookings.require(a,c.bookingId);
   if(c.noticeNumber==null)throw DomainException.bad("Hồ sơ không có thông báo phạt.");
   if(c.version!=version)throw DomainException.conflict("Hồ sơ đã thay đổi.");return c;
+ }
+ public List<MyNotice> myClaims(Actor a){
+  a.require("USER");return repo.findClaimsForUser(a.id()).stream().map(c->{var b=bookings.require(a,c.bookingId);return new MyNotice(view(c),b.vehicleId,b.vehicleName);}).toList();
+ }
+ @Transactional public View settleClaim(Actor a,String id,ClaimPayment i){
+  staffOrAdmin(a);var c=repo.lock(id).orElseThrow(DomainException::missing);bookings.require(a,c.bookingId);
+  if(i.version()==null)throw DomainException.bad("Cần phiên bản hồ sơ.");
+  if(c.version!=i.version())throw DomainException.conflict("Hồ sơ đã thay đổi.");
+  if(c.requestedAmount<=0||!Set.of("ASSESSED","CLAIMED","DISPUTED").contains(c.status)||c.claimPaymentStatus!=null)throw DomainException.conflict("Khoản bồi thường không còn chờ xử lý.");
+  if("WAIVED".equals(i.next()))a.require("ADMIN");
+  else if(!"CUSTOMER_PAID".equals(i.next()))throw DomainException.bad("Thao tác thanh toán không hợp lệ.");
+  text(i.evidence());
+  if("CUSTOMER_PAID".equals(i.next())&&(i.amount()==null||i.amount().compareTo(java.math.BigDecimal.valueOf(c.requestedAmount))!=0))throw DomainException.bad("Cần ghi nhận đủ đúng khoản yêu cầu bồi thường.");
+  c.claimPaymentStatus=i.next();c.claimPaymentEvidence=i.evidence().strip();c.claimSettledAt=clock.instant();repo.flush();
+  event(c,a,c.status,i.next(),i.evidence()+" | yêu cầu="+c.requestedAmount);return view(c);
+ }
+ @Transactional public View resendClaim(Actor a,String id,Version i){
+  staffOrAdmin(a);var c=repo.lock(id).orElseThrow(DomainException::missing);bookings.require(a,c.bookingId);
+  if(c.version!=i.version())throw DomainException.conflict("Hồ sơ đã thay đổi.");
+  if(!"CLAIMED".equals(c.status)||c.requestedAmount<=0||c.claimDueDate==null||c.claimPaymentStatus!=null||c.claimEmailSentAt!=null)throw DomainException.conflict("Yêu cầu không cần gửi lại.");
+  publisher.publishEvent(new CompensationMail.Requested(c.id,a));return view(c);
  }
  private void staffOrAdmin(Actor a){if(!a.is("STAFF")&&!a.is("ADMIN"))throw DomainException.forbidden();}
  private void text(String s){if(s==null||s.isBlank()||s.length()>1500)throw DomainException.bad("Cần nội dung có căn cứ, tối đa 1500 ký tự.");}

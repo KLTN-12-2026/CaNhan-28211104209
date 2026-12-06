@@ -339,21 +339,26 @@ class RoleJourneyHttpTest {
         refused(c.token, HttpMethod.POST, url, step("DISPUTED", 1), 403, "Không có quyền thực hiện thao tác.");
         refused(sr, HttpMethod.POST, url, step("CLAIMED", 1), 403, "Không có quyền thực hiện thao tác.");
         tick();
-        call(admin, HttpMethod.POST, url, step("CLAIMED", 1), 200);
+        refused(admin, HttpMethod.POST, url, step("CLAIMED", 1), 400, "Hạn trả bồi thường phải sau hôm nay theo giờ Việt Nam.");
+        call(admin, HttpMethod.POST, url, claim(1, LocalDate.of(2026, 12, 14)), 200);
         tick();
-        call(c.token, HttpMethod.POST, url, step("DISPUTED", 2), 200);
+        call(c.token, HttpMethod.POST, url, step("DISPUTED", 3), 200);
         tick();
-        call(sr, HttpMethod.POST, url, assess(3, 1000000, 0, 1000000), 200);
+        call(sr, HttpMethod.POST, url, assess(4, 1000000, 0, 1000000), 200);
         tick();
-        call(admin, HttpMethod.POST, url, step("CLAIMED", 4), 200);
+        call(admin, HttpMethod.POST, url, claim(5, LocalDate.of(2026, 12, 15)), 200);
         tick();
-        call(admin, HttpMethod.POST, url, step("CLOSED", 5), 200);
-        refused(admin, HttpMethod.POST, url, assess(6, 1000000, 0, 1000000), 409, "Hồ sơ đã đóng.");
+        refused(admin, HttpMethod.POST, url, step("CLOSED", 7), 409, "Cần ghi nhận đã trả hoặc miễn trước khi đóng hồ sơ.");
+        call(sr, HttpMethod.POST, "/incidents/" + incident + "/claim-payment",
+            m("next", "CUSTOMER_PAID", "version", 7, "amount", 1000000, "evidence", "Khách đã chuyển khoản đủ bồi thường"), 200);
+        tick();
+        call(admin, HttpMethod.POST, url, step("CLOSED", 8), 200);
+        refused(admin, HttpMethod.POST, url, assess(9, 1000000, 0, 1000000), 409, "Hồ sơ đã đóng.");
         var closed = jdbc.queryForMap("select status,assessed_damage,third_party_coverage,requested_amount from incident_cases where id=?", incident);
         assertEquals("CLOSED", closed.get("status")); assertEquals(1000000L, ((Number) closed.get("requested_amount")).longValue());
         var events = call(c.token, HttpMethod.GET, "/incidents/" + incident + "/events", null, 200);
         List<String> actions = new ArrayList<>(); events.forEach(e -> actions.add(e.path("action").asText()));
-        assertEquals(List.of("OPEN", "ASSESSED", "CLAIMED", "DISPUTED", "ASSESSED", "CLAIMED", "CLOSED"), actions);
+        assertEquals(List.of("OPEN", "ASSESSED", "CLAIMED", "DISPUTED", "ASSESSED", "CLAIMED", "CUSTOMER_PAID", "CLOSED"), actions);
         assertEquals("COMPLETED", col(id, "status"), "the incident has its own lifecycle");
         assertEquals(payments, count("select count(*) from payment_transactions where booking_id=?", id), "no automatic deduction from the deposit");
         assertEquals(refunds, count("select count(*) from payment_refunds where booking_id=?", id));
@@ -366,6 +371,9 @@ class RoleJourneyHttpTest {
     }
     Map<String, Object> step(String next, long version) {
         return m("next", next, "version", version, "assessedDamage", 0, "thirdPartyCoverage", 0, "requestedAmount", 0, "note", "Bước " + next);
+    }
+    Map<String, Object> claim(long version, LocalDate dueDate) {
+        return m("next", "CLAIMED", "version", version, "assessedDamage", 0, "thirdPartyCoverage", 0, "requestedAmount", 0, "note", "Bước CLAIMED", "claimDueDate", dueDate.toString());
     }
 
     // ------------------------------------------------------------------ J3

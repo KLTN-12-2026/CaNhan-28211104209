@@ -29,4 +29,9 @@ public class IncidentCase {
     public String finePaymentStatus;
     public String finePaymentEvidence;
     public Instant emailSentAt;
+    public LocalDate claimDueDate;
+    public String claimPaymentStatus;
+    public String claimPaymentEvidence;
+    public Instant claimSettledAt;
+    public Instant claimEmailSentAt;
 }

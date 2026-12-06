@@ -97,13 +97,15 @@ class RentalIntegrationTest {
   request(post("/api/v1/incidents"),dn,Map.of("bookingId",id,"kind","VIOLATION","occurredAt",start.plusSeconds(1).toString(),"description","Staff DN blocks vehicle now in HN","evidenceReference","TEST-ONLY","blockVehicle",true),403);
   request(post("/api/v1/incidents/"+caseId+"/actions"),hn,Map.of("next","ASSESSED","version",0,"assessedDamage",1000,"thirdPartyCoverage",900,"requestedAmount",500,"responsibilityBasis","Test basis","note","Test"),400);
   request(post("/api/v1/incidents/"+caseId+"/actions"),hn,Map.of("next","ASSESSED","version",0,"assessedDamage",1000,"thirdPartyCoverage",900,"requestedAmount",100,"responsibilityBasis","Test basis","note","Test"),200);
-  request(post("/api/v1/incidents/"+caseId+"/actions"),admin,Map.of("next","CLAIMED","version",1,"note","Approved based on evidence"),200);
-  request(post("/api/v1/incidents/"+caseId+"/actions"),user,Map.of("next","DISPUTED","version",2,"note","Please review evidence"),200);
+  request(post("/api/v1/incidents/"+caseId+"/actions"),admin,Map.of("next","CLAIMED","version",1,"note","Missing due date"),400);
+  String claimDueDate=clock.instant().atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate().plusDays(7).toString();
+  request(post("/api/v1/incidents/"+caseId+"/actions"),admin,Map.of("next","CLAIMED","version",1,"note","Approved based on evidence","claimDueDate",claimDueDate),200);
+  request(post("/api/v1/incidents/"+caseId+"/actions"),user,Map.of("next","DISPUTED","version",3,"note","Please review evidence"),200);
   assertEquals(4,jdbc.queryForObject("select count(*) from incident_events where case_id=?",Integer.class,caseId));
   assertEquals("OPEN",jdbc.queryForObject("select previous_status from incident_events where case_id=? and action='ASSESSED'",String.class,caseId));
   assertEquals("Test basis",jdbc.queryForObject("select responsibility_basis from incident_events where case_id=? and action='ASSESSED'",String.class,caseId));
   assertEquals(100L,jdbc.queryForObject("select requested_amount from incident_events where case_id=? and action='CLAIMED'",Long.class,caseId));
-  request(post("/api/v1/incidents/"+caseId+"/actions"),hn,Map.of("next","ASSESSED","version",3,"assessedDamage",2000,"thirdPartyCoverage",0,"requestedAmount",2000,"responsibilityBasis","Revised basis","note","Reassess"),200);
+  request(post("/api/v1/incidents/"+caseId+"/actions"),hn,Map.of("next","ASSESSED","version",4,"assessedDamage",2000,"thirdPartyCoverage",0,"requestedAmount",2000,"responsibilityBasis","Revised basis","note","Reassess"),200);
   assertEquals(1,jdbc.queryForObject("select count(*) from incident_events where case_id=? and action='ASSESSED' and responsibility_basis='Test basis' and requested_amount=100",Integer.class,caseId));
   assertEquals(1,jdbc.queryForObject("select count(*) from incident_events where case_id=? and action='ASSESSED' and previous_status='DISPUTED' and responsibility_basis='Revised basis' and requested_amount=2000",Integer.class,caseId));
   var events=request(get("/api/v1/incidents/"+caseId+"/events"),user,null,200);

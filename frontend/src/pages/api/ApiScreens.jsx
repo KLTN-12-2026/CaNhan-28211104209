@@ -1,3 +1,4 @@
+import { ClaimDetails, ClaimActions, MyCompensationClaims } from "../../components/booking/CompensationClaim";
 import { FineFields, FineDetails, FineActions, MyViolationNotices } from "../../components/booking/ViolationNotice";
 import ReturnSettlement, { SettlementSummary } from '../../components/booking/ReturnSettlement';
 import ReturnPolicySummary from '../../components/booking/ReturnPolicySummary';
@@ -252,6 +253,7 @@ function IncidentSection({ booking, records = [], area }) {
         `/incidents/${encodeURIComponent(incident.id)}/actions`,
         {
           next,
+          claimDueDate: form.get("claimDueDate") || null,
           version: incident.version,
           assessedDamage: Number(form.get("assessedDamage") || 0),
           thirdPartyCoverage: Number(form.get("thirdPartyCoverage") || 0),
@@ -354,6 +356,8 @@ function IncidentSection({ booking, records = [], area }) {
                     Lịch sử
                   </button>
                 </div>
+                <ClaimDetails incident={incident} />
+                <ClaimActions incident={incident} area={area} onChange={request.reload} />
                 {incident.fine ? <>
                   <FineDetails incident={incident} />
                   {area !== "user" ? <FineActions incident={incident} area={area} onChange={request.reload} /> : null}
@@ -406,8 +410,8 @@ function IncidentSection({ booking, records = [], area }) {
                 ) : null}
                 {(area !== "user" &&
                   (!incident.fine || incident.fine.paymentStatus === "COMPANY_PAID") &&
-                  ["OPEN", "DISPUTED"].includes(incident.status)) ||
-                (area === "admin" && incident.status === "ASSESSED") ? (
+                  ["OPEN", "DISPUTED"].includes(incident.status) && !incident.claim?.paymentStatus) ||
+                (area === "admin" && incident.status === "ASSESSED" && !incident.claim?.paymentStatus) ? (
                   <form
                     className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-2"
                     onSubmit={(event) =>
@@ -453,6 +457,7 @@ function IncidentSection({ booking, records = [], area }) {
                         </Field>
                       </>
                     ) : null}
+                    {incident.status === "ASSESSED" && incident.requestedAmount > 0 ? <Field label="Hạn trả bồi thường"><input name="claimDueDate" type="date" required /></Field> : null}
                     <Field label="Ghi chú hồ sơ">
                       <input name="note" required maxLength={1500} />
                     </Field>
@@ -463,7 +468,7 @@ function IncidentSection({ booking, records = [], area }) {
                     </button>
                   </form>
                 ) : null}
-                {area === "user" && incident.status === "CLAIMED" ? (
+                {area === "user" && incident.status === "CLAIMED" && !incident.claim?.paymentStatus ? (
                   <form
                     className="mt-4 flex flex-wrap gap-3 border-t pt-4"
                     onSubmit={(event) =>
@@ -478,7 +483,7 @@ function IncidentSection({ booking, records = [], area }) {
                     </button>
                   </form>
                 ) : null}
-                {area === "admin" && incident.status !== "CLOSED" ? (
+                {area === "admin" && incident.status !== "CLOSED" && (incident.requestedAmount === 0 || incident.claim?.paymentStatus) ? (
                   <form
                     className="mt-4 flex flex-wrap gap-3 border-t pt-4"
                     onSubmit={(event) =>
@@ -2550,6 +2555,7 @@ export function ApiProfilePage() {
       description="Quản lý hồ sơ và bằng lái phục vụ xác minh trước khi giao xe."
     >
       <MyViolationNotices />
+      <MyCompensationClaims />
       <RequestState
         loading={loading}
         error={loadError}

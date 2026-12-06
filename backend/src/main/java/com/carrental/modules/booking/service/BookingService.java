@@ -35,6 +35,7 @@ public class BookingService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
+    @org.springframework.beans.factory.annotation.Autowired private com.carrental.security.CompensationGuard compensation;
 
     public BookingService(BookingRepository r, VehicleService v, BranchService b, LicenseService l, AccountService a, JdbcTemplate j, Clock c, ReturnPolicy returnPolicies) {
         repo = r; vehicles = v; branches = b; licenses = l; accounts = a; jdbc = j; clock = c; this.returnPolicies = returnPolicies;
@@ -303,6 +304,7 @@ public class BookingService {
 
     @Transactional
     public View create(Actor a, Input i) {
+        compensation.requireNoOverdueDebt(a);
         if (emailVerification != null) emailVerification.requireVerifiedUser(a);
         Booking b = prepare(a, i, vehicles.lock(i.vehicleId()));
         licenses.requirePhotos(a.id(), false);
@@ -470,6 +472,7 @@ public class BookingService {
             }
             case "COMPLETED" -> {
                 branches.requireStaff(a, b.returnBranchId);
+                compensation.requireSettledBooking(b.id);
                 if (!"RETURNED".equals(old)) throw DomainException.conflict("Cần nhận xe trước khi hoàn tất.");
                 var assessment = returnPolicies.assessment(b.returnAssessment);
                 if (assessment != null && settlements.summary(b.id, assessment).outstandingAmount() > 0)

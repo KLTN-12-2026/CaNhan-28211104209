@@ -30,9 +30,9 @@ public class ViolationNoticeMail {
   try{
    sender.send(recipient,"Thông báo vi phạm KDrive", "Thông báo: "+c.noticeNumber
     +"\nCơ quan: "+c.issuingAuthority+"\nXe: "+b.vehicleName+"; đơn: "+b.id
-    +"\nThời điểm: "+c.occurredAt.atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
-    +"\nMô tả: "+c.description+"\nHành vi: "+c.violationAct+"\nMức phạt: "+c.fineAmount
-    +" VND\nHạn nộp: "+c.fineDueDate+"\nKhách tự nộp phạt. Xem thông báo trong hồ sơ cá nhân KDrive.");
+    +"\nThời điểm: "+MailDisplay.time(c.occurredAt)
+    +"\nMô tả: "+c.description+"\nHành vi: "+c.violationAct+"\nMức phạt: "+MailDisplay.money(c.fineAmount)
+    +"\nHạn nộp: "+MailDisplay.date(c.fineDueDate)+"\nKhách tự nộp phạt. Xem thông báo trong hồ sơ cá nhân KDrive.");
   }catch(RuntimeException failure){
    org.slf4j.LoggerFactory.getLogger(getClass()).warn("Violation notification delivery failed; retry available");return;
   }
