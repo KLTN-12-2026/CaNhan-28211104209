@@ -50,7 +50,7 @@ class CancelBoundaryFlywayHistoryTest {
                 Function.identity()
             ));
 
-        assertEquals(Set.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), applied.keySet(), "Expected V1 through V10, including Java V9.");
+        assertEquals(Set.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"), applied.keySet(), "Expected V1 through V16, including Java V9.");
         assertMigration(applied.get("1"), "rental schema");
         assertMigration(applied.get("2"), "incident audit and review vehicle");
         assertMigration(applied.get("3"), "vehicle creation time");
@@ -61,6 +61,12 @@ class CancelBoundaryFlywayHistoryTest {
         assertMigration(applied.get("7"), "qr manual deposit");
         assertMigration(applied.get("8"), "qr ledger guards");
         assertMigration(applied.get("9"), "refund unique metadata");
+        assertMigration(applied.get("11"), "return assessment");
+        assertMigration(applied.get("12"), "return settlements");
+        assertMigration(applied.get("13"), "refund customer note");
+        assertMigration(applied.get("14"), "rental balance record");
+        assertMigration(applied.get("15"), "handover readings");
+        assertMigration(applied.get("16"), "contract acceptance");
         assertEquals(Integer.valueOf(202610241), applied.get("9").getChecksum());
     }
 
