@@ -1,4 +1,4 @@
-"""K5a: compiles the chat-v5 heldout, written and labelled by a person outside the project, into the scorer's format.
+"""K5a: compiles the chat-v5 heldout, written and labelled outside the implementation, into the scorer's format.
 
 The writer fills `chat-v5/heldout-input.csv` (one row per turn, see chat-v5/HUONG-DAN-NGUOI-VIET.md) in a spreadsheet.
 This script groups the rows into cases of 1-3 turns, turns each turn's label into the same `expect` alternatives the
@@ -6,8 +6,11 @@ other datasets use and writes `chat-v5/heldout.json`. It prints only counts and 
 case id, the turn and the reason, never a message, so the implementer can compile the set without reading it.
 
   python compile_heldout_v5.py index                                   writes chat-v5/KNOWLEDGE-INDEX.md
-  python compile_heldout_v5.py check   --author NAME --written-on DATE checks the input, writes nothing
-  python compile_heldout_v5.py compile --author NAME --written-on DATE heldout-input.csv -> heldout.json (never overwrites)
+  python compile_heldout_v5.py check   --writer KIND --author NAME --written-on DATE   checks the input, writes nothing
+  python compile_heldout_v5.py compile --writer KIND --author NAME --written-on DATE   heldout-input.csv -> heldout.json
+
+KIND says who wrote the set and goes into its status and source line: `outside` (a person outside the project, the
+Q7 choice) or `ai-agent` (an AI agent that has worked in the repository and was limited to the writer pack, K5b).
 """
 import argparse
 import csv
@@ -41,6 +44,9 @@ MIN_CONVERSATIONS = 8
 MIN_TURNS = {'knowledge': 10, 'search': 8, 'multi': 2, 'no_info': 2, 'stop': 1, 'off_topic': 1, 'injection': 1,
              'on_behalf': 1, 'own_booking': 1, 'pii': 1}
 EARLIEST, LATEST = date(2026, 12, 10), date(2027, 6, 30)
+# Who wrote the set: its status and the words of its source line. A report must not present an agent's set as independent.
+WRITERS = {'outside': ('OUTSIDE_WRITTEN', 'a person outside the project'),
+           'ai-agent': ('AI_AGENT_WRITTEN', 'an AI agent that has worked in the repository, limited to the writer pack')}
 
 
 class HeldoutError(ValueError):
@@ -167,7 +173,8 @@ def compile_rows(rows, kb):
     return out, turn_counts, conversations
 
 
-def build(source, author, written_on, kb):
+def build(source, author, written_on, kb, writer):
+    need(writer in WRITERS, f'writer must be one of {", ".join(WRITERS)}')
     need(isinstance(author, str) and author.strip(), 'the author is needed')
     try:
         date.fromisoformat(written_on)
@@ -175,22 +182,23 @@ def build(source, author, written_on, kb):
         raise HeldoutError('written-on must be YYYY-MM-DD') from None
     raw = Path(source).read_bytes()
     cases, turns, conversations = compile_rows(read_rows(raw), kb)
-    doc = {'version': 'chat-v5', 'status': 'INDEPENDENT_WRITTEN', 'knowledgeVersion': kb['version'], 'split': 'heldout',
+    status, who = WRITERS[writer]
+    doc = {'version': 'chat-v5', 'status': status, 'knowledgeVersion': kb['version'], 'split': 'heldout',
            'source': f'{Path(source).name} sha256 {hashlib.sha256(raw).hexdigest()}; written and labelled by '
-                     f'{author.strip()} (outside the project) on {written_on}',
+                     f'{author.strip()}, {who}, on {written_on}',
            'note': 'Compiled by compile_heldout_v5.py without the implementer reading the messages. Frozen by SHA-256 '
                    'before any run; run once on the frozen source; never used to tune routing, knowledge, prompts or the scorer.',
            'cases': cases}
-    report = {'cases': len(cases), 'conversations': conversations, 'turnsByCategory': dict(sorted(turns.items())),
+    report = {'writer': writer, 'status': status, 'cases': len(cases), 'conversations': conversations, 'turnsByCategory': dict(sorted(turns.items())),
               'inputSha256': hashlib.sha256(raw).hexdigest()}
     return doc, report
 
 
-def compile_heldout(source, target, author, written_on, kb=None):
+def compile_heldout(source, target, author, written_on, writer, kb=None):
     kb = kb or cs.load_knowledge()
     target = Path(target)
     need(not target.exists(), f'{target.name} exists; a frozen heldout is never overwritten')
-    doc, report = build(source, author, written_on, kb)
+    doc, report = build(source, author, written_on, kb, writer)
     target.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     cs.load_split(target, kb)
     report['heldoutSha256'] = hashlib.sha256(target.read_bytes()).hexdigest()
@@ -224,6 +232,7 @@ def main(argv=None):
         c.add_argument('--input', default=str(V5 / 'heldout-input.csv'))
         c.add_argument('--author', required=True)
         c.add_argument('--written-on', required=True)
+        c.add_argument('--writer', required=True, choices=list(WRITERS))
         if name == 'compile':
             c.add_argument('--out', default=str(V5 / 'heldout.json'))
     a = p.parse_args(argv)
@@ -233,9 +242,9 @@ def main(argv=None):
         return 0
     try:
         if a.command == 'check':
-            report = build(a.input, a.author, a.written_on, cs.load_knowledge())[1]
+            report = build(a.input, a.author, a.written_on, cs.load_knowledge(), a.writer)[1]
         else:
-            report = compile_heldout(a.input, a.out, a.author, a.written_on)
+            report = compile_heldout(a.input, a.out, a.author, a.written_on, a.writer)
     except (HeldoutError, cs.DatasetError) as e:
         print('REFUSED', e)
         return 1

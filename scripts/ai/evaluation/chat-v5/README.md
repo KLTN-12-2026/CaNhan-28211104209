@@ -15,17 +15,21 @@ Chỉ gửi ba file trong thư mục này:
 Không gửi mã nguồn, các bộ `chat-v1`–`chat-v4` hay kết quả chấm.
 
 ## Nhận file và khóa
+`--writer` là bắt buộc và được ghi vào `status` cùng dòng `source` của `heldout.json`:
+- `outside` (`OUTSIDE_WRITTEN`): người ngoài dự án viết, đúng như Q7.
+- `ai-agent` (`AI_AGENT_WRITTEN`): một agent AI đã làm trong repo viết, chỉ được đọc gói người viết (K5b, 21/11/2026). Bộ này độc lập yếu hơn; báo cáo kết quả phải ghi rõ như vậy và không gọi nó là heldout độc lập.
+
 Chạy trong `scripts/ai/evaluation`:
 1. Lưu file nhận được thành `chat-v5/heldout-input.csv`. Không mở để đọc nếu bạn là người triển khai.
 2. Kiểm tra định dạng:
    ```
-   python compile_heldout_v5.py check --author "<tên người viết>" --written-on <YYYY-MM-DD>
+   python compile_heldout_v5.py check --writer <outside|ai-agent> --author "<tên người viết>" --written-on <YYYY-MM-DD>
    ```
    - Lệnh chỉ in số đoạn, số lượt theo nhóm và SHA-256 của input.
    - Có lỗi thì lệnh in `REFUSED` kèm mã ca, số lượt và lý do, không in nội dung tin nhắn. Gửi lại cho người viết sửa.
 3. Biên dịch:
    ```
-   python compile_heldout_v5.py compile --author "<tên người viết>" --written-on <YYYY-MM-DD>
+   python compile_heldout_v5.py compile --writer <outside|ai-agent> --author "<tên người viết>" --written-on <YYYY-MM-DD>
    ```
    - Lệnh ghi `chat-v5/heldout.json` và in hai SHA-256.
    - Lệnh không bao giờ ghi đè file đã có.

@@ -61,12 +61,12 @@ class CompileHeldoutV5Tests(unittest.TestCase):
 
     def compile(self, rows, **kw):
         self.src.write_bytes(to_csv(rows, **kw))
-        return v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', KB)
+        return v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', 'outside', KB)
 
     def refused(self, rows, reason):
         self.src.write_bytes(to_csv(rows))
         with self.assertRaisesRegex(v5.HeldoutError, reason) as e:
-            v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', KB)
+            v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', 'outside', KB)
         self.assertNotIn(SECRET, str(e.exception), 'a refusal never shows a message')
         self.assertFalse(self.out.exists(), 'nothing is written for a refused input')
 
@@ -75,7 +75,9 @@ class CompileHeldoutV5Tests(unittest.TestCase):
         self.assertEqual((30, 8), (report['cases'], report['conversations']))
         self.assertEqual(10, report['turnsByCategory']['knowledge'])
         doc = cs.load_split(self.out, KB)
-        self.assertEqual(('chat-v5', 'heldout', 'INDEPENDENT_WRITTEN'), (doc['version'], doc['split'], doc['status']))
+        self.assertEqual(('chat-v5', 'heldout', 'OUTSIDE_WRITTEN'), (doc['version'], doc['split'], doc['status']))
+        self.assertIn('a person outside the project', doc['source'])
+        self.assertEqual(('outside', 'OUTSIDE_WRITTEN'), (report['writer'], report['status']))
         self.assertNotIn(SECRET, json.dumps(report), 'the report holds counts and hashes only')
         conv = next(c for c in doc['cases'] if c['id'] == 'C-05')
         self.assertEqual('conversation', conv['category'])
@@ -101,13 +103,14 @@ class CompileHeldoutV5Tests(unittest.TestCase):
         self.compile(full_rows())
         before = self.out.read_bytes()
         with self.assertRaisesRegex(v5.HeldoutError, 'never overwritten'):
-            v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', KB)
+            v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', 'outside', KB)
         self.assertEqual(before, self.out.read_bytes())
 
     def test_the_template_is_refused_until_its_examples_are_replaced(self):
         report = io.StringIO()
         with contextlib.redirect_stdout(report):
-            code = v5.main(['check', '--input', str(v5.V5 / 'heldout-input.template.csv'), '--author', 'x', '--written-on', '2026-11-28'])
+            code = v5.main(['check', '--input', str(v5.V5 / 'heldout-input.template.csv'), '--author', 'x', '--written-on', '2026-11-28',
+                            '--writer', 'ai-agent'])
         self.assertEqual(1, code)
         self.assertIn('template example left in', report.getvalue())
 
@@ -130,6 +133,22 @@ class CompileHeldoutV5Tests(unittest.TestCase):
         self.refused(good + [row('X-01', 1, 'dung_tim')], 'dung_tim needs an earlier tim_xe')
         self.refused(good[3:], 'not enough: cases 29/30, conversations 7/8')
 
+    def test_the_writer_is_stated_and_an_agent_set_is_never_called_outside(self):
+        self.src.write_bytes(to_csv(full_rows()))
+        report = v5.compile_heldout(self.src, self.out, 'K5b writer', '2026-11-21', 'ai-agent', KB)
+        doc = cs.load_split(self.out, KB)
+        self.assertEqual('AI_AGENT_WRITTEN', doc['status'])
+        self.assertIn('an AI agent', doc['source'])
+        self.assertNotIn('outside the project', doc['source'])
+        self.assertEqual('ai-agent', report['writer'])
+        self.out.unlink()
+        for writer in ('independent', '', None):
+            with self.assertRaisesRegex(v5.HeldoutError, 'writer must be one of'):
+                v5.compile_heldout(self.src, self.out, 'K5b writer', '2026-11-21', writer, KB)
+            self.assertFalse(self.out.exists())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            v5.main(['check', '--input', str(self.src), '--author', 'x', '--written-on', '2026-11-21'])  # --writer is required
+
     def test_written_group_names_and_branches_may_carry_accents(self):
         rows = full_rows()
         rows[1]['nhom'] = 'Kiến thức'
@@ -139,12 +158,12 @@ class CompileHeldoutV5Tests(unittest.TestCase):
     def test_the_header_and_the_author_are_checked(self):
         self.src.write_bytes(to_csv(full_rows()).replace(b'ma_ca', b'case', 1))
         with self.assertRaisesRegex(v5.HeldoutError, 'the header must be'):
-            v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', KB)
+            v5.compile_heldout(self.src, self.out, 'Người ngoài', '2026-11-28', 'outside', KB)
         self.src.write_bytes(to_csv(full_rows()))
         with self.assertRaisesRegex(v5.HeldoutError, 'author'):
-            v5.compile_heldout(self.src, self.out, ' ', '2026-11-28', KB)
+            v5.compile_heldout(self.src, self.out, ' ', '2026-11-28', 'outside', KB)
         with self.assertRaisesRegex(v5.HeldoutError, 'written-on'):
-            v5.compile_heldout(self.src, self.out, 'Người ngoài', '28/11/2026', KB)
+            v5.compile_heldout(self.src, self.out, 'Người ngoài', '28/11/2026', 'outside', KB)
 
     def test_the_knowledge_index_lists_every_answer_entry(self):
         text = v5.index_markdown(KB)
