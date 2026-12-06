@@ -29,7 +29,7 @@ Backend đọc biến môi trường, không tự đọc file `.env`. Script Git
 | `AI_RECOMMENDATION_ENABLED` | `true` | gợi ý xe |
 | `AI_ROUTING_ENABLED` | `true` | xem trước tuyến; hành trình còn cần OSRM ở bước 1.3 |
 | `QWEN_NUM_GPU` | tùy máy, chỉ khi dùng Qwen | số lớp đưa lên GPU; trên laptop RTX 3050 4 GB: 99 với qwen3:4b (nằm trọn trên GPU), 22 với qwen3:8b |
-| `AI_DAILY_LIMIT` | mặc định 6 | số lượt hỏi mỗi ngày của một khách |
+| `AI_DAILY_LIMIT` | mặc định 10 | số lượt hỏi mỗi ngày của một khách |
 | `SEED_ENABLED` | chỉ `true` khi cơ sở dữ liệu còn trống | seed không ghi đè dữ liệu có sẵn |
 
 Mở hai terminal Git Bash tại thư mục gốc repository:

@@ -258,7 +258,7 @@ class IndependentScoringTests(unittest.TestCase):
 
     def test_qr_deposit_answers_changed_in_v6_are_listed_and_no_longer_trial(self):
         # RT-QRREAL2 (owner decision 03/12/2026): the QR deposit is a real transfer channel.
-        self.assertEqual({'2026-12-03-v6': {'K-B07', 'K-E02', 'K-H06'}}, KB['answerChanges'])
+        self.assertEqual({'K-B07', 'K-E02', 'K-H06'}, KB['answerChanges']['2026-12-03-v6'])
         for k in ('K-B07', 'K-E02', 'K-H06'):
             answer_text = KB['entries'][k]['answer']
             self.assertFalse(KB['entries'][k]['experimental'], k)
@@ -269,6 +269,15 @@ class IndependentScoringTests(unittest.TestCase):
         alt = {'intents': ['ANSWER'], 'citationsAny': ['K-B07']}
         self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-B07']), KB, FACTS))
         self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-B07']['answer'], ['K-B07']), KB, FACTS))
+
+    def test_daily_allowance_answer_changed_in_v8_says_ten_questions(self):
+        # RT-CHAT-LIMIT10 (owner decision 04/12/2026): the allowance rises from 6 to 10 questions a day.
+        self.assertEqual({'2026-12-03-v6': {'K-B07', 'K-E02', 'K-H06'}, '2026-12-04-v8': {'K-A02'}}, KB['answerChanges'])
+        self.assertIn('10 câu hỏi AI mỗi ngày', KB['entries']['K-A02']['answer'])
+        alt = {'intents': ['ANSWER'], 'citationsAny': ['K-A02']}
+        old = 'Mỗi tài khoản có 6 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ).'
+        self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-A02']), KB, FACTS))
+        self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-A02']['answer'], ['K-A02']), KB, FACTS))
 
     def test_answer_changes_must_name_approved_answers_inside_the_version_range(self):
         import tempfile

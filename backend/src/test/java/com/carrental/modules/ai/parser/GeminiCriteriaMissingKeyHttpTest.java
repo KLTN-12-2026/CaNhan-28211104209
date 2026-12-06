@@ -51,11 +51,11 @@ class GeminiCriteriaMissingKeyHttpTest {
         assertEquals("gemini", health.getBody().path("ai").path("criteria").path("provider").asText());
         assertEquals("NOT_CONFIGURED", health.getBody().path("ai").path("criteria").path("readiness").asText());
 
-        assertEquals(6, remaining());
+        assertEquals(10, remaining());
         var response = http.exchange("/api/v1/ai/criteria/parse", HttpMethod.POST,
             new HttpEntity<>(Map.of("text", "Thuê xe 4 chỗ nhận ở Đà Nẵng"), headers()), JsonNode.class);
         assertEquals(503, response.getStatusCode().value());
         assertEquals(GeminiCriteriaParser.NOT_CONFIGURED, response.getBody().path("message").asText());
-        assertEquals(6, remaining(), "an unconfigured reader must not spend the customer's question");
+        assertEquals(10, remaining(), "an unconfigured reader must not spend the customer's question");
     }
 }

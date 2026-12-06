@@ -28,7 +28,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * C1.1 over HTTP with the default allowance (6 questions a day): the production QwenCriteriaParser talks to a
+ * C1.1 over HTTP with the default allowance (10 questions a day since 04/12/2026): the production QwenCriteriaParser talks to a
  * loopback stub. Proves the 429 contract the client relies on and that refused or failed calls are free.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -72,7 +72,7 @@ class AiDailyQuotaHttpTest {
     @Autowired TokenService tokens;
     @Autowired AccountService accounts;
 
-    @Test void sixAnsweredQuestionsThenA429WithCodeResetTimeAndSampleHotline() {
+    @Test void tenAnsweredQuestionsThenA429WithCodeResetTimeAndSampleHotline() {
         var flow = new AssistantReviewQuoteFlowSupport(http, jdbc, tokens, accounts);
         // Free: refused input, wrong role, and a provider failure.
         assertEquals(400, flow.parse("demo-user", "Gọi 0901234567").getStatusCode().value());
@@ -83,30 +83,30 @@ class AiDailyQuotaHttpTest {
         assertEquals(401, quota(flow, null).getStatusCode().value());
         assertEquals(403, quota(flow, "demo-staff-dn").getStatusCode().value());
         assertEquals(403, quota(flow, "demo-admin").getStatusCode().value());
-        for (int i = 0; i < 3; i++) assertQuota(flow, 0, 6);
+        for (int i = 0; i < 3; i++) assertQuota(flow, 0, 10);
 
-        for (int i = 1; i <= 6; i++) {
+        for (int i = 1; i <= 10; i++) {
             var answered = flow.parse("demo-user", "Câu hỏi số " + i);
             assertEquals(200, answered.getStatusCode().value(), "question " + i);
             assertEquals("OUT_OF_SCOPE", answered.getBody().path("status").asText());
         }
-        assertEquals(7, PROVIDER_REQUESTS.size());
-        assertQuota(flow, 6, 0);
+        assertEquals(11, PROVIDER_REQUESTS.size());
+        assertQuota(flow, 10, 0);
 
-        var refused = flow.parse("demo-user", "Câu hỏi số 7");
+        var refused = flow.parse("demo-user", "Câu hỏi số 11");
         assertEquals(429, refused.getStatusCode().value());
         var body = refused.getBody();
         assertEquals("AI_DAILY_LIMIT", body.path("code").asText());
-        assertEquals(6, body.path("limit").asInt());
+        assertEquals(10, body.path("limit").asInt());
         assertEquals(0, body.path("remaining").asInt());
         assertEquals("2026-11-11T17:00:00Z", body.path("resetAt").asText());
         assertEquals("10008888", body.path("hotline").path("number").asText());
         assertTrue(body.path("hotline").path("sample").asBoolean());
         assertTrue(body.path("message").asText().contains("10008888 (số mẫu dùng cho bản demo)"), body.toString());
-        assertEquals(7, PROVIDER_REQUESTS.size(), "The refused question must not reach the model");
+        assertEquals(11, PROVIDER_REQUESTS.size(), "The refused question must not reach the model");
         for (String forbidden : List.of("demo-user", "Bearer"))
             assertFalse(body.toString().contains(forbidden), "429 body must not echo account data: " + forbidden);
-        assertQuota(flow, 6, 0);
+        assertQuota(flow, 10, 0);
     }
 
     org.springframework.http.ResponseEntity<com.fasterxml.jackson.databind.JsonNode> quota(AssistantReviewQuoteFlowSupport flow, String accountId) {
@@ -118,7 +118,7 @@ class AiDailyQuotaHttpTest {
         var response = quota(flow, "demo-user");
         assertEquals(200, response.getStatusCode().value());
         var body = response.getBody();
-        assertEquals(6, body.path("limit").asInt());
+        assertEquals(10, body.path("limit").asInt());
         assertEquals(used, body.path("used").asInt());
         assertEquals(remaining, body.path("remaining").asInt());
         assertEquals("2026-11-11T17:00:00Z", body.path("resetAt").asText());

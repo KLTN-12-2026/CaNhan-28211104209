@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-04-v7",
+  "version": "2026-12-04-v8",
   "approvedOn": "2026-12-04",
   "answersUnchangedSince": "2026-11-11-v1",
   "answerChanges": [
@@ -7,6 +7,11 @@
       "version": "2026-12-03-v6",
       "entries": ["K-B07", "K-E02", "K-H06"],
       "reason": "Chủ dự án 03/12/2026: cọc chuyển khoản QR là kênh thật; bỏ \"thử nghiệm, không thu tiền thật\". Số liệu và quy tắc không đổi."
+    },
+    {
+      "version": "2026-12-04-v8",
+      "entries": ["K-A02"],
+      "reason": "Chủ dự án 04/12/2026: hạn mức hỏi trợ lý tăng từ 6 lên 10 câu mỗi ngày cho mỗi tài khoản."
     }
   ],
   "hotline": {
@@ -49,7 +54,7 @@
         "Trợ lý trả lời tối đa mấy câu mỗi ngày?",
         "Mỗi ngày được hỏi trợ lý mấy lần?"
       ],
-      "answer": "Mỗi tài khoản có 6 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ). Hết lượt, bạn vẫn tìm xe bằng trang Tìm xe hoặc gọi hotline mẫu 10008888 (số minh họa trong bản demo).",
+      "answer": "Mỗi tài khoản có 10 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ). Hết lượt, bạn vẫn tìm xe bằng trang Tìm xe hoặc gọi hotline mẫu 10008888 (số minh họa trong bản demo).",
       "sources": [
         "docs/modules/ai-assistant.md (Hạn mức câu hỏi AI mỗi ngày)"
       ]

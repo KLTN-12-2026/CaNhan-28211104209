@@ -103,6 +103,6 @@ class AiChatMinimalSearchHttpTest {
         assertTrue(last.path("cards").size() >= 1, last.toString());
         assertEquals(1, PROVIDER_REQUESTS.size(), "only the opening message needed the model");
         assertEquals(1, last.path("quota").path("used").asInt(), "three field answers used no allowance");
-        assertEquals(5, last.path("quota").path("remaining").asInt());
+        assertEquals(9, last.path("quota").path("remaining").asInt());
     }
 }

@@ -93,7 +93,7 @@ Khi đủ ba trường bắt buộc, backend kiểm lịch thực theo tuyến r
 - Có xe trống nhưng không đủ chỗ cho số người.
 - Có xe trống đủ chỗ nhưng vượt ngân sách: nêu tiền thuê thấp nhất theo tổng chuyến hoặc theo ngày tương ứng.
 
-Backend kiểm thêm tối đa 3 ngày tiếp theo trên cùng tuyến, giữ độ dài chuyến, để gợi ý xe đủ chỗ kèm ngày và tiền thuê thật; giá phương án này có thể vượt ngân sách và được nêu rõ để khách cân nhắc. Với tuyến đóng, kiểm tuyến nhận/trả cùng chi nhánh nhận trong cùng ngày. Không có phương án thì nói rõ phạm vi đã kiểm, không bịa lịch trống. Các câu này do backend soạn kể cả khi model gắn nhãn sai cho yêu cầu tìm xe; không giữ chỗ, không tạo đơn. Giới hạn 6 lượt/ngày, hotline demo và quy tắc ngày không đổi; provider mặc định nay là Gemini (G1, 03/12/2026).
+Backend kiểm thêm tối đa 3 ngày tiếp theo trên cùng tuyến, giữ độ dài chuyến, để gợi ý xe đủ chỗ kèm ngày và tiền thuê thật; giá phương án này có thể vượt ngân sách và được nêu rõ để khách cân nhắc. Với tuyến đóng, kiểm tuyến nhận/trả cùng chi nhánh nhận trong cùng ngày. Không có phương án thì nói rõ phạm vi đã kiểm, không bịa lịch trống. Các câu này do backend soạn kể cả khi model gắn nhãn sai cho yêu cầu tìm xe; không giữ chỗ, không tạo đơn. Giới hạn lượt/ngày (10 từ 04/12/2026), hotline demo và quy tắc ngày không đổi; provider mặc định nay là Gemini (G1, 03/12/2026).
 
 ## Kiểm soát ở backend
 

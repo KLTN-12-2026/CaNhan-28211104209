@@ -52,11 +52,11 @@ class GeminiChatMissingKeyHttpTest {
         assertEquals("gemini", health.getBody().path("ai").path("chat").path("provider").asText());
         assertEquals("NOT_CONFIGURED", health.getBody().path("ai").path("chat").path("readiness").asText());
 
-        assertEquals(6, remaining());
+        assertEquals(10, remaining());
         var response = http.exchange("/api/v1/ai/chat", HttpMethod.POST,
             new HttpEntity<>(Map.of("message", "Đơn chờ xác nhận được giữ bao lâu?"), headers()), JsonNode.class);
         assertEquals(503, response.getStatusCode().value());
         assertEquals(GeminiChatModel.NOT_CONFIGURED, response.getBody().path("message").asText());
-        assertEquals(6, remaining(), "an unconfigured model must not spend the customer's question");
+        assertEquals(10, remaining(), "an unconfigured model must not spend the customer's question");
     }
 }

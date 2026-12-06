@@ -90,20 +90,20 @@ class GeminiChatHttpTest {
 
     @Test void selectedGeminiHttpContractPrivacyAndUserQuota() {
         assertSame(scripted, selected, "Spring selects exactly the loopback Gemini bean, never Qwen or the production endpoint");
-        assertEquals(6, remaining());
+        assertEquals(10, remaining());
         for (String pii : List.of("a@b.vn", "0901234567", "123456789012")) {
             assertEquals(400, chat(Map.of("message", QUESTION + " " + pii)).getStatusCode().value());
             for (String role : List.of("user", "assistant"))
                 assertEquals(400, chat(Map.of("message", QUESTION, "messages",
                     List.of(Map.of("role", role, "text", pii)))).getStatusCode().value());
         }
-        assertEquals(0, REQUESTS.size()); assertEquals(6, remaining());
+        assertEquals(0, REQUESTS.size()); assertEquals(10, remaining());
         for (int code : List.of(400, 401, 403, 429, 500)) {
             STATUS.set(code);
             var response = chat(Map.of("message", QUESTION));
             assertEquals(code == 429 ? 429 : 503, response.getStatusCode().value());
             assertTrue(response.getBody().path("message").asText().contains(String.valueOf(code)));
-            assertEquals(6, remaining(), "provider failure must release user reservation");
+            assertEquals(10, remaining(), "provider failure must release user reservation");
         }
         assertEquals(5, REQUESTS.size());
         STATUS.set(200);
@@ -116,8 +116,8 @@ class GeminiChatHttpTest {
         assertEquals("K-B04", body.path("citations").get(0).path("id").asText());
         assertTrue(body.path("reply").asText().contains("2 giờ"));
         assertTrue(body.path("criteria").isNull());
-        assertEquals(5, body.path("quota").path("remaining").asInt());
-        assertEquals(5, remaining());
+        assertEquals(9, body.path("quota").path("remaining").asInt());
+        assertEquals(9, remaining());
         assertEquals("model", REQUESTS.getLast().path("contents").get(1).path("role").asText());
         var fields = new HashSet<String>(); body.fieldNames().forEachRemaining(fields::add);
         assertEquals(Set.of("intent", "reply", "citations", "knowledgeVersion", "criteria", "missing",

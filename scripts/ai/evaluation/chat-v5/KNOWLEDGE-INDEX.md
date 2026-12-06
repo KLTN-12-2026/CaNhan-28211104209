@@ -1,4 +1,4 @@
-# Mã kiến thức KDrive (2026-12-04-v7) — dùng để ghi cột ma_kien_thuc
+# Mã kiến thức KDrive (2026-12-04-v8) — dùng để ghi cột ma_kien_thuc
 
 Sinh tự động bởi `compile_heldout_v5.py index`; không sửa tay.
 Mỗi dòng là một mục mà trợ lý có câu trả lời: mã, nhóm, chủ đề và phần đầu câu trả lời.
@@ -7,7 +7,7 @@ Bảng chỉ để tra mã **sau khi** bạn đã viết câu hỏi theo cách c
 | Mã | Nhóm | Chủ đề | Phần đầu câu trả lời |
 |---|---|---|---|
 | K-A01 | Trợ lý chat | Trợ lý KDrive làm được gì? | Mình trả lời câu hỏi về dịch vụ thuê xe tự lái KDrive (quy trình thuê, giấy tờ, chi … |
-| K-A02 | Trợ lý chat | Mỗi ngày hỏi được bao nhiêu câu? | Mỗi tài khoản có 6 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ). Hết lượt, bạn vẫn tìm xe bằng … |
+| K-A02 | Trợ lý chat | Mỗi ngày hỏi được bao nhiêu câu? | Mỗi tài khoản có 10 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ). Hết lượt, bạn vẫn tìm xe … |
 | K-A03 | Trợ lý chat | Ai được dùng trợ lý? | Khách hàng đã đăng nhập tài khoản. Khách chưa đăng nhập cần đăng nhập để dùng. |
 | K-A04 | Trợ lý chat | Trợ lý có lưu nội dung trò chuyện không? | Không. Nội dung chỉ được giữ trong lúc bạn đang mở trò chuyện; tải lại trang, đăng xuất … |
 | K-B01 | Đặt xe, giá, cọc | Quy trình thuê xe gồm những bước nào? | (1) Chọn xe, ngày nhận/trả và chi nhánh nhận/trả để xem báo giá; (2) khai báo GPLX và tải … |

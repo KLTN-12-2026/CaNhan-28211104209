@@ -38,7 +38,7 @@ public class AiDailyQuota {
 
     @Autowired
     public AiDailyQuota(
-            @Value("${app.ai-daily-limit:6}") int limit,
+            @Value("${app.ai-daily-limit:10}") int limit,
             @Value("${app.ai-hotline:10008888}") String hotline,
             @Value("${app.ai-hotline-sample:true}") boolean hotlineSample,
             Clock clock) {

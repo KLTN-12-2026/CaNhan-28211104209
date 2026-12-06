@@ -32,7 +32,7 @@ Gemini nhận schema qua `generationConfig.responseJsonSchema`. Google từ ch�
 - Yêu cầu: input tối đa 1000 ký tự, một candidate, temperature 0.1, maxOutputTokens 1024. Body trả về tối đa 32 KiB; nội dung JSON tối đa 4096 ký tự.
 - Chỉ nhận một candidate `STOP` với một text part (cho phép thêm `thoughtSignature` dạng chuỗi). Bị chặn, `MAX_TOKENS`, tool part, nhiều candidate hoặc JSON hỏng đều trả 503.
 - Hết lượt ngày hoặc phút của bộ đếm chung trả 429 trước khi gửi; Google trả 429 thì endpoint cũng trả 429. Thông báo không chứa khóa hoặc nội dung lỗi gốc của Google.
-- Lỗi provider, hết thời gian hoặc thiếu khóa không trừ lượt hỏi trong ngày của khách (6 lượt), giống Qwen.
+- Lỗi provider, hết thời gian hoặc thiếu khóa không trừ lượt hỏi trong ngày của khách (10 lượt, `AI_DAILY_LIMIT`), giống Qwen.
 - Chẩn đoán ghi `Provider.GEMINI` cùng nguyên nhân (`SUCCESS`, `DISABLED`, `QUOTA`, `DAILY_LIMIT`, `SCHEMA_INVALID`...).
 
 ## Kiểm chứng
