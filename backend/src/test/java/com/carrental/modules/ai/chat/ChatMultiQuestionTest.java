@@ -111,6 +111,15 @@ class ChatMultiQuestionTest {
                 "Thủ tục nhận xe và trả xe thế nào?", "Cần giấy tờ gì và?"))
             assertEquals(1, ChatService.questions(one).size(), one);
         assertEquals(1, ChatService.questions("Thuê xe cần giấy tờ gì,\nđặt cọc bao nhiêu").size());
+        // G1 fix (26/11/2026): a comma after a yes/no question and before a question of its own starts the next one.
+        assertEquals(List.of("Lấy xe Hà Nội trả Đà Nẵng được chứ", "tốn thêm bao nhiêu?"),
+            ChatService.questions("Lấy xe Hà Nội trả Đà Nẵng được chứ, tốn thêm bao nhiêu?"));
+        assertEquals(List.of("Có giao xe tận nhà không ạ", "phí tính thế nào?"),
+            ChatService.questions("Có giao xe tận nhà không ạ, phí tính thế nào?"));
+        // Negative: the comma follows no yes/no question, or what follows asks nothing.
+        for (String one : List.of("Có xe 7 chỗ không, mình cần gấp", "Cần giấy tờ gì, đặt cọc bao nhiêu?",
+                "Nếu trả muộn, phí tính thế nào?", "Xe số tự động được không, loại nào cũng được"))
+            assertEquals(1, ChatService.questions(one).size(), one);
         assertEquals(List.of("Thuê xe cần giấy tờ gì?"), ChatService.questions("Thuê xe cần giấy tờ gì? Xe?"));
     }
 

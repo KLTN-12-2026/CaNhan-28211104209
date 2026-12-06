@@ -757,8 +757,9 @@ public class ChatService {
     /**
      * L4: the questions of a message, in order: split after each "?" (context before a question stays with it, as in
      * "Mình đi 3 ngày. Cần giấy tờ gì?"); a part counts only when it says something (not just a greeting or filler)
-     * and has at least {@value #MIN_QUESTION_SYLLABLES} content syllables. "và", commas and line breaks are not split
-     * points: one sentence stays one question.
+     * and has at least {@value #MIN_QUESTION_SYLLABLES} content syllables. Within a part, "và" after a closed question,
+     * or a comma after a yes/no question and before another question (G1 fix), starts the next one; otherwise one
+     * sentence stays one question.
      */
     static List<String> questions(String message) {
         var out = new ArrayList<String>();
@@ -769,8 +770,17 @@ public class ChatService {
             int from = 0;
             while (m.find()) {
                 String left = p.substring(from, m.start());
-                if (!CriteriaResolver.endsWithQuestionWord(left) || KnowledgeRetriever.contentSyllables(left) < MIN_QUESTION_SYLLABLES
-                    || KnowledgeRetriever.contentSyllables(p.substring(m.end())) < MIN_QUESTION_SYLLABLES) continue;
+                String right = p.substring(m.end());
+                if (KnowledgeRetriever.contentSyllables(left) < MIN_QUESTION_SYLLABLES
+                    || KnowledgeRetriever.contentSyllables(right) < MIN_QUESTION_SYLLABLES) continue;
+                if (m.group(1) != null) {
+                    if (!CriteriaResolver.endsWithQuestionWord(left)) continue;
+                } else {
+                    // G1 fix: "… trả Hà Nội được chứ, phí phát sinh bao nhiêu?": a comma alone splits only after a yes/no
+                    // question ("… không / chưa / được chứ") and before a question of its own; "Có xe 7 chỗ không, mình
+                    // cần gấp" and "… giấy tờ gì, đặt cọc bao nhiêu" stay one.
+                    if (!YES_NO_END.matcher(wordsOnly(left)).find() || !CriteriaResolver.endsWithQuestionWord(right)) continue;
+                }
                 out.add(left.strip());
                 from = m.end();
             }
@@ -779,7 +789,10 @@ public class ChatService {
         return out;
     }
 
-    private static final Pattern AND_NEXT = Pattern.compile("\\s*[,;]?\\s+(?:và|va)\\s+", Pattern.CASE_INSENSITIVE);
+    /** "và" after a closed question (group 1), or a bare comma/semicolon between two closed questions. */
+    private static final Pattern AND_NEXT = Pattern.compile("\\s*[,;]?\\s+(và|va)\\s+|\\s*[,;]\\s+", Pattern.CASE_INSENSITIVE);
+    /** G1 fix: a yes/no question ends here ("… được không", "… chưa", "… được chứ"; folded words). */
+    private static final Pattern YES_NO_END = Pattern.compile("\\b(?:khong|ko|chua|duoc\\s+chu)(?:\\s+(?:a|vay|nhi|ha|ban))*$");
 
     private static List<String> questionMarks(String message) {
         var out = new ArrayList<String>();
