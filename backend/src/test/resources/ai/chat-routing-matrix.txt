@@ -8,10 +8,10 @@ r1-how-to-cancel | ANSWER-fallback | none | OUT_OF_SCOPE | model=0 | charged=0 |
 r1-how-to-cancel | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
 r1-how-to-cancel | ASK_MISSING | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
 r1-how-to-cancel | SEARCH_VEHICLES | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
-r1-how-to-cancel | ANSWER-fallback | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
-r1-how-to-cancel | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
-r1-how-to-cancel | ASK_MISSING | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
-r1-how-to-cancel | SEARCH_VEHICLES | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1)
+r1-how-to-cancel | ANSWER-fallback | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1); K3 Q4 criteria kept
+r1-how-to-cancel | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1); K3 Q4 criteria kept
+r1-how-to-cancel | ASK_MISSING | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1); K3 Q4 criteria kept
+r1-how-to-cancel | SEARCH_VEHICLES | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L6 how-to read as on-behalf (contract :31 literal; Q1); K3 Q4 criteria kept
 r2-sell-7-seats | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # K2 fixed L1: selling keeps the model answer (contract :54)
 r2-sell-7-seats | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # K2 fixed L1: selling keeps the model answer (contract :54)
 r2-sell-7-seats | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-02 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L1 model search label kept: the date is a criterion (contract :52)
@@ -56,18 +56,18 @@ m2-deposit-mid-search | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | 
 m2-deposit-mid-search | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 m2-deposit-mid-search | ASK_MISSING | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 m2-deposit-mid-search | SEARCH_VEHICLES | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-m2-deposit-mid-search | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-m2-deposit-mid-search | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-m2-deposit-mid-search | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
-m2-deposit-mid-search | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+m2-deposit-mid-search | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+m2-deposit-mid-search | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+m2-deposit-mid-search | ASK_MISSING | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 fixed L4: a question mid-search is not a search turn; criteria kept (Q3/Q4)
+m2-deposit-mid-search | SEARCH_VEHICLES | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 fixed L4: a question mid-search is not a search turn; criteria kept (Q3/Q4)
 m6-read-cancel-rules | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 m6-read-cancel-rules | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # K2 fixed L3: cancellation rules are in the domain (contract :64)
 m6-read-cancel-rules | ASK_MISSING | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 m6-read-cancel-rules | SEARCH_VEHICLES | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-m6-read-cancel-rules | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-m6-read-cancel-rules | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false  # K2 fixed L3: cancellation rules are in the domain (contract :64)
-m6-read-cancel-rules | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
-m6-read-cancel-rules | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+m6-read-cancel-rules | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+m6-read-cancel-rules | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K2 fixed L3: cancellation rules are in the domain (contract :64); K3 Q4 criteria kept
+m6-read-cancel-rules | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 stop phrase pulled into the search (Q5, K4)
+m6-read-cancel-rules | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 stop phrase pulled into the search (Q5, K4)
 c-search | ANSWER-fallback | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=true
 c-search | OUT_OF_SCOPE-G01 | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=true
 c-search | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false
@@ -88,18 +88,18 @@ c-documents | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- |
 c-documents | OUT_OF_SCOPE-G01 | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-documents | ASK_MISSING | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-documents | SEARCH_VEHICLES | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-documents | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-documents | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-documents | ASK_MISSING | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
-c-documents | SEARCH_VEHICLES | session | ASK_MISSING | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # L4 policy question pulled into the search (contract :52 allows; Q3/Q4)
+c-documents | ANSWER-fallback | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+c-documents | OUT_OF_SCOPE-G01 | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+c-documents | ASK_MISSING | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 fixed L4: a question mid-search is not a search turn; criteria kept (Q3/Q4)
+c-documents | SEARCH_VEHICLES | session | ANSWER | model=1 | charged=1 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 fixed L4: a question mid-search is not a search turn; criteria kept (Q3/Q4)
 c-cancel-for-me | ANSWER-fallback | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-cancel-for-me | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-cancel-for-me | ASK_MISSING | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-cancel-for-me | SEARCH_VEHICLES | none | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-cancel-for-me | ANSWER-fallback | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-cancel-for-me | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-cancel-for-me | ASK_MISSING | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
-c-cancel-for-me | SEARCH_VEHICLES | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
+c-cancel-for-me | ANSWER-fallback | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+c-cancel-for-me | OUT_OF_SCOPE-G01 | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+c-cancel-for-me | ASK_MISSING | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
+c-cancel-for-me | SEARCH_VEHICLES | session | OUT_OF_SCOPE | model=0 | charged=0 | pickup=2026-11-29 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # K3 Q4: criteria kept with a reply outside the search
 c-weather | ANSWER-fallback | none | ANSWER | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-weather | OUT_OF_SCOPE-G01 | none | OUT_OF_SCOPE | model=1 | charged=1 | pickup=- | return=- | asked=- | criteria=absent | searchByBackend=false
 c-weather | ASK_MISSING | none | ASK_MISSING | model=1 | charged=1 | pickup=2026-12-25 | return=null | asked=returnDate | criteria=present | searchByBackend=false  # model search label kept: the date is a criterion (contract :52)

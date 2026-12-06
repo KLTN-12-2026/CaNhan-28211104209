@@ -85,6 +85,7 @@ class ChatRoutingMatrixTest {
     RecommendationService recommendations;
     AiDailyQuota quota;
     ChatService service;
+    ChatTimings timings;
 
     @BeforeEach
     void start() throws Exception {
@@ -107,7 +108,7 @@ class ChatRoutingMatrixTest {
         recommendations = mock(RecommendationService.class);
         quota = new AiDailyQuota(10_000, "10008888", true, Clock.systemUTC());
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
-            quota, new ChatVehicleSearch(catalog, recommendations, CLOCK), new ChatTimings());
+            quota, new ChatVehicleSearch(catalog, recommendations, CLOCK), timings = new ChatTimings());
     }
 
     @AfterEach
@@ -146,12 +147,15 @@ class ChatRoutingMatrixTest {
     }
 
     Cell ask(String id, String label, boolean session) throws Exception {
-        String message = MESSAGES.get(id);
+        return say(id, MESSAGES.get(id), label, session ? ASKING : null);
+    }
+
+    Cell say(String id, String message, String label, ChatVehicleSearch.Session session) throws Exception {
         modelSays(label, message);
         int calls = modelCalls.get(), used = quota.status(renter).used();
-        var answer = service.answer(renter, message, List.of(), session ? ASKING : null,
+        var answer = service.answer(renter, message, List.of(), session,
             AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
-        return new Cell(id, label, session, answer, modelCalls.get() - calls, quota.status(renter).used() - used);
+        return new Cell(id, label, session != null, answer, modelCalls.get() - calls, quota.status(renter).used() - used);
     }
 
     List<Cell> matrix() throws Exception {
@@ -239,5 +243,85 @@ class ChatRoutingMatrixTest {
             var cell = ask("m6-read-cancel-rules", "OUT_OF_SCOPE-G01", session);
             assertNotEquals("OUT_OF_SCOPE", cell.answer().intent(), cell.row());
         }
+    }
+
+    // ---- K3 (L4, Q3/Q4): a question during a search, and the criteria kept with replies outside the search.
+
+    static final List<String> SEARCH_LABELS = List.of("ASK_MISSING", "SEARCH_VEHICLES");
+
+    /** L4/Q3: a question that asks for no vehicle and states no criterion is answered, not pulled back into the search. */
+    @Test
+    void l4AQuestionDuringASearchIsNotASearchTurn() throws Exception {
+        var questions = List.of(MESSAGES.get("m2-deposit-mid-search"), MESSAGES.get("c-documents"),
+            "Phí giao xe tận nơi bao nhiêu", "Đặt cọc rồi có được hoàn lại không",
+            // Rules and policy questions without a question mark or a closing question word.
+            "Cho mình hỏi thủ tục khi trả trễ nhé", "Hủy trước 2 ngày có bị mất phí");
+        for (String message : questions)
+            for (String label : SEARCH_LABELS) {
+                var cell = say("q", message, label, ASKING);
+                assertEquals("ANSWER", cell.answer().intent(), message + " " + cell.row());
+                assertEquals(KB.fallbackReply(), cell.answer().reply(), cell.row());
+                assertTrue(cell.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH), cell.row());
+                assertEquals(ASKING, cell.answer().criteria(), "the search is kept as it was: " + cell.row());
+                assertTrue(cell.answer().cards().isEmpty(), cell.row());
+                assertEquals(1, cell.calls(), "no second model call: " + cell.row());
+                assertEquals(1, cell.charged(), cell.row());
+            }
+        verifyNoInteractions(recommendations);
+    }
+
+    /** L4 negative: a turn that goes on with the search, states a criterion or asks for a vehicle stays a search turn. */
+    @Test
+    void l4AMessageThatGoesOnWithTheSearchStaysInIt() throws Exception {
+        for (String message : List.of("OK, tiếp tục giúp mình", "Mình muốn xe số tự động", "Có xe 7 chỗ không?"))
+            for (String label : SEARCH_LABELS) {
+                var cell = say("go-on", message, label, ASKING);
+                assertEquals("ASK_MISSING", cell.answer().intent(), message + " " + cell.row());
+                assertEquals("returnDate", cell.answer().criteria().askedField(), cell.row());
+                assertFalse(cell.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH), cell.row());
+            }
+        var people = say("people", "Cho mình đổi thành 4 người được không?", "SEARCH_VEHICLES", ASKING);
+        assertEquals("ASK_MISSING", people.answer().intent(), people.row());
+        assertEquals(4, people.answer().criteria().passengers(), "a stated criterion keeps the turn in the search");
+        // Without a search under way the same question is not a search either, and carries no criteria.
+        var none = say("none", MESSAGES.get("m2-deposit-mid-search"), "SEARCH_VEHICLES", null);
+        assertEquals("ANSWER", none.answer().intent(), none.row());
+        assertNull(none.answer().criteria(), none.row());
+        assertFalse(none.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH), none.row());
+    }
+
+    /** Q4: an answer, a refusal or a chosen suggestion during a search returns the criteria; without a search none. */
+    @Test
+    void q4RepliesOutsideTheSearchKeepTheCriteria() throws Exception {
+        for (String id : List.of("c-documents", "c-cancel-for-me", "r1-how-to-cancel"))
+            for (String label : List.of("ANSWER-fallback", "OUT_OF_SCOPE-G01")) {
+                var during = ask(id, label, true);
+                assertTrue(List.of("ANSWER", "OUT_OF_SCOPE").contains(during.answer().intent()), during.row());
+                assertEquals(ASKING, during.answer().criteria(), during.row());
+                assertTrue(during.answer().missing().isEmpty() && during.answer().cards().isEmpty(), during.row());
+                assertNull(ask(id, label, false).answer().criteria(), "no search, no criteria: " + id);
+            }
+        var chosen = service.answer(renter, "Giữ chỗ bao lâu?", List.of(), ASKING, "K-B04",
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("ANSWER", chosen.intent());
+        assertEquals(ASKING, chosen.criteria(), "a chosen suggestion keeps the search too");
+        var t = timings.recent().get(timings.recent().size() - 1);
+        assertEquals(1, t.branchReads(), "the branches are read once for the kept criteria");
+        assertFalse(t.modelCalled());
+    }
+
+    /** Q4: the kept criteria are re-checked like any criteria the client sends; nothing usable left means none. */
+    @Test
+    void q4KeptCriteriaAreReChecked() throws Exception {
+        modelSays("ANSWER-fallback", "");
+        var mixed = new ChatVehicleSearch.Session("2026-11-29", "not-a-date", "closed", "dn", 99, -5L, "BOTH", "colour");
+        var kept = service.answer(renter, MESSAGES.get("c-documents"), List.of(), mixed,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT)).criteria();
+        assertEquals(new ChatVehicleSearch.Session("2026-11-29", null, null, "dn", null, null, null, null), kept);
+        var unusable = new ChatVehicleSearch.Session("29/11/2026", null, "closed", null, 1, null, "AUTO", "returnDate");
+        assertNull(service.answer(renter, MESSAGES.get("c-documents"), List.of(), unusable,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT)).criteria());
+        var t = timings.recent().get(timings.recent().size() - 1);
+        assertEquals(1, t.branchReads(), "one read of the branches per question (R7)");
     }
 }

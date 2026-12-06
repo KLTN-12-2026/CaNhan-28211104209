@@ -107,6 +107,25 @@ public class ChatVehicleSearch {
             c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
     }
 
+    /**
+     * K3 (Q4): the criteria the client sent, re-checked, to return with a reply that is not part of the search (an
+     * answer, a refusal, a question back), so the search goes on afterwards. Null when nothing usable is left.
+     */
+    public Session kept(Session session, List<RentalBranchCatalog.Item> active) {
+        if (session == null) return null;
+        var s = sanitize(session, ids(active));
+        return s.active() ? s : null;
+    }
+
+    /**
+     * K3 (L4): the search is under way only because of the earlier criteria, and this message is a question that
+     * neither asks for a vehicle nor states a criterion ("cọc giữ chỗ tính thế nào?"); it is not a search turn.
+     */
+    public boolean questionDuringSearch(String message, List<RentalBranchCatalog.Item> active) {
+        return CriteriaResolver.asksAQuestion(message) && !CriteriaResolver.asksForVehicles(message)
+            && !CriteriaResolver.wantsVehicle(message) && !resolver.statesCriterion(message, active);
+    }
+
     /** "Xe tôi đặt hôm qua…": a question about the customer's own booking, which the assistant cannot read. */
     public boolean asksAboutOwnBooking(String message) { return CriteriaResolver.asksAboutOwnBooking(message); }
 

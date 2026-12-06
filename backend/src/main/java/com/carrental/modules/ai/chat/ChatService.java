@@ -49,6 +49,8 @@ public class ChatService {
         ANSWERED_WITHOUT_MODEL,
         /** The model chose a vehicle search the customer did not ask for; answered without searching (REVIEW #5). */
         SEARCH_NOT_REQUESTED,
+        /** K3 (L4): a question during a search that asks for no vehicle and states no criterion; not a search turn. */
+        QUESTION_DURING_SEARCH,
         /** Sample hotline mentioned without its sample label; the label was added. */
         HOTLINE_LABEL_ADDED,
         /** L2: greeting, thanks or filler with no question in it; guided without the model and without quota. */
@@ -281,8 +283,32 @@ public class ChatService {
             answer.criteria(), answer.missing(), answer.cards(), options);
     }
 
+    /**
+     * K3 (Q4): during a search an answer, refusal or question back carries the re-checked criteria the client sent, so
+     * a client that keeps only the criteria of the latest reply does not lose the search. The ACTIVE branches are read
+     * once for this (R7) and reused by the search steps.
+     */
     private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
                            ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock) {
+        List<RentalBranchCatalog.Item> read = null;
+        if (actor != null && search != null && session != null) {
+            long t = System.nanoTime();
+            read = search.activeBranches();
+            clock.branchesNanos = ChatTimings.Clock.since(t);
+            clock.branchReads++;
+        }
+        var answer = respond(message, history, deadline, actor, session, choice, clock, read);
+        if (read == null || answer.criteria() != null || !Set.of("ANSWER", "OUT_OF_SCOPE", "CLARIFY").contains(answer.intent()))
+            return answer;
+        var kept = search.kept(session, read);
+        if (kept == null) return answer;
+        return new Answer(answer.intent(), answer.reply(), answer.citations(), answer.knowledgeVersion(), answer.guards(),
+            kept, List.of(), List.of(), answer.options(), answer.followUps());
+    }
+
+    private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
+                           ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock,
+                           List<RentalBranchCatalog.Item> read) {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
         clock.retrieveNanos = ChatTimings.Clock.since(t);
@@ -333,7 +359,8 @@ public class ChatService {
         boolean searching = actor != null && search != null;
         // R7: one read of the ACTIVE branches serves every step of this request.
         List<RentalBranchCatalog.Item> active = List.of();
-        if (searching) {
+        if (searching && read != null) active = read;
+        else if (searching) {
             t = System.nanoTime();
             active = search.activeBranches();
             clock.branchesNanos = ChatTimings.Clock.since(t);
@@ -411,6 +438,13 @@ public class ChatService {
             // REVIEW #5: "Xe có ghế trẻ em không?" is a question, not a search; the model's choice is not enough.
             guards.add(Guard.SEARCH_NOT_REQUESTED);
             if (search.asksAboutOwnBooking(message)) return done("OUT_OF_SCOPE", refusal("K-G03"), List.of(), guards);
+            return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+        }
+        if (session != null && search.questionDuringSearch(message, active)) {
+            // K3 (L4, Q3): "cọc giữ chỗ tính thế nào?" in the middle of a search is not pulled back into it; the model
+            // labelled it a search, so its wording has no source and the approved "no information" reply (with the
+            // closest entries as suggestions) is given. The criteria stay with the reply.
+            guards.add(Guard.QUESTION_DURING_SEARCH);
             return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
         }
         // One model call per message: the same reply carries the criteria draft; the backend does the search.

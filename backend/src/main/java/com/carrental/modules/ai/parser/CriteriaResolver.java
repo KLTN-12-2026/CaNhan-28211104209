@@ -217,6 +217,22 @@ public final class CriteriaResolver {
     /** P1-M1.6: the customer asks the assistant to book, cancel or change a booking for them ("đặt xe giúp tôi"). */
     public static boolean asksToActOnBehalf(String text) { return ON_BEHALF.matcher(StatedCriteria.words(text)).find(); }
 
+    /** Folded question words that end a Vietnamese question ("… nào vậy", "… không", "… gì ạ"). */
+    private static final java.util.regex.Pattern QUESTION_WORD = java.util.regex.Pattern.compile(
+        "\\b(?:gi|nao|khong|ko|chua|sao|bao nhieu|bao lau|bao gio|o dau|tai sao|vi sao)\\b(?:\\s+(?:vay|the|a|nhi|ha|nhe|ban|shop|ad|admin))*\\s*$");
+
+    /**
+     * K3 (L4): the message is a question, written with a question mark, as a rules or policy question ("… tính thế
+     * nào", "… được không", "phí bao nhiêu") or ending in a question word. "OK tiếp đi" or "xe số tự động" is not.
+     */
+    public static boolean asksAQuestion(String text) {
+        if (text == null) return false;
+        if (text.contains("?")) return true;
+        String words = StatedCriteria.words(text).strip();
+        return RULES_QUESTION.matcher(words).find() || POLICY_QUESTION.matcher(words).find()
+            || QUESTION_WORD.matcher(words).find();
+    }
+
     /** At least one search criterion can be read from the text without a model. */
     public boolean statesCriterion(String text) { return statesCriterion(text, branches.active()); }
 
