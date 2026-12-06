@@ -36,7 +36,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * TS1-B1: explicit contract table, never inferred from annotations or authorization services.
  * Sources: SecurityConfig/TokenFilter (public/auth/admin), use-cases UC-U04/U08/S06,
  * docs/modules/license-photos.md, ai-itinerary.md, booking-deposit.md, return-policy.md,
- * decisions.md and coverage-matrix.md sections 1/4. B2 (customer/staff/AI writes) is below; B3 is inventory only, NOT tested here.
+ * decisions.md and coverage-matrix.md sections 1/4. B2 (customer/staff/AI writes) and B3 (admin writes) are below.
  * Column order: ANON, BAD, U0, U1, U2, SP, SR, SX, ADMIN. U0 owns a separate copy of
  * each booking fixture; U2 is never its owner. SP=dn, SR=hn, SX=third branch.
  */
@@ -158,58 +158,55 @@ class EndpointAuthorizationMatrixTest {
         r("API-099", "POST", "/reviews", "/reviews", "COMPLETED dn->hn without review", "401 401 200 200 404 403 403 403 403"),
         r("API-104", "PATCH", "/vehicles/{id}/operation", "/vehicles/{b2vehicle}/operation", "own ACTIVE vehicle at dn; MAINTENANCE", "401 401 403 403 403 200 403 403 403")
     );
+    /*
+     * TS1-B3: admin writes. SecurityConfig limits /admin/** to ADMIN, so every other actor is refused before the
+     * service; each case still gets a valid request and its own target so the refusal is not an input error.
+     * Refunds run on a real QR DEMO receipt (SP approves, SP verifies 100 000 VND, Admin requests a manual refund).
+     * VNPAY process/reconcile: Admin reaches the service, which refuses with 409 while the sandbox is not configured.
+     */
+    static final String ADMIN_ONLY = "401 401 403 403 403 403 403 403 ";
+    static final List<Row> B3 = List.of(
+        r("API-002", "POST", "/admin/accounts", "/admin/accounts", "unique staff email", ADMIN_ONLY + "200"),
+        r("API-003", "PATCH", "/admin/accounts/{id}", "/admin/accounts/{t}", "fresh USER; LOCKED", ADMIN_ONLY + "200"),
+        r("API-005", "PUT", "/admin/branch-routes", "/admin/branch-routes", "two fresh branches; new route", ADMIN_ONLY + "200"),
+        r("API-006", "POST", "/admin/branches", "/admin/branches", "new branch", ADMIN_ONLY + "200"),
+        r("API-007", "DELETE", "/admin/branches/{id}", "/admin/branches/{t}?expectedVersion=0", "unused fresh branch", ADMIN_ONLY + "204"),
+        r("API-008", "PUT", "/admin/branches/{id}", "/admin/branches/{t}", "fresh branch; rename", ADMIN_ONLY + "200"),
+        r("API-009", "PUT", "/admin/branches/{id}/status", "/admin/branches/{t}/status", "fresh branch; INACTIVE", ADMIN_ONLY + "200"),
+        r("API-011", "POST", "/admin/location-categories", "/admin/location-categories", "unique category name", ADMIN_ONLY + "201"),
+        r("API-012", "PUT", "/admin/location-categories/{id}", "/admin/location-categories/{t}", "fresh category; current revision", ADMIN_ONLY + "200"),
+        r("API-014", "POST", "/admin/locations", "/admin/locations", "new ACTIVE location", ADMIN_ONLY + "201"),
+        r("API-016", "PUT", "/admin/locations/{id}", "/admin/locations/{t}", "fresh location; current revision", ADMIN_ONLY + "200"),
+        r("API-018", "POST", "/admin/payments/{id}/reconcile", "/admin/payments/{t}/reconcile", "QR DEMO receipt; no VNPAY query", ADMIN_ONLY + "200"),
+        r("API-019", "POST", "/admin/refunds/create-manual", "/admin/refunds/create-manual", "QR DEMO receipt 100 000; request 50 000", ADMIN_ONLY + "200"),
+        r("API-020", "POST", "/admin/refunds/{id}/complete-manual", "/admin/refunds/{t}/complete-manual", "PROCESSING manual refund", ADMIN_ONLY + "200"),
+        r("API-021", "POST", "/admin/refunds/{id}/decide", "/admin/refunds/{t}/decide", "REQUESTED manual refund; approve 40 000", ADMIN_ONLY + "200"),
+        r("API-022", "POST", "/admin/refunds/{id}/decide-manual", "/admin/refunds/{t}/decide-manual", "REQUESTED manual refund; approve 40 000", ADMIN_ONLY + "200"),
+        r("API-023", "POST", "/admin/refunds/{id}/process", "/admin/refunds/{t}/process", "APPROVED refund; VNPAY sandbox not configured", ADMIN_ONLY + "409"),
+        r("API-024", "POST", "/admin/refunds/{id}/process-manual", "/admin/refunds/{t}/process-manual", "APPROVED manual refund", ADMIN_ONLY + "200"),
+        r("API-025", "POST", "/admin/refunds/{id}/reconcile", "/admin/refunds/{t}/reconcile", "PROCESSING refund; VNPAY sandbox not configured", ADMIN_ONLY + "409"),
+        r("API-028", "PATCH", "/admin/reviews/{id}", "/admin/reviews/{t}", "fresh visible review; hide", ADMIN_ONLY + "200"),
+        r("API-030", "POST", "/admin/staff-branches", "/admin/staff-branches", "fresh unassigned staff; dn", ADMIN_ONLY + "200"),
+        r("API-031", "POST", "/admin/vehicles", "/admin/vehicles", "new vehicle at dn", ADMIN_ONLY + "200"),
+        r("API-032", "DELETE", "/admin/vehicles/{id}", "/admin/vehicles/{t}?version=0", "unused fresh vehicle", ADMIN_ONLY + "204"),
+        r("API-033", "PUT", "/admin/vehicles/{id}", "/admin/vehicles/{t}", "fresh vehicle; rename and reprice", ADMIN_ONLY + "200"),
+        r("API-035", "PUT", "/admin/vehicles/{id}/amenities", "/admin/vehicles/{t}/amenities", "fresh vehicle and amenity; current revision", ADMIN_ONLY + "200"),
+        r("API-037", "POST", "/admin/vehicles/{vehicleId}/images", "/admin/vehicles/{t}/images", "fresh vehicle; https image", ADMIN_ONLY + "201"),
+        r("API-038", "PUT", "/admin/vehicles/{vehicleId}/images/order", "/admin/vehicles/{t}/images/order", "fresh vehicle with two images; reverse", ADMIN_ONLY + "200"),
+        r("API-039", "PUT", "/admin/vehicles/{vehicleId}/images/{imageId}", "/admin/vehicles/{t}/images/{i}", "fresh vehicle with one image; new url", ADMIN_ONLY + "200"),
+        r("API-041", "POST", "/admin/{kind:vehicle-brands|vehicle-categories|amenities}", "/admin/vehicle-brands", "unique brand name", ADMIN_ONLY + "201"),
+        r("API-042", "DELETE", "/admin/{kind:vehicle-brands|vehicle-categories|amenities}/{id}", "/admin/vehicle-brands/{t}?expectedRevision={rev}", "unused fresh brand; current revision", ADMIN_ONLY + "204"),
+        r("API-043", "PUT", "/admin/{kind:vehicle-brands|vehicle-categories|amenities}/{id}", "/admin/vehicle-brands/{t}", "fresh brand; current revision", ADMIN_ONLY + "200")
+    );
     // U0 is refused with EMAIL_NOT_VERIFIED (email-verification.md); other U0 403s are role/branch refusals.
     static final Set<String> UNVERIFIED = Set.of("API-044", "API-045", "API-046", "API-049", "API-050", "API-058", "API-068", "API-069", "API-089");
 
-    // Explicit inventory debt, not permission expectations. No runtime annotation-derived allowlist.
-    static final Map<String, String> PENDING = pending();
-    static Map<String, String> pending() {
-        Map<String, String> result = new LinkedHashMap<>();
-        addPending(result, "B3", """
-            POST /admin/accounts
-            PATCH /admin/accounts/{id}
-            PUT /admin/branch-routes
-            POST /admin/branches
-            DELETE /admin/branches/{id}
-            PUT /admin/branches/{id}
-            PUT /admin/branches/{id}/status
-            POST /admin/location-categories
-            PUT /admin/location-categories/{id}
-            POST /admin/locations
-            PUT /admin/locations/{id}
-            POST /admin/payments/{id}/reconcile
-            POST /admin/refunds/create-manual
-            POST /admin/refunds/{id}/complete-manual
-            POST /admin/refunds/{id}/decide
-            POST /admin/refunds/{id}/decide-manual
-            POST /admin/refunds/{id}/process
-            POST /admin/refunds/{id}/process-manual
-            POST /admin/refunds/{id}/reconcile
-            PATCH /admin/reviews/{id}
-            POST /admin/staff-branches
-            POST /admin/vehicles
-            DELETE /admin/vehicles/{id}
-            PUT /admin/vehicles/{id}
-            PUT /admin/vehicles/{id}/amenities
-            POST /admin/vehicles/{vehicleId}/images
-            PUT /admin/vehicles/{vehicleId}/images/order
-            PUT /admin/vehicles/{vehicleId}/images/{imageId}
-            POST /admin/{kind:vehicle-brands|vehicle-categories|amenities}
-            DELETE /admin/{kind:vehicle-brands|vehicle-categories|amenities}/{id}
-            PUT /admin/{kind:vehicle-brands|vehicle-categories|amenities}/{id}
-            """);
-        return Collections.unmodifiableMap(result);
-    }
-    static void addPending(Map<String, String> target, String phase, String lines) {
-        lines.lines().filter(s -> !s.isBlank()).forEach(s -> {
-            int space = s.indexOf(' ');
-            String key = s.substring(0, space) + " /api/v1" + s.substring(space + 1);
-            if (target.put(key, phase) != null) throw new IllegalStateException("Duplicate pending " + key);
-        });
-    }
+    // B1 + B2 + B3 together declare every runtime mapping; nothing is pending any more.
+    static final List<Row> ALL = Stream.of(B1, B2, B3).flatMap(List::stream).toList();
+    static final List<Row> WRITES = Stream.concat(B2.stream(), B3.stream()).toList();
 
     static Stream<Case> cases() {
-        return Stream.concat(B1.stream(), B2.stream()).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
+        return ALL.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
     }
 
     @Autowired MockMvc mvc;
@@ -366,21 +363,20 @@ class EndpointAuthorizationMatrixTest {
                 actual.add(key);
             }
         });
-        List<String> declared = new ArrayList<>(B1.stream().map(Row::key).toList());
-        declared.addAll(B2.stream().map(Row::key).toList()); declared.addAll(PENDING.keySet());
+        List<String> declared = ALL.stream().map(Row::key).toList();
         assertEquals(105, actual.size()); assertEquals(105, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
-        assertEquals(50, B1.size()); assertEquals(24, B2.size()); assertEquals(31, PENDING.size());
-        assertTrue(PENDING.values().stream().allMatch("B3"::equals));
-        for (Row row : B1) assertEquals(9, row.statuses.split(" ").length, row.id);
-        for (Row row : B2) assertEquals(9, row.statuses.split(" ").length, row.id);
-        assertTrue(B2.stream().allMatch(row -> !row.method.equals("GET")), "B2 holds writes only");
+        assertEquals(50, B1.size()); assertEquals(24, B2.size()); assertEquals(31, B3.size());
+        assertEquals(105, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
+        for (Row row : ALL) assertEquals(9, row.statuses.split(" ").length, row.id);
+        assertTrue(WRITES.stream().allMatch(row -> !row.method.equals("GET")), "B2/B3 hold writes only");
+        assertTrue(B3.stream().allMatch(row -> row.pattern.startsWith("/admin/") && row.statuses.startsWith(ADMIN_ONLY)), "B3 is admin-only");
     }
 
     @ParameterizedTest(name = "{0}") @MethodSource("cases")
     void authorizationMatrix(Case c) throws Exception {
-        if (B2.contains(c.row)) { b2(c); return; }
+        if (WRITES.contains(c.row)) { b2(c); return; }
         if (!c.row.method.equals("GET")) { mutation(c); return; }
         String url = resolve(c.row.url, c.who);
         var request = get("/api/v1" + url);
@@ -609,7 +605,7 @@ class EndpointAuthorizationMatrixTest {
         Instant t = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
         boolean customer = Set.of(Who.ANON, Who.BAD, Who.U0, Who.U1).contains(who);
         Account caller = customer ? null : actors.get(who), owner = null;
-        Booking b = null; String vehicle = null, incident = null;
+        Booking b = null; String vehicle = null, incident = null, target = null, image = null, rev = null;
         Map<String, Object> body = new LinkedHashMap<>();
         if (BOOKING_ROWS.contains(id)) {
             owner = account(who == Who.U0 ? Who.U0 : Who.U1); license(owner, true);
@@ -654,10 +650,8 @@ class EndpointAuthorizationMatrixTest {
                     body.put("transferNote", com.carrental.modules.booking.service.BookingService.requestCode(b.id));
                     body.put("sourceAccount", "DEMO-PAYER"); body.put("idempotencyKey", UUID.randomUUID().toString());
                 } else if (id.equals("API-070")) {
-                    // The stored approval time, not Instant.now(): the database rounds approvedAt to microseconds, so a
-                    // transfer read in the same microsecond could fall before it (suite run 1, H2, flaky 400).
                     body.put("transactionRef", "MXV" + n); body.put("amountVnd", 390000);
-                    body.put("transferTime", bookings.findById(b.id).orElseThrow().depositApprovedAt.toString());
+                    body.put("transferTime", transferAfterApproval(b.id));
                     body.put("transferNote", com.carrental.modules.booking.service.BookingService.requestCode(b.id));
                     body.put("sourceAccount", "DEMO-PAYER"); body.put("idempotencyKey", UUID.randomUUID().toString());
                     body.put("expectedVersion", version(b.id)); body.put("verified", true);
@@ -719,10 +713,87 @@ class EndpointAuthorizationMatrixTest {
                     body.put("requestedAmount", 500000); body.put("responsibilityBasis", "Matrix: biên bản giao nhận"); body.put("note", "Matrix: đánh giá thiệt hại");
                 }
             }
+            // ---------------- B3 (admin writes)
+            case "API-002" -> { body.put("email", "matrix-staff-" + UUID.randomUUID() + "@example.test"); body.put("fullName", "Matrix new staff"); body.put("password", PASSWORD); }
+            case "API-003" -> { var u = account(Who.U1); target = u.id; body.put("status", "LOCKED"); body.put("version", u.version); }
+            case "API-005" -> { body.put("pickupBranchId", branch(n + "a")); body.put("returnBranchId", branch(n + "b")); body.put("fee", 200000); body.put("enabled", true); body.put("expectedVersion", 0); }
+            case "API-006" -> { body.put("name", "Matrix branch " + n); body.put("address", "Synthetic address " + n); }
+            case "API-007" -> target = branch(String.valueOf(n));
+            case "API-008" -> { target = branch(String.valueOf(n)); body.put("name", "Matrix renamed " + n); body.put("address", "Synthetic new address"); body.put("version", 0); }
+            case "API-009" -> { target = branch(String.valueOf(n)); body.put("status", "INACTIVE"); body.put("expectedVersion", 0); }
+            case "API-011" -> body.put("name", "Matrix category " + n);
+            case "API-012" -> {
+                target = UUID.randomUUID().toString();
+                jdbc.update("insert into location_categories(id,name) values(?,?)", target, "Matrix old category " + n);
+                body.put("name", "Matrix renamed category " + n); body.put("expectedRevision", revision("/admin/location-categories", target));
+            }
+            case "API-014", "API-016" -> {
+                if (id.equals("API-016")) {
+                    target = UUID.randomUUID().toString();
+                    jdbc.update("insert into locations(id,category_id,name,latitude,longitude,status) values(?,'matrix-category',?,16.07,108.22,'ACTIVE')", target, "Matrix old location " + n);
+                    body.put("expectedRevision", send(Who.ADMIN, HttpMethod.GET, "/admin/locations/" + target, null, 200).path("revision").asText());
+                }
+                body.put("categoryId", "matrix-category"); body.put("name", "Matrix location " + n); body.put("latitude", new java.math.BigDecimal("16.0712345"));
+                body.put("longitude", new java.math.BigDecimal("108.2212345")); body.put("status", "ACTIVE");
+            }
+            case "API-018" -> target = qrPayment(n);
+            case "API-019" -> { body.put("paymentId", qrPayment(n)); body.put("amount", 50000); body.put("reason", "Matrix: hoàn một phần theo yêu cầu"); }
+            case "API-020", "API-021", "API-022", "API-023", "API-024", "API-025" -> {
+                target = send(Who.ADMIN, HttpMethod.POST, "/admin/refunds/create-manual", Map.of("paymentId", qrPayment(n), "amount", 50000, "reason", "Matrix: yêu cầu hoàn"), 200).path("id").asText();
+                if (id.equals("API-021") || id.equals("API-022")) { body.put("expectedVersion", refundVersion(target)); body.put("amount", 40000); body.put("reason", "Matrix: duyệt hoàn 40 000"); }
+                else {
+                    send(Who.ADMIN, HttpMethod.POST, "/admin/refunds/" + target + "/decide", Map.of("expectedVersion", refundVersion(target), "amount", 40000, "reason", "Matrix: duyệt"), 200);
+                    if (Set.of("API-020", "API-025").contains(id)) send(Who.ADMIN, HttpMethod.POST, "/admin/refunds/" + target + "/process-manual", Map.of(), 200);
+                    if (id.equals("API-020")) { body.put("recipientAccount", "DEMO-PAYER"); body.put("reference", "MXRF-" + n); body.put("transferTime", Instant.now().toString()); body.put("expectedVersion", refundVersion(target)); }
+                }
+            }
+            case "API-028" -> {
+                var owner3 = account(Who.U1); var done = booking(owner3, "COMPLETED", "dn", "hn"); done.vehicleId = vehicle("dn", n);
+                done.startAt = t.minus(Duration.ofDays(2)); done.endAt = t.minus(Duration.ofDays(1)); bookings.saveAndFlush(done);
+                target = UUID.randomUUID().toString();
+                jdbc.update("insert into reviews(id,booking_id,rating,content,hidden,created_at,version) values(?,?,5,'Matrix B3 review',false,?,0)", target, done.id, java.sql.Timestamp.from(t));
+                body.put("hidden", true); body.put("version", 0);
+            }
+            case "API-030" -> { target = account(Who.SP).id; body.put("userId", target); body.put("branchId", "dn"); }
+            case "API-031", "API-033" -> {
+                var v1 = jdbc.queryForMap("select brand_id,category_id,seats,transmission from vehicles where id='v1'");
+                if (id.equals("API-033")) { target = vehicle("dn", n); body.put("version", 0); }
+                body.put("name", "Matrix admin vehicle " + n); body.put("plate", (id.equals("API-033") ? "MXB2-" : "MXB3-") + n);
+                body.put("brandId", v1.get("brand_id")); body.put("categoryId", v1.get("category_id")); body.put("homeBranchId", "dn");
+                body.put("seats", v1.get("seats")); body.put("transmission", v1.get("transmission")); body.put("dailyPrice", 700000);
+                body.put("status", "ACTIVE"); body.put("description", "Matrix synthetic vehicle");
+            }
+            case "API-032" -> target = vehicle("dn", n);
+            case "API-035" -> {
+                target = vehicle("dn", n); image = UUID.randomUUID().toString();
+                jdbc.update("insert into amenities(id,name) values(?,?)", image, "Matrix amenity " + n);
+                body.put("amenityIds", List.of(image)); body.put("expectedRevision", send(Who.ADMIN, HttpMethod.GET, "/admin/vehicles/" + target + "/amenities", null, 200).path("revision").asText());
+            }
+            case "API-037", "API-038", "API-039" -> {
+                target = vehicle("dn", n);
+                List<String> images = new ArrayList<>();
+                for (int k = 0; k < (id.equals("API-038") ? 2 : id.equals("API-039") ? 1 : 0); k++) {
+                    String img = UUID.randomUUID().toString(); images.add(img);
+                    jdbc.update("insert into vehicle_images(id,vehicle_id,url,sort_order,attribution) values(?,?,?,?,'Matrix')", img, target, "https://images.example.test/matrix-" + n + "-" + k + ".jpg", k);
+                }
+                String revision = send(Who.ADMIN, HttpMethod.GET, "/admin/vehicles/" + target + "/images", null, 200).path("revision").asText();
+                body.put("expectedRevision", revision);
+                if (id.equals("API-038")) body.put("imageIds", List.of(images.get(1), images.get(0)));
+                else { body.put("url", "https://images.example.test/matrix-" + n + "-new.jpg"); body.put("attribution", "Matrix new"); }
+                if (id.equals("API-039")) image = images.get(0);
+            }
+            case "API-041" -> body.put("name", "Matrix brand " + n);
+            case "API-042", "API-043" -> {
+                target = UUID.randomUUID().toString();
+                jdbc.update("insert into vehicle_brands(id,name) values(?,?)", target, "Matrix old brand " + n);
+                rev = revision("/admin/vehicle-brands", target);
+                if (id.equals("API-043")) { body.put("name", "Matrix renamed brand " + n); body.put("expectedRevision", rev); }
+            }
             default -> throw new IllegalStateException("Missing B2 fixture " + c);
         }
         String url = c.row.url.replace("{b2}", b == null ? "-" : b.id).replace("{b2incident}", Objects.toString(incident, "-"))
-            .replace("{b2vehicle}", Objects.toString(vehicle, "-"));
+            .replace("{b2vehicle}", Objects.toString(vehicle, "-")).replace("{t}", Objects.toString(target, "-"))
+            .replace("{i}", Objects.toString(image, "-")).replace("{rev}", Objects.toString(rev, "-"));
         var request = request(HttpMethod.valueOf(c.row.method), "/api/v1" + url).contentType("application/json").content(json.writeValueAsString(body));
         request.with(q -> { q.setRemoteAddr(UUID.randomUUID().toString()); return q; });
         authenticate(request, who, caller);
@@ -788,20 +859,111 @@ class EndpointAuthorizationMatrixTest {
             }
             case "API-099" -> assertEquals(4, ((Number) jdbc.queryForObject("select rating from reviews where booking_id=?", Object.class, bid)).intValue());
             case "API-104" -> { var row = jdbc.queryForMap("select status,version from vehicles where id=?", vehicle); assertEquals("MAINTENANCE", row.get("status")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
+            // ---------------- B3 readbacks
+            case "API-002" -> {
+                var a = accounts.findByEmail((String) body.get("email")).orElseThrow();
+                assertEquals("STAFF", a.role); assertEquals("ACTIVE", a.status); assertEquals(a.id, r.path("id").asText());
+                assertTrue(encoder.matches(PASSWORD, a.passwordHash)); assertFalse(r.toString().contains("passwordHash"));
+            }
+            case "API-003" -> { assertEquals("LOCKED", accounts.findById(target).orElseThrow().status); assertEquals("LOCKED", r.path("status").asText()); }
+            case "API-005" -> {
+                var row = jdbc.queryForMap("select fee,enabled from branch_routes where pickup_branch_id=? and return_branch_id=?", body.get("pickupBranchId"), body.get("returnBranchId"));
+                assertEquals(200000L, ((Number) row.get("fee")).longValue()); assertEquals(Boolean.TRUE, row.get("enabled"));
+            }
+            case "API-006" -> { assertEquals("ACTIVE", jdbc.queryForObject("select status from branches where id=?", String.class, r.path("id").asText())); assertEquals(body.get("name"), r.path("name").asText()); }
+            case "API-007" -> assertEquals(0, count("select count(*) from branches where id=?", target));
+            case "API-008" -> { var row = jdbc.queryForMap("select name,version from branches where id=?", target); assertEquals(body.get("name"), row.get("name")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
+            case "API-009" -> assertEquals("INACTIVE", jdbc.queryForObject("select status from branches where id=?", String.class, target));
+            case "API-011" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from location_categories where id=?", String.class, r.path("id").asText()));
+            case "API-012" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from location_categories where id=?", String.class, target));
+            case "API-014", "API-016" -> {
+                String lid = id.equals("API-016") ? target : r.path("id").asText();
+                var row = jdbc.queryForMap("select name,category_id,status,latitude from locations where id=?", lid);
+                assertEquals(body.get("name"), row.get("name")); assertEquals("matrix-category", row.get("category_id")); assertEquals("ACTIVE", row.get("status"));
+                assertEquals(0, new java.math.BigDecimal("16.0712345").compareTo((java.math.BigDecimal) row.get("latitude")));
+            }
+            case "API-018" -> assertEquals(before, businessState(), "QR DEMO receipts are not reconciled through VNPAY");
+            case "API-019" -> {
+                var row = jdbc.queryForMap("select payment_id,amount,status from payment_refunds where id=?", r.path("id").asText());
+                assertEquals(body.get("paymentId"), row.get("payment_id")); assertEquals(50000L, ((Number) row.get("amount")).longValue()); assertEquals("REQUESTED", row.get("status"));
+            }
+            case "API-021", "API-022" -> { var row = refund(target); assertEquals("APPROVED", row.get("status")); assertEquals(40000L, ((Number) row.get("amount")).longValue()); }
+            case "API-024" -> assertEquals("PROCESSING", refund(target).get("status"));
+            case "API-020" -> {
+                assertEquals("SUCCEEDED", refund(target).get("status"));
+                assertEquals(1, count("select count(*) from payment_events where kind='REFUND_SUCCEEDED' and booking_id=(select booking_id from payment_refunds where id=?)", target));
+            }
+            case "API-028" -> { var row = jdbc.queryForMap("select hidden,moderated_by,version from reviews where id=?", target); assertEquals(Boolean.TRUE, row.get("hidden")); assertEquals(caller.id, row.get("moderated_by")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
+            case "API-030" -> assertEquals(1, count("select count(*) from staff_branches where user_id=? and branch_id='dn'", target));
+            case "API-031", "API-033" -> {
+                String vid = id.equals("API-033") ? target : r.path("id").asText();
+                var row = jdbc.queryForMap("select name,plate,daily_price,current_branch_id,status from vehicles where id=?", vid);
+                assertEquals(body.get("name"), row.get("name")); assertEquals(body.get("plate"), row.get("plate")); assertEquals(700000L, ((Number) row.get("daily_price")).longValue());
+                assertEquals("dn", row.get("current_branch_id")); assertEquals("ACTIVE", row.get("status"));
+            }
+            case "API-032" -> assertEquals(0, count("select count(*) from vehicles where id=?", target));
+            case "API-035" -> assertEquals(List.of(image), jdbc.queryForList("select amenity_id from vehicle_amenities where vehicle_id=?", String.class, target));
+            case "API-037", "API-039" -> assertEquals(List.of(body.get("url")), jdbc.queryForList("select url from vehicle_images where vehicle_id=? order by sort_order", String.class, target));
+            case "API-038" -> assertEquals(body.get("imageIds"), jdbc.queryForList("select id from vehicle_images where vehicle_id=? order by sort_order", String.class, target));
+            case "API-041" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from vehicle_brands where id=?", String.class, r.path("id").asText()));
+            case "API-042" -> assertEquals(0, count("select count(*) from vehicle_brands where id=?", target));
+            case "API-043" -> assertEquals(body.get("name"), jdbc.queryForObject("select name from vehicle_brands where id=?", String.class, target));
             default -> fail("Missing B2 readback " + c);
         }
     }
+    String branch(String suffix) {
+        String branchId = UUID.randomUUID().toString();
+        jdbc.update("insert into branches(id,name,address,status,version) values(?,?,'Synthetic address','ACTIVE',0)", branchId, "Matrix B3 branch " + suffix);
+        return branchId;
+    }
+    String revision(String listUrl, String itemId) throws Exception {
+        for (var item : send(Who.ADMIN, HttpMethod.GET, listUrl, null, 200)) if (itemId.equals(item.path("id").asText())) return item.path("revision").asText();
+        throw new IllegalStateException("No revision for " + itemId + " in " + listUrl);
+    }
+    /** A real QR DEMO receipt: SP approves the deposit, SP verifies 100 000 VND (booking stays PENDING). */
+    String qrPayment(int n) throws Exception {
+        Account owner = account(Who.U1); license(owner, true);
+        jdbc.update("update driver_licenses set photo_review_status='APPROVED' where user_id=?", owner.id);
+        Booking b = depositBooking(owner, n, "dn");
+        send(Who.SP, HttpMethod.POST, "/bookings/" + b.id + "/deposit/approve", Map.of("expectedVersion", version(b.id)), 200);
+        var verify = new LinkedHashMap<String, Object>();
+        verify.put("transactionRef", "MXP" + n); verify.put("amountVnd", 100000);
+        verify.put("transferTime", transferAfterApproval(b.id));
+        verify.put("transferNote", com.carrental.modules.booking.service.BookingService.requestCode(b.id)); verify.put("sourceAccount", "DEMO-PAYER");
+        verify.put("idempotencyKey", UUID.randomUUID().toString()); verify.put("expectedVersion", version(b.id)); verify.put("verified", true);
+        send(Who.SP, HttpMethod.POST, "/bookings/" + b.id + "/deposit/verify", verify, 200);
+        return jdbc.queryForObject("select id from payment_transactions where booking_id=?", String.class, b.id);
+    }
+    /**
+     * A transfer time the server accepts: not before the stored approval, not after its clock. The database rounds
+     * approvedAt UP to microseconds and the Windows clock advances in coarse ticks, so right after approval the stored
+     * value can be ahead of Instant.now() (B2/B3 H2 runs: sent 04:24:10.062740 while the clock still read .0627397).
+     * Wait, bounded, until the clock has passed the stored approval.
+     */
+    String transferAfterApproval(String bookingId) {
+        Instant approved = bookings.findById(bookingId).orElseThrow().depositApprovedAt;
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (!Instant.now().isAfter(approved)) {
+            assertTrue(System.nanoTime() < deadline, "Clock did not pass the stored approval time " + approved);
+            Thread.onSpinWait();
+        }
+        return approved.toString();
+    }
+    long refundVersion(String refundId) { return jdbc.queryForObject("select version from payment_refunds where id=?", Long.class, refundId); }
+    Map<String, Object> refund(String refundId) { return jdbc.queryForMap("select status,amount from payment_refunds where id=?", refundId); }
     void refused(Case c, MockHttpServletResponse response) throws Exception {
         JsonNode body = json.readTree(response.getContentAsByteArray());
         String message = switch (response.getStatus()) {
             case 401 -> c.who == Who.BAD ? "Phiên đăng nhập không hợp lệ hoặc đã hết hạn." : "Vui lòng đăng nhập.";
             case 404 -> "Không tìm thấy dữ liệu.";
-            case 403 -> c.who == Who.U0 && UNVERIFIED.contains(c.row.id) ? "Bạn cần xác thực email trước khi dùng chức năng này." : "Không có quyền thực hiện thao tác.";
+            case 403 -> c.row.pattern.startsWith("/admin/") ? "Không có quyền truy cập."
+                : c.who == Who.U0 && UNVERIFIED.contains(c.row.id) ? "Bạn cần xác thực email trước khi dùng chức năng này." : "Không có quyền thực hiện thao tác.";
             default -> switch (c.row.id) {
                 case "API-045" -> "Chưa bật đọc nhu cầu bằng Qwen; hãy dùng biểu mẫu.";
                 case "API-049" -> "Gợi ý xe chưa được bật.";
                 case "API-050" -> "Tính năng xem tuyến chưa được bật.";
                 case "API-069" -> "Phương thức QR DEMO không tạo phiên thanh toán trực tuyến; hãy dùng mã QR và báo chuyển khoản.";
+                case "API-023", "API-025" -> "VNPAY Sandbox chưa được cấu hình. Chưa phát sinh thanh toán.";
                 default -> null;
             };
         };

@@ -366,6 +366,8 @@ public class PaymentService {
         return repo.refund(refundId);
     }
 
+    // TS1-B3 F-B3-1: the internal call to decide() bypasses its proxy, so this method must open the transaction itself.
+    @Transactional
     public Object decideManualRefund(Actor admin, String refundId, long version, long amount, String reason, String note) {
         return decide(admin, refundId, version, amount, reason, note);
     }
