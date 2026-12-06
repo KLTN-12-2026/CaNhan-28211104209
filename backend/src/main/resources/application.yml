@@ -26,6 +26,9 @@ spring:
   jackson:
     time-zone: UTC
 app:
+  mail:
+    mode: ${MAIL_MODE:}
+  email-otp-secret: ${EMAIL_OTP_SECRET:}
   return-settlement-demo: ${RETURN_SETTLEMENT_DEMO:true}
   return-policy-enabled: ${RETURN_POLICY_ENABLED:false}
   rental-balance-enabled: ${RENTAL_BALANCE_ENABLED:false}

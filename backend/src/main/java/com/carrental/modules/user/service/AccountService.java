@@ -11,8 +11,8 @@ import java.util.*;
 public class AccountService {
  private final AccountRepository repo; private final PasswordEncoder passwords;
  public AccountService(AccountRepository repo,PasswordEncoder passwords){this.repo=repo;this.passwords=passwords;}
- public record Profile(String id,String fullName,String email,String phone,String role,String status,long version){}
- public Profile view(Account a){return new Profile(a.id,a.fullName,a.email,a.phone,a.role,a.status,a.version);}
+ public record Profile(String id,String fullName,String email,String phone,String role,String status,boolean emailVerified,long version){}
+ public Profile view(Account a){return new Profile(a.id,a.fullName,a.email,a.phone,a.role,a.status,!a.emailVerificationRequired||a.emailVerifiedAt!=null,a.version);}
  public Profile profile(String id){return view(require(id));}
  public Account require(String id){return repo.findById(id).orElseThrow(DomainException::missing);}
  public void requireStaff(String userId){
@@ -24,11 +24,17 @@ public class AccountService {
   if(!"ACTIVE".equals(a.status)||a.tokenVersion!=version)throw new DomainException(org.springframework.http.HttpStatus.UNAUTHORIZED,"Phiên không còn hiệu lực.");
   return new Actor(a.id,a.role,a.fullName);
  }
- @Transactional public Account register(String email,String name,String password){
+ @Transactional public Account registerUserPendingVerification(String email,String name,String password){
   com.carrental.security.PasswordPolicy.validate(password);
   String normalized=email.strip().toLowerCase(Locale.ROOT);
   if(repo.findByEmail(normalized).isPresent())throw DomainException.conflict("Email đã được sử dụng.");
-  Account a=new Account();a.email=normalized;a.fullName=name.strip();a.passwordHash=passwords.encode(password);a.role="USER";a.status="ACTIVE";return repo.saveAndFlush(a);
+  Account a=new Account();a.email=normalized;a.fullName=name.strip();a.passwordHash=passwords.encode(password);a.role="USER";a.status="ACTIVE";a.emailVerificationRequired=true;return repo.saveAndFlush(a);
+ }
+ private Account createVerifiedStaffAccount(String email,String name,String password){
+  com.carrental.security.PasswordPolicy.validate(password);
+  String normalized=email.strip().toLowerCase(Locale.ROOT);
+  if(repo.findByEmail(normalized).isPresent())throw DomainException.conflict("Email đã được sử dụng.");
+  Account a=new Account();a.email=normalized;a.fullName=name.strip();a.passwordHash=passwords.encode(password);a.role="STAFF";a.status="ACTIVE";a.emailVerificationRequired=false;return repo.saveAndFlush(a);
  }
  public Account authenticate(String email,String password){
   Account a=repo.findByEmail(email.strip().toLowerCase(Locale.ROOT)).orElse(null);
@@ -52,7 +58,7 @@ public class AccountService {
  }
  public List<Profile> list(Actor actor){actor.require("ADMIN");return repo.findAll().stream().map(this::view).toList();}
  @Transactional public Profile staff(Actor actor,String email,String name,String password){
-  actor.require("ADMIN");Account a=register(email,name,password);a.role="STAFF";repo.flush();return view(a);
+  actor.require("ADMIN");Account a=createVerifiedStaffAccount(email,name,password);return view(a);
  }
  @Transactional public Profile status(Actor actor,String id,String status,Long version){
   actor.require("ADMIN");

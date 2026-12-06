@@ -5,6 +5,7 @@ import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,7 @@ public class CriteriaExtractionService {
     private final String model;
     private final com.carrental.modules.ai.AiDailyQuota quota;
     private final CriteriaResolver resolver;
+    @Autowired private VerifiedEmailGuard emailVerification;
     @Autowired
     public CriteriaExtractionService(
             ObjectProvider<QwenCriteriaParser> parser,
@@ -44,6 +46,7 @@ public class CriteriaExtractionService {
     public record Draft(String pickupDate,String returnDate,String pickupBranchId,String returnBranchId,Integer passengers,Long budgetVndTotal,String transmission) {}
     public record Result(String status,Draft draft,List<String> unresolvedFields) {}
     public Result extract(Actor actor,String text){
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         AiRequestDeadline deadline=AiRequestDeadline.start(AiRequestDeadline.Operation.CRITERIA_EXTRACTION);
         actor.require("USER");
         if(text==null||text.isBlank()||text.length()>1000)throw DomainException.bad("Nhập nhu cầu từ1 đến1000 ký tự.");

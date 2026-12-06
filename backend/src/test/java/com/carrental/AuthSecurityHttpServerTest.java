@@ -71,12 +71,12 @@ class AuthSecurityHttpServerTest {
   assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.POST,"/auth/register",Map.of("email","weak@example.test","fullName","Weak","password","Password1!"),null).getStatusCode());assertEquals(before,jdbc.queryForObject("select count(*) from users",Long.class));
  }
  @Test void phoneValidationPreservesProfileOnRejection(){
-  Map created=register("phone-"+UUID.randomUUID()+"@example.test");String token=(String)created.get("token"),id=(String)((Map)created.get("user")).get("id");
+  Map created=register("phone-"+UUID.randomUUID()+"@example.test");String token=(String)created.get("token"),id=(String)((Map)created.get("user")).get("id");long version=((Number)((Map)created.get("user")).get("version")).longValue();
   var before=jdbc.queryForList("select full_name,phone,version from users where id=?",id);
   for(String phone:List.of("abc","123","+1234567890123456")){
-   assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone",phone,"version",0),token).getStatusCode());assertEquals(before,jdbc.queryForList("select full_name,phone,version from users where id=?",id));
+   assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone",phone,"version",version),token).getStatusCode());assertEquals(before,jdbc.queryForList("select full_name,phone,version from users where id=?",id));
   }
-  var updated=call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone","+84 901-234-567","version",0),token);
+  var updated=call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone","+84 901-234-567","version",version),token);
   assertEquals(HttpStatus.OK,updated.getStatusCode());assertEquals("+84901234567",updated.getBody().get("phone"));
  }
 }

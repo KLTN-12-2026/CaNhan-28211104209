@@ -17,7 +17,7 @@ public class DemoSeed implements ApplicationRunner {
   if(jdbc.queryForObject("select count(*) from users",Long.class)>0)return;
   String hash=passwords.encode(password);
   for(String[] a:new String[][]{{"demo-user","user@example.test","Khách mẫu","USER"},{"demo-staff-dn","staff.dn@example.test","Staff Đà Nẵng","STAFF"},{"demo-staff-hn","staff.hn@example.test","Staff Hà Nội","STAFF"},{"demo-admin","admin@example.test","Admin mẫu","ADMIN"}})
-   jdbc.update("insert into users(id,email,password_hash,full_name,role,status,token_version,version) values(?,?,?,?,?,'ACTIVE',0,0)",a[0],a[1],hash,a[2],a[3]);
+   jdbc.update("insert into users(id,email,password_hash,full_name,role,status,token_version,version,email_verification_required) values(?,?,?,?,?,'ACTIVE',0,0,false)",a[0],a[1],hash,a[2],a[3]);
   jdbc.update("insert into branches(id,name,address,status,version) values('dn','Đà Nẵng · mẫu','Điểm giao nhận mẫu Đà Nẵng','ACTIVE',0),('hn','Hà Nội · mẫu','Điểm giao nhận mẫu Hà Nội','ACTIVE',0)");
   jdbc.update("insert into staff_branches(user_id,branch_id) values('demo-staff-dn','dn'),('demo-staff-hn','hn')");
   for(String from:new String[]{"dn","hn"})for(String to:new String[]{"dn","hn"})

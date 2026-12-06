@@ -22,6 +22,15 @@ export async function fetchCurrentUser(token) {
   return data?.user ?? data;
 }
 
+export async function verifyEmailCode(code) {
+  const { data } = await apiClient.post("/auth/email/verify", { code });
+  return data?.user ?? data;
+}
+
+export async function resendEmailCode() {
+  await apiClient.post("/auth/email/resend");
+}
+
 export async function logoutRequest(token = getStoredToken()) {
   try {
     await apiClient.post(

@@ -2,10 +2,8 @@ package com.carrental.modules.operation.controller;
 
 import com.carrental.exception.DomainException;
 import com.carrental.modules.booking.service.BookingService;
-import com.carrental.modules.booking.service.DepositPolicy;
 import com.carrental.modules.operation.service.DepositWorkflow;
 import com.carrental.modules.payment.service.PaymentService;
-import com.carrental.modules.payment.service.QrGenerator;
 import com.carrental.security.Actor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.io.ByteArrayResource;
@@ -23,13 +21,11 @@ public class DepositController {
     private final PaymentService payments;
     private final DepositWorkflow workflow;
     private final BookingService bookings;
-    private final QrGenerator qrGenerator;
 
-    public DepositController(PaymentService payments, DepositWorkflow workflow, BookingService bookings, QrGenerator qrGenerator) {
+    public DepositController(PaymentService payments, DepositWorkflow workflow, BookingService bookings) {
         this.payments = payments;
         this.workflow = workflow;
         this.bookings = bookings;
-        this.qrGenerator = qrGenerator;
     }
 
     public record Approval(long expectedVersion) {}
@@ -71,13 +67,7 @@ public class DepositController {
 
     @GetMapping("/bookings/{id}/deposit/qr")
     public ResponseEntity<Resource> qrImage(@AuthenticationPrincipal Actor actor, @PathVariable String id) {
-        var b = bookings.view(bookings.require(actor, id));
-        if (!b.deposit().required()) throw DomainException.conflict("Đơn không yêu cầu cọc.");
-        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Đơn không dùng phương thức QR giả lập.");
-        if (b.deposit().approvedAt() == null) throw DomainException.conflict("Đơn chưa được duyệt hồ sơ.");
-
-        String payload = QrGenerator.buildDemoPayload(BookingService.requestCode(b.id()), b.deposit().amount());
-        byte[] png = qrGenerator.generatePng(payload, 300);
+        byte[] png = payments.qrImage(actor, id);
         return ResponseEntity.ok()
             .contentType(MediaType.IMAGE_PNG)
             .body(new ByteArrayResource(png));
@@ -85,21 +75,7 @@ public class DepositController {
 
     @GetMapping("/bookings/{id}/deposit/qr-payload")
     public Object qrPayload(@AuthenticationPrincipal Actor actor, @PathVariable String id) {
-        var b = bookings.view(bookings.require(actor, id));
-        if (!b.deposit().required()) throw DomainException.conflict("Đơn không yêu cầu cọc.");
-        if (!DepositPolicy.isDemoQrMethod(b.deposit().method())) throw DomainException.conflict("Đơn không dùng phương thức QR giả lập.");
-        if (b.deposit().approvedAt() == null) throw DomainException.conflict("Đơn chưa được duyệt hồ sơ.");
-
-        return Map.of(
-            "payload", QrGenerator.buildDemoPayload(BookingService.requestCode(b.id()), b.deposit().amount()),
-            "requestCode", BookingService.requestCode(b.id()),
-            "amount", b.deposit().amount(),
-            "receiverSnapshot", b.deposit().receiverSnapshot(),
-            "paymentDueAt", b.deposit().paymentDueAt(),
-            "reviewDueAt", b.deposit().reviewDueAt(),
-            "originalHoldUntil", b.deposit().originalHoldUntil(),
-            "warning", "Mô phỏng — Không chuyển tiền thật"
-        );
+        return payments.qrPayload(actor, id);
     }
 
     @PostMapping("/bookings/{id}/deposit/approve")

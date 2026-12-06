@@ -6,6 +6,7 @@ import com.carrental.modules.vehicle.service.VehicleService;
 import com.carrental.modules.vehicle.entity.Vehicle;
 import com.carrental.modules.branch.service.BranchService;
 import com.carrental.modules.user.service.*;
+import com.carrental.security.VerifiedEmailGuard;
 import com.carrental.security.Actor;
 import com.carrental.exception.DomainException;
 import org.springframework.stereotype.Service;
@@ -33,6 +34,7 @@ public class BookingService {
     private final AccountService accounts;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
 
     public BookingService(BookingRepository r, VehicleService v, BranchService b, LicenseService l, AccountService a, JdbcTemplate j, Clock c, ReturnPolicy returnPolicies) {
         repo = r; vehicles = v; branches = b; licenses = l; accounts = a; jdbc = j; clock = c; this.returnPolicies = returnPolicies;
@@ -301,6 +303,7 @@ public class BookingService {
 
     @Transactional
     public View create(Actor a, Input i) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(a);
         Booking b = prepare(a, i, vehicles.lock(i.vehicleId()));
         licenses.requirePhotos(a.id(), false);
         if (i.expectedTotal() == null || i.expectedTotal() != b.total)
@@ -691,6 +694,7 @@ public class BookingService {
 
     @Transactional
     public View reportDeposit(Actor user, String id, ReportInput input) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(user);
         user.require("USER");
         var b = lockDepositBooking(id);
         if (!b.userId.equals(user.id())) throw DomainException.missing();

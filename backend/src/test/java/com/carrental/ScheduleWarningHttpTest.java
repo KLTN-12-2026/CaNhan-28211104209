@@ -79,7 +79,8 @@ class ScheduleWarningHttpTest {
         clock.now=Instant.parse("2026-10-27T03:00:00Z");
         b=bookings.create(user,new BookingService.Input("v1","dn","dn",null,null,650000L,LocalDate.of(2026,10,28),LocalDate.of(2026,10,29))).id();
         action(b,"CONFIRMED");
-        var account=accounts.register("warning-"+UUID.randomUUID()+"@example.test","Other synthetic","WarningFixtureOnly123!");
+        var account=accounts.registerUserPendingVerification("warning-"+UUID.randomUUID()+"@example.test","Other synthetic","WarningFixtureOnly123!");
+        jdbc.update("update users set email_verified_at=current_timestamp where id=?", account.id);
         other=new Actor(account.id,"USER","Other synthetic");
         jdbc.update("update bookings set user_id=? where id=?",other.id(),a);
         clearInvocations(repo);

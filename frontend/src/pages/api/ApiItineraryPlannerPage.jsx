@@ -31,6 +31,7 @@ function getVietnamDateStrings() {
 
 export default function ApiItineraryPlannerPage() {
   const { user } = useAuth();
+  const pendingEmailVerification = user?.role === "USER" && user.emailVerified === false;
   const navigate = useNavigate();
 
   const [locations, setLocations] = useState([]);
@@ -145,6 +146,10 @@ export default function ApiItineraryPlannerPage() {
 
   async function handlePreview(e) {
     e.preventDefault();
+    if (pendingEmailVerification) {
+      setError("Bạn cần xác thực email trước khi dùng AI lập hành trình.");
+      return;
+    }
     if (saveAbortRef.current) return;
     setError("");
     setPreviewResult(null);
@@ -183,6 +188,10 @@ export default function ApiItineraryPlannerPage() {
 
   async function handleSave(e) {
     e.preventDefault();
+    if (pendingEmailVerification) {
+      setError("Bạn cần xác thực email trước khi lưu hành trình.");
+      return;
+    }
     if (saveAbortRef.current) return;
     if (!user || user.role !== "USER") {
       navigate("/login");
@@ -261,6 +270,7 @@ export default function ApiItineraryPlannerPage() {
       </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[340px_1fr]">
+        {pendingEmailVerification ? <div className="lg:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Bạn cần <Link className="font-semibold underline" to="/verify-email">xác thực email</Link> trước khi dùng AI lập hoặc lưu hành trình.</div> : null}
         <form className="panel h-fit space-y-4" onSubmit={handlePreview}>
           <fieldset disabled={saving} className="space-y-4">
           <Field label="Khu vực hoạt động">
@@ -339,7 +349,7 @@ export default function ApiItineraryPlannerPage() {
 
           <button
             type="submit"
-            disabled={saving || busy || loadingLocations || locations.length === 0}
+            disabled={pendingEmailVerification || saving || busy || loadingLocations || locations.length === 0}
             className="btn w-full justify-center"
           >
             {busy ? "Đang tính toán tuyến đường..." : "Xem trước kế hoạch"}
@@ -481,7 +491,7 @@ export default function ApiItineraryPlannerPage() {
                           {isCustomer ? (
                             <button
                               type="submit"
-                              disabled={saving}
+                              disabled={pendingEmailVerification || saving}
                               className="btn"
                             >
                               {saving ? "Đang lưu..." : "Lưu vào tài khoản"}

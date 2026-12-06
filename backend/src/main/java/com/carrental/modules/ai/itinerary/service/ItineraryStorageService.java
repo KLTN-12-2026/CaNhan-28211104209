@@ -13,6 +13,7 @@ import com.carrental.modules.ai.itinerary.repository.ItineraryDayRepository;
 import com.carrental.modules.ai.itinerary.repository.ItineraryItemRepository;
 import com.carrental.modules.ai.itinerary.repository.ItineraryRepository;
 import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
@@ -26,6 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class ItineraryStorageService {
+    @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
     private final ItineraryRepository itineraryRepo;
     private final ItineraryDayRepository dayRepo;
     private final ItineraryItemRepository itemRepo;
@@ -58,6 +60,7 @@ public class ItineraryStorageService {
      * short transaction, and they are all rolled back together if one fails.
      */
     public ItineraryDetailDto create(Actor actor, CreateItineraryRequest request) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         AiRequestDeadline deadline = AiRequestDeadline.start(AiRequestDeadline.Operation.ITINERARY_SAVE);
         actor.require("USER");
         if (request == null || request.title() == null || request.title().isBlank()) {
@@ -151,6 +154,7 @@ public class ItineraryStorageService {
 
     @Transactional(readOnly = true)
     public List<ItinerarySummaryDto> list(Actor actor) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         actor.require("USER");
         List<Itinerary> list = itineraryRepo.findByUserIdOrderByCreatedAtDesc(actor.id());
         List<ItinerarySummaryDto> result = new ArrayList<>();
@@ -191,6 +195,7 @@ public class ItineraryStorageService {
 
     @Transactional(readOnly = true)
     public ItineraryDetailDto get(Actor actor, String id) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         actor.require("USER");
         Itinerary itinerary = itineraryRepo.findById(id)
             .orElseThrow(DomainException::missing);

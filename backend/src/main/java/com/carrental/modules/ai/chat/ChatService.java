@@ -4,6 +4,7 @@ import com.carrental.exception.DomainException;
 import com.carrental.modules.ai.AiDailyQuota;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.security.Actor;
+import com.carrental.security.VerifiedEmailGuard;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
@@ -199,6 +200,7 @@ public class ChatService {
     private final ChatPromptBuilder builder;
     private final ObjectProvider<QwenChatModel> model;
     private final AiDailyQuota quota;
+    @Autowired private VerifiedEmailGuard emailVerification;
     private final ChatVehicleSearch search;
     private final ChatTimings timings;
     /** L5: per-day outcome counts, no content. */
@@ -301,6 +303,7 @@ public class ChatService {
     /** As above; {@code choice} is the ID of a suggested entry the customer clicked (null for a typed question). */
     public Answer answer(Actor actor, String message, List<ChatPromptBuilder.Turn> history,
                          ChatVehicleSearch.Session session, String choice, AiRequestDeadline deadline) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         actor.require("USER");
         return answer(message, history, deadline, actor, session, choice);
     }

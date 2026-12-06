@@ -15,6 +15,7 @@ export default function RegisterPage() {
   const inFlight = useRef(false);
 
   if (!loading && isAuthenticated && user) {
+    if (user.role === "USER" && !user.emailVerified) return <Navigate to="/verify-email" replace />;
     return <Navigate to={homePathForRole(user.role)} replace />;
   }
 
@@ -36,7 +37,7 @@ export default function RegisterPage() {
     try {
       const result = await register(form);
       if (result.token && result.user?.role === "USER") {
-        navigate(homePathForRole(result.user.role), { replace: true });
+        navigate("/verify-email", { replace: true });
       } else {
         navigate("/login", { replace: true, state: { registered: true } });
       }
