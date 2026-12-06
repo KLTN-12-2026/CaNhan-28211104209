@@ -58,9 +58,14 @@ app:
   seed-enabled: ${SEED_ENABLED:false}
   seed-password: ${SEED_PASSWORD:}
   ai-recommendation-enabled: ${AI_RECOMMENDATION_ENABLED:false}
-  ai-chat-provider: ${AI_CHAT_PROVIDER:qwen}
+  # G1 (RT-GEM-CHAT): Gemini is the default chat model (free tier); AI_CHAT_PROVIDER=qwen selects local Qwen instead.
+  ai-chat-provider: ${AI_CHAT_PROVIDER:gemini}
+  # Read here (not only by @Value) so launchers that pass application.yml variables also pass the key.
+  gemini-api-key: ${GEMINI_API_KEY:}
   gemini-chat-model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}
-  gemini-daily-limit: ${GEMINI_DAILY_LIMIT:200}
+  # One budget shared by every Gemini call, under the free tier of flash-lite (500/day, 15/minute).
+  gemini-daily-limit: ${GEMINI_DAILY_LIMIT:450}
+  gemini-per-minute-limit: ${GEMINI_PER_MINUTE_LIMIT:12}
   gemini-parser-enabled: ${GEMINI_PARSER_ENABLED:false}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}

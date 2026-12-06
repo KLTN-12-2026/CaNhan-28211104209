@@ -15,9 +15,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
-/** Experimental chat adapter. No retry, provider fallback, or configurable production host. */
+/**
+ * Default chat adapter (G1 RT-GEM-CHAT). No retry, provider fallback, or configurable production host.
+ * A missing key does not stop the application: every call answers 503 until GEMINI_API_KEY is set.
+ */
 @Component
-@ConditionalOnProperty(name = "app.ai-chat-provider", havingValue = "gemini")
+@ConditionalOnProperty(name = "app.ai-chat-provider", havingValue = "gemini", matchIfMissing = true)
 public class GeminiChatModel implements ChatModel {
     static final String FLAT_RULES = """
         Luôn trả một object gồm reply, intent, citations, criteria.
@@ -31,24 +34,23 @@ public class GeminiChatModel implements ChatModel {
     private final GeminiDailyLimit daily;
     private final AiProviderCapacity capacity;
     private final AiDiagnostics diagnostics;
+    static final String NOT_CONFIGURED = "Trợ lý AI chưa được cấu hình khóa Gemini; bạn vẫn có thể tìm xe ở trang Tìm xe.";
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
     @Autowired
-    public GeminiChatModel(ObjectMapper mapper, @Value("${GEMINI_API_KEY:}") String key,
+    public GeminiChatModel(ObjectMapper mapper, @Value("${app.gemini-api-key:${GEMINI_API_KEY:}}") String key,
                            @Value("${app.gemini-chat-model:gemini-3.5-flash-lite}") String model,
-                           @Value("${app.gemini-daily-limit:200}") int limit,
-                           AiProviderCapacity capacity, AiDiagnostics diagnostics) {
-        this(mapper, key, model, productionEndpoint(model), Duration.ofSeconds(30),
-            new GeminiDailyLimit(Clock.systemUTC(), limit), capacity, diagnostics);
+                           GeminiDailyLimit daily, AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+        this(mapper, key, model, productionEndpoint(model), Duration.ofSeconds(30), daily, capacity, diagnostics);
     }
 
     /** Package-private injection point for loopback HTTP tests only; not a runtime property. */
     GeminiChatModel(ObjectMapper mapper, String key, String model, URI endpoint, Duration timeout,
                     GeminiDailyLimit daily, AiProviderCapacity capacity, AiDiagnostics diagnostics) {
         safeModel(model);
-        if (key == null || key.isBlank()) throw new IllegalArgumentException("Chưa cấu hình khóa Gemini.");
-        if (key.length() > 512 || key.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)))
+        if (key == null || key.isBlank()) key = null;
+        else if (key.length() > 512 || key.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)))
             throw new IllegalArgumentException("Cấu hình khóa Gemini chưa hợp lệ.");
         if (!endpoint.equals(productionEndpoint(model)) && !("http".equals(endpoint.getScheme())
                 && "127.0.0.1".equals(endpoint.getHost()) && endpoint.getUserInfo() == null
@@ -71,6 +73,8 @@ public class GeminiChatModel implements ChatModel {
     }
 
     public String provider() { return "gemini"; }
+    /** False when GEMINI_API_KEY is empty; such a model refuses every call with 503. */
+    public boolean configured() { return key != null; }
     public String model() { return model; }
     public String additionalInstructionRules() { return FLAT_RULES + QwenChatModel.CONFIRM_RULES; }
 
@@ -120,6 +124,7 @@ public class GeminiChatModel implements ChatModel {
                        AiRequestDeadline deadline, Function<JsonNode, T> validator) {
         AiDiagnostics.Cause cause = AiDiagnostics.Cause.UNKNOWN;
         try {
+            if (key == null) throw failure(HttpStatus.SERVICE_UNAVAILABLE, AiDiagnostics.Cause.DISABLED, NOT_CONFIGURED);
             deadline.requireRemaining();
             try (var permit = capacity.acquire(AiProviderCapacity.Provider.GEMINI)) {
                 var body = Map.of("systemInstruction", Map.of("parts", List.of(Map.of("text", system))),
@@ -129,12 +134,17 @@ public class GeminiChatModel implements ChatModel {
                     .header("Content-Type", "application/json").header("x-goog-api-key", key)
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
                 deadline.requireRemaining();
-                if (!daily.acquire()) throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.DAILY_LIMIT,
-                    "Gemini đã dùng hết " + daily.limit() + " lượt thử nghiệm hôm nay; dừng thử, không chuyển sang Qwen.");
+                switch (daily.tryAcquire()) {
+                    case DAILY -> throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.DAILY_LIMIT,
+                        "Trợ lý AI đã dùng hết " + daily.limit() + " lượt Gemini hôm nay; bạn vẫn có thể tìm xe ở trang Tìm xe.");
+                    case MINUTE -> throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.CAPACITY,
+                        "Trợ lý AI đang nhận quá nhiều câu hỏi; vui lòng thử lại sau khoảng một phút.");
+                    case NONE -> { }
+                }
                 var response = LocalHttp.send(client, request, timeout, 32768, deadline);
                 int status = response.status();
                 if (status == 429) throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.QUOTA,
-                    "Gemini báo hết hạn mức (HTTP 429); dừng thử, không chuyển sang Qwen.");
+                    "Gemini báo hết hạn mức (HTTP 429); vui lòng thử lại sau hoặc tìm xe ở trang Tìm xe.");
                 if (Set.of(400, 401, 403).contains(status)) throw failure(HttpStatus.SERVICE_UNAVAILABLE,
                     AiDiagnostics.Cause.PROVIDER_HTTP, "Gemini từ chối yêu cầu (HTTP " + status + ") — kiểm tra khóa/quyền API.");
                 if (status != 200) throw failure(HttpStatus.SERVICE_UNAVAILABLE, AiDiagnostics.Cause.PROVIDER_HTTP,

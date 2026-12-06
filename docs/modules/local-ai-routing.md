@@ -1,6 +1,6 @@
 # Local Qwen and location routing
 
-Chat defaults to Qwen (`AI_CHAT_PROVIDER=qwen`). The optional [experimental Gemini chat adapter](gemini-chat.md) switches both chat drafting and confirmation calls with `AI_CHAT_PROVIDER=gemini`, without fallback to Qwen; criteria parsers and itinerary settings stay independent.
+Since G1 (03/12/2026) chat defaults to [Gemini](gemini-chat.md) (`AI_CHAT_PROVIDER=gemini`, free tier). `AI_CHAT_PROVIDER=qwen` (with `QWEN_PARSER_ENABLED=true`) moves both chat drafting and confirmation calls back to local Qwen, without fallback between the two; criteria parsers and itinerary settings stay independent.
 
 Qwen runs through Ollama at `http://127.0.0.1:11434/api/chat`, model configurable with `QWEN_MODEL` (default `qwen3:4b`; allowlist `qwen3:8b`, `qwen3:4b`). Enable only with `QWEN_PARSER_ENABLED=true`; leave `GEMINI_PARSER_ENABLED=false`. Both default off. No API key or cloud call is required by the Qwen adapter. Qwen is an extraction model, not an authority for price, availability, identity or route facts. Name resolution and confirmation must precede booking actions. USER text extraction endpoint and review flow are documented in [the assistant contract](ai-assistant.md).
 

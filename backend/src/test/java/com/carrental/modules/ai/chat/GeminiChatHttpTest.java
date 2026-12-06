@@ -51,7 +51,7 @@ class GeminiChatHttpTest {
             geminiStub.start();
             return new GeminiChatModel(mapper, "fake-http-test-key", GeminiChatModelTest.MODEL,
                 URI.create("http://127.0.0.1:" + geminiStub.getAddress().getPort() + "/generateContent"),
-                Duration.ofSeconds(3), new GeminiDailyLimit(Clock.systemUTC(), 200), capacity, diagnostics);
+                Duration.ofSeconds(3), new GeminiDailyLimit(Clock.systemUTC(), 200, 1000), capacity, diagnostics);
         }
         @Bean QwenChatModel scriptedUnusedQwen(ObjectMapper mapper, AiProviderCapacity capacity,
                                                 AiDiagnostics diagnostics) throws Exception {

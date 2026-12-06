@@ -34,6 +34,14 @@ class EnvLoading(unittest.TestCase):
         for key in list(launcher.FEATURE_DEFAULTS) + list(launcher.REQUIRED):
             self.assertIn(key, keys)
 
+    def test_gemini_chat_key_and_limits_pass_through_the_launcher(self):
+        # G1 (RT-GEM-CHAT): Gemini is the default chat model, so its key and limits must reach the backend.
+        keys = launcher.allowed_keys(launcher.APPLICATION_YML.read_text(encoding='utf-8'))
+        for key in ('GEMINI_API_KEY', 'AI_CHAT_PROVIDER', 'GEMINI_CHAT_MODEL', 'GEMINI_DAILY_LIMIT', 'GEMINI_PER_MINUTE_LIMIT'):
+            self.assertIn(key, keys)
+        values = launcher.parse_env_file('GEMINI_API_KEY=fake-launcher-key\nNOT_IN_YML=x\n', keys)
+        self.assertEqual({'GEMINI_API_KEY': 'fake-launcher-key'}, values)
+
     def test_parse_keeps_allowed_keys_and_strips_quotes(self):
         text = '# c\nexport DB_USER="kdrive"\nDB_PASSWORD=\'p=1\'\nUNKNOWN=1\nbroken line\n DEPOSIT_ENABLED = false \n'
         values = launcher.parse_env_file(text, {'DB_USER', 'DB_PASSWORD', 'DEPOSIT_ENABLED'})

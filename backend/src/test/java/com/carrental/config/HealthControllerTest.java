@@ -9,7 +9,7 @@ class HealthControllerTest {
 
     @Test
     void disabledProvidersAreReportedWithoutClaimingReadiness() throws Exception {
-        var health = new HealthController(false, false, false, "qwen3:8b").health();
+        var health = new HealthController(false, false, false, "qwen3:8b", "qwen", "gemini-3.5-flash-lite", "").health();
         var document = json.valueToTree(health);
 
         assertEquals("UP", document.path("status").asText());
@@ -22,7 +22,7 @@ class HealthControllerTest {
 
     @Test
     void enabledMeansConfiguredOnlyAndUnrecognizedModelIsNeverReflected() throws Exception {
-        var health = new HealthController(true, true, true, "private-token-sentinel").health();
+        var health = new HealthController(true, true, true, "private-token-sentinel", "qwen", "gemini-3.5-flash-lite", "").health();
         String response = json.writeValueAsString(health);
         var document = json.readTree(response);
 
@@ -32,5 +32,32 @@ class HealthControllerTest {
         assertEquals("UNSUPPORTED", document.path("ai").path("qwen").path("configuredModel").asText());
         assertFalse(response.contains("private-token-sentinel"));
         assertFalse(response.contains("127.0.0.1"));
+    }
+
+    @Test
+    void chatReportsGeminiDefaultAndWhetherAKeyIsSetButNeverTheKey() throws Exception {
+        // G1 (RT-GEM-CHAT): Gemini is the production chat model; a missing key is visible as NOT_CONFIGURED.
+        var missing = json.readTree(json.writeValueAsString(
+            new HealthController(false, false, false, "qwen3:4b", "gemini", "gemini-3.5-flash-lite", " ").health()));
+        assertEquals("gemini", missing.path("ai").path("chat").path("provider").asText());
+        assertEquals("gemini-3.5-flash-lite", missing.path("ai").path("chat").path("model").asText());
+        assertEquals("NOT_CONFIGURED", missing.path("ai").path("chat").path("readiness").asText());
+
+        String response = json.writeValueAsString(
+            new HealthController(false, false, false, "qwen3:4b", "gemini", "gemini-3.5-flash-lite", "AIza-health-key-sentinel").health());
+        var document = json.readTree(response);
+        assertEquals("NOT_CHECKED", document.path("ai").path("chat").path("readiness").asText(), "a key is not a reachability claim");
+        assertFalse(response.contains("health-key-sentinel"));
+
+        var qwen = json.readTree(json.writeValueAsString(
+            new HealthController(true, false, false, "qwen3:8b", "qwen", "gemini-3.5-flash-lite", "").health()));
+        assertEquals("qwen", qwen.path("ai").path("chat").path("provider").asText());
+        assertEquals("qwen3:8b", qwen.path("ai").path("chat").path("model").asText());
+        assertEquals("NOT_CHECKED", qwen.path("ai").path("chat").path("readiness").asText());
+
+        var odd = json.writeValueAsString(
+            new HealthController(false, false, false, "qwen3:8b", "private-provider-sentinel", "../private-model", "").health());
+        assertTrue(odd.contains("UNSUPPORTED"));
+        assertFalse(odd.contains("private-provider-sentinel") || odd.contains("private-model"));
     }
 }

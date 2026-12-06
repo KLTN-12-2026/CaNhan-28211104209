@@ -79,7 +79,7 @@ class GeminiChatModelTest {
     }
 
     GeminiChatModel create(int limit, Clock clock, Duration timeout) {
-        return new GeminiChatModel(JSON, KEY, MODEL, endpoint, timeout, new GeminiDailyLimit(clock, limit), capacity, diagnostics);
+        return new GeminiChatModel(JSON, KEY, MODEL, endpoint, timeout, new GeminiDailyLimit(clock, limit, 1000), capacity, diagnostics);
     }
     static String envelope(String text) throws com.fasterxml.jackson.core.JsonProcessingException {
         return JSON.writeValueAsString(Map.of("candidates", List.of(Map.of("finishReason", "STOP",
@@ -260,7 +260,7 @@ class GeminiChatModelTest {
         reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
         assertTrue(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
         status.set(500); error(503, "500");
-        error(429, "Gemini đã dùng hết 200 lượt thử nghiệm hôm nay; dừng thử, không chuyển sang Qwen.");
+        error(429, "Trợ lý AI đã dùng hết 200 lượt Gemini hôm nay; bạn vẫn có thể tìm xe ở trang Tìm xe.");
         assertEquals(200, requests.size());
         assertFalse(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
         assertEquals(200, requests.size());
@@ -279,6 +279,28 @@ class GeminiChatModelTest {
         instant.set(Instant.parse("2026-12-04T07:59:59Z")); error(429, "1 lượt");
         instant.set(Instant.parse("2026-12-04T08:00:00Z")); ask();
         assertEquals(2, requests.size());
+    }
+
+    @Test void perMinuteCapRefusesBeforeSendingAndFreesAfterSixtySeconds() throws Exception {
+        // G1: the free tier allows 15 requests/minute; KDrive stops itself before Google answers 429.
+        var instant = new AtomicReference<>(Instant.parse("2026-12-03T10:00:00Z"));
+        Clock clock = new Clock() {
+            public ZoneId getZone() { return ZoneOffset.UTC; }
+            public Clock withZone(ZoneId zone) { return Clock.fixed(instant.get(), zone); }
+            public Instant instant() { return instant.get(); }
+        };
+        model = new GeminiChatModel(JSON, KEY, MODEL, endpoint, Duration.ofSeconds(2),
+            new GeminiDailyLimit(clock, 450, 2), capacity, diagnostics);
+        ask();
+        instant.set(Instant.parse("2026-12-03T10:00:30Z")); ask();
+        instant.set(Instant.parse("2026-12-03T10:00:59Z"));
+        error(429, "Trợ lý AI đang nhận quá nhiều câu hỏi; vui lòng thử lại sau khoảng một phút.");
+        assertEquals(2, requests.size(), "the refused call is not sent");
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
+        assertFalse(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()), "confirms shares the cap");
+        instant.set(Instant.parse("2026-12-03T10:01:00Z"));
+        assertTrue(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()), "the first slot is free again");
+        assertEquals(3, requests.size());
     }
 
     @Test void selectorUsesGeminiEvenWithQwenPresentAndNeverFallsBack() {
@@ -304,16 +326,31 @@ class GeminiChatModelTest {
             beans.getBeanProvider(QwenChatModel.class), beans.getBeanProvider(GeminiChatModel.class)));
     }
 
-    @Test void missingKeyFailsActualSpringBootstrapAndModelHostAreRestricted() {
+    @Test void missingKeyStartsButEveryCallIs503WithoutHttpAndModelHostAreRestricted() {
+        // G1: Gemini is the default chat model, so a missing key must not stop the whole application.
         new ApplicationContextRunner().withUserConfiguration(ChatModelConfiguration.class, GeminiChatModel.class)
             .withBean(ObjectMapper.class, () -> JSON).withBean(AiProviderCapacity.class).withBean(AiDiagnostics.class)
+            .withBean(GeminiDailyLimit.class, () -> new GeminiDailyLimit(Clock.systemUTC(), 450))
             .withPropertyValues("app.ai-chat-provider=gemini", "GEMINI_API_KEY=")
             .run(context -> {
-                assertNotNull(context.getStartupFailure());
-                Throwable root = context.getStartupFailure();
-                while (root.getCause() != null) root = root.getCause();
-                assertEquals("Chưa cấu hình khóa Gemini.", root.getMessage());
+                assertNull(context.getStartupFailure());
+                var selected = (GeminiChatModel) context.getBean("selectedChatModel");
+                assertFalse(selected.configured());
+                var error = assertThrows(DomainException.class, () -> selected.ask(prompt(), AiRequestDeadline.start(), HINTS));
+                assertEquals(503, error.status.value());
+                assertEquals(GeminiChatModel.NOT_CONFIGURED, error.getMessage());
+                assertFalse(selected.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
             });
+        var blank = new GeminiChatModel(JSON, " ", MODEL, endpoint, Duration.ofSeconds(1),
+            new GeminiDailyLimit(Clock.systemUTC(), 1), capacity, diagnostics);
+        assertFalse(blank.configured());
+        assertEquals(503, assertThrows(DomainException.class,
+            () -> blank.ask(prompt(), AiRequestDeadline.start(), HINTS)).status.value());
+        assertEquals(0, requests.size(), "an unconfigured model sends nothing");
+        assertTrue(model.configured());
+        assertThrows(IllegalArgumentException.class, () -> new GeminiChatModel(JSON, "bad key", MODEL, endpoint,
+            Duration.ofSeconds(1), new GeminiDailyLimit(Clock.systemUTC(), 1), capacity, diagnostics),
+            "a malformed key is still refused at startup");
         for (String value : List.of("../secret", "gemini-x?key=secret", "qwen3:4b", "gemini-" + "a".repeat(81)))
             assertThrows(IllegalArgumentException.class, () -> GeminiChatModel.productionEndpoint(value));
         assertThrows(IllegalArgumentException.class, () -> new GeminiChatModel(JSON, KEY, MODEL,

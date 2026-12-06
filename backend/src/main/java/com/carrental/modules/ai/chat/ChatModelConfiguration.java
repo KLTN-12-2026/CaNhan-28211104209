@@ -7,9 +7,9 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
 public class ChatModelConfiguration {
-    /** Select once at startup; a failing selected provider can never invoke the other one. */
+    /** Select once at startup (default gemini since G1); a failing selected provider can never invoke the other one. */
     @Bean
-    ChatModel selectedChatModel(@Value("${app.ai-chat-provider:qwen}") String provider,
+    ChatModel selectedChatModel(@Value("${app.ai-chat-provider:gemini}") String provider,
                                ObjectProvider<QwenChatModel> qwen, ObjectProvider<GeminiChatModel> gemini) {
         return switch (provider) {
             case "qwen" -> qwen.getIfAvailable();
