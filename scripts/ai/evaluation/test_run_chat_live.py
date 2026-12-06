@@ -43,6 +43,14 @@ class MavenCommandTest(unittest.TestCase):
         self.assertIn('-Dapp.ai-chat-provider=qwen', cmd)
         self.assertIn('-Dai.eval.model=qwen3:8b', cmd)
 
+    def test_branch_names_default_to_fixture_and_website_is_passed_through(self):
+        self.assertIn('-Dai.chat.branchNames=fixture', rl.maven_command('gemini', 'c', 'o', 0, 'm', 'mvnw'))
+        cmd = rl.maven_command('gemini', 'c', 'o', 0, 'm', 'mvnw', 'website')
+        self.assertIn('-Dai.chat.branchNames=website', cmd)
+        self.assertNotIn('-Dai.chat.branchNames=fixture', cmd)
+        with self.assertRaises(SystemExit):
+            rl.maven_command('gemini', 'c', 'o', 0, 'm', 'mvnw', 'Website')
+
     def test_bad_provider_or_pace_refused(self):
         with self.assertRaises(SystemExit):
             rl.maven_command('openai', 'c', 'o', 0, 'm', 'mvnw')
