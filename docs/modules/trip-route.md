@@ -55,4 +55,4 @@ Trang quản lý chi nhánh của Admin có form nhập tọa độ cho từng c
 
 ## Kiểm chứng trên trình duyệt
 
-Proof desktop trên đồ thị OSRM khu vực, MySQL fixture và JAR thật: `python scripts/coordination/ai3/run-routing-proof.py ... --browser-script scripts/operations/verify-trip-route.cjs`. Script tạo dữ liệu thử chỉ trong schema fixture (chi nhánh "Huế · thử", tọa độ nhập qua form Admin, địa điểm SYNTHETIC đặt trên đường OSRM trả về), không phải dữ liệu catalog thật.
+Đã kiểm trên trình duyệt desktop với đồ thị OSRM khu vực, MySQL fixture và JAR thật, bằng công cụ kiểm thử nội bộ chưa công bố trong repo này. Lượt kiểm tạo dữ liệu thử chỉ trong schema fixture (chi nhánh "Huế · thử", tọa độ nhập qua form Admin, địa điểm SYNTHETIC đặt trên đường OSRM trả về), không phải dữ liệu catalog thật.

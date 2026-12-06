@@ -63,4 +63,4 @@ Không gán UNKNOWN của **điểm đầu** thành NEEDS_DATA trong bộ này: 
 
 Reviewer khác tác giả cần kiểm toàn bộ60nhãn, audit từng xe và phép tính witness/exhaustive, xác nhận lựa chọn acceptable theo rationale; sửa version/hash nếu thay facts/gold. Chỉ đặt REVIEWED khi thực sự có reviewer và ghi reviewer khác author trên mọi nhãn. DRAFT có thể dùng exploratory dev nhưng không chứng nhận gate chất lượng. Bộ parser heldout không được dùng cho tuning hoặc chạy trong mốc này.
 
-Khi cần DB/OSRM thật, tuân thủ [fixture policy](../../../../skills/kltn-docker-fixtures/SKILL.md), pool được xác minh và schema riêng. Không trỏ ghi vào33385/3306 hoặc import facts tổng hợp vào catalog chính. Gate quyền/mutation/latency/model thật phải có bằng chứng integration riêng.
+Khi cần DB/OSRM thật, tuân thủ chính sách fixture của dự án, pool được xác minh và schema riêng. Không trỏ ghi vào33385/3306 hoặc import facts tổng hợp vào catalog chính. Gate quyền/mutation/latency/model thật phải có bằng chứng integration riêng.

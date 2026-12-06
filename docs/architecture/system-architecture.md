@@ -34,7 +34,7 @@ Mật khẩu được băm; cấu hình nhạy cảm nằm ngoài Git. Frontend 
 
 ## Ranh giới AI và dữ liệu ngoài
 
-AI hỗ trợ hiểu nhu cầu hoặc đề xuất phương án trên dữ liệu được cấp. Backend kiểm tra định dạng, ID, lịch, giá, giờ mở cửa và tuyến đường theo nghiệp vụ. Kết quả không đủ căn cứ phải được báo rõ, không tự thay bằng dữ liệu giả để tiếp tục lưu.
+AI hỗ trợ hiểu nhu cầu hoặc đề xuất phương án trên dữ liệu được cấp. Backend kiểm tra định dạng, ID, lịch, giá, giờ mở cửa và tuyến đường theo nghiệp vụ. Kết quả không đủ căn cứ phải được báo rõ, không tự thay bằng dữ liệu giả để tiếp tục lưu. Từ 03/12/2026 provider mặc định là Gemini `gemini-3.5-flash-lite` (gói miễn phí) cho hỏi đáp, đọc nhu cầu và lời giải thích hành trình; Qwen cục bộ vẫn chọn được cho hỏi đáp và đọc nhu cầu. Gemini không chọn thứ tự hành trình; backend xét các thứ tự khả thi và kiểm số liệu trong lời giải thích, lỗi thì dùng lời giải thích mẫu. Hợp đồng hiện hành: [chat Gemini](../modules/gemini-chat.md), [đọc nhu cầu](../modules/gemini-parser.md), [hành trình một ngày](../modules/ai-itinerary.md).
 
 Dữ liệu demo và dữ liệu API tách biệt. Thông báo lỗi dịch vụ không được thay bằng kết quả demo mà không thông báo cho người dùng.
 

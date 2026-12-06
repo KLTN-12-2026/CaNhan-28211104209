@@ -18,7 +18,7 @@ Bộ8 địa điểm chuẩn bị tại `scripts/ai/locations-pilot.json`:4 ứn
 
 ## Kiểm chứng
 
-Offline từ `backend/` (JDK 21): `./mvnw -o -B -ntp -Dtest=ItinerarySearchTest,ItineraryCandidateSelectorTest,ItineraryOracleTest,ItineraryPreviewServiceTest,GeminiItineraryExplainerTest test`. `GeminiItineraryExplainerTest` dùng HTTP loopback giả: câu đúng, bịa số/giờ, chèn lệnh, sai cấu trúc, 429/500/timeout, hết lượt và cache. Kiểm Gemini thật một lượt: `-Dtest=GeminiItineraryExplainerLiveIT` với `GEMINI_API_KEY` trong môi trường tiến trình. Proof trình duyệt (MySQL fixture + OSRM): profile `routing` của `scripts/coordination/c14-core/run-suite.py`; thêm `--gemini-key-env-file backend/.env.local` để khối Giải thích dùng Gemini thật (runner chỉ nạp dòng `GEMINI_API_KEY`), bỏ đi thì kiểm lời giải thích mẫu. Xem [browser-proofs.md](../testing/browser-proofs.md).
+Offline từ `backend/` (JDK 21): `./mvnw -o -B -ntp -Dtest=ItinerarySearchTest,ItineraryCandidateSelectorTest,ItineraryOracleTest,ItineraryPreviewServiceTest,GeminiItineraryExplainerTest test`. `GeminiItineraryExplainerTest` dùng HTTP loopback giả: câu đúng, bịa số/giờ, chèn lệnh, sai cấu trúc, 429/500/timeout, hết lượt và cache. Kiểm Gemini thật một lượt: `-Dtest=GeminiItineraryExplainerLiveIT` với `GEMINI_API_KEY` trong môi trường tiến trình. Kiểm thử trình duyệt trên MySQL fixture và OSRM (kể cả một lượt với Gemini thật cho khối Giải thích) được chạy bằng công cụ kiểm thử nội bộ, chưa công bố trong repo này.
 
 ## Gợi ý lộ trình theo chuyến thuê
 
