@@ -70,7 +70,7 @@ python scripts/testing/run_mysql_migrations.py --evidence .runtime/mysql-migrati
 
 Mỗi lần chạy dùng thư mục evidence mới. Runner kiểm tra endpoint, các biến khớp nhau, hash snapshot lịch sử và Java 21 trước khi ghi evidence/chạy Maven. Guard Java tiếp tục kiểm tra marker bằng kết nối chỉ đọc trước thao tác migration. Script không tạo marker để vượt guard.
 
-Runner chạy tuần tự `MySqlMigrationTest` rồi `CancelBoundaryFlywayHistoryTest`, kiểm exit code và XML phải đủ ca, không failure/error/skip; lưu hash source, log và XML trong evidence local. Test lịch sử migrate trên schema fixture đã được kiểm tra, validate đủ mọi migration hiện có (V1–V17, gồm Java V9), so mô tả từng phiên bản và kiểm migrate lặp không thay đổi. Khi thêm migration mới, cập nhật danh sách phiên bản trong test này cùng số ca `MySqlMigrationTest` mà runner kỳ vọng.
+Runner chạy tuần tự `MySqlMigrationTest` rồi `CancelBoundaryFlywayHistoryTest`, kiểm exit code và XML phải đủ ca, không failure/error/skip; lưu hash source, log và XML trong evidence local. Test lịch sử migrate trên schema fixture đã được kiểm tra, validate đủ mọi migration hiện có (V1–V20, gồm Java V9), so mô tả từng phiên bản và kiểm migrate lặp không thay đổi. Khi thêm migration mới, cập nhật danh sách phiên bản trong test này cùng số ca `MySqlMigrationTest` mà runner kỳ vọng.
 
 Runner không khởi động/dừng MySQL, không tự xóa schema hay volume. Người vận hành quản lý vòng đời instance test, giữ dữ liệu ca lỗi khi cần điều tra. Không đưa evidence chứa cấu hình môi trường hoặc secrets lên Git. Có thể truyền `--maven-repo <duong_dan_cache>` nếu muốn dùng cache Maven riêng; không có đường dẫn máy phát triển được ghi cứng trong runner.
 
