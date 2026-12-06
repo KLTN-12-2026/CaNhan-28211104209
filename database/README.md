@@ -37,12 +37,14 @@ DB_URL=jdbc:mysql://127.0.0.1:33385/kdrive?useSSL=false&connectionTimeZone=UTC
 DB_USER=kdrive
 DB_PASSWORD=<mat_khau_database>
 JWT_SECRET=<bi_mat_ngau_nhien_it_nhat_32_byte>
+MAIL_MODE=dev-log
+EMAIL_OTP_SECRET=<bi_mat_ngau_nhien_it_nhat_32_byte>
 PORT=8080
 FRONTEND_ORIGIN=http://127.0.0.1:5173
 SEED_ENABLED=false
 ```
 
-Cổng 33385 là ví dụ cấu hình local; thay bằng cổng MySQL riêng thực tế. Các giá trị trong dấu `<...>` phải được thay trên máy. `useSSL=false` chỉ phù hợp ví dụ local; cấu hình triển khai cần được xem xét riêng.
+Cổng 33385 là ví dụ cấu hình local; thay bằng cổng MySQL riêng thực tế. Các giá trị trong dấu `<...>` phải được thay trên máy. `useSSL=false` chỉ phù hợp ví dụ local; cấu hình triển khai cần được xem xét riêng. Backend không khởi động nếu thiếu `MAIL_MODE` hoặc `EMAIL_OTP_SECRET`; `MAIL_MODE=dev-log` ghi mã OTP xác minh email vào log backend thay vì gửi email, chỉ dùng thử nghiệm local (xem [xác minh email](../docs/modules/email-verification.md)).
 
 Chạy từ thư mục gốc bằng Git Bash:
 
@@ -54,7 +56,7 @@ Script nạp các biến được hỗ trợ từ file env, ưu tiên biến đ�
 
 ## Migration
 
-- SQL V1–V8 và V10–V16: `backend/src/main/resources/db/migration/`.
+- SQL V1–V8 và V10–V17: `backend/src/main/resources/db/migration/`.
 - Java V9: `backend/src/main/java/db/migration/`.
 - Hai loại cùng dùng `classpath:db/migration` và bảng `flyway_schema_history`.
 - V1 tạo 25 bảng nghiệp vụ. V6 bổ sung ba bảng giao dịch cọc/hoàn/audit (29 bảng tính cả history); V12 thêm `booking_return_settlements`, tổng 30 bảng tính cả history, bằng giới hạn thiết kế.
@@ -64,6 +66,7 @@ Script nạp các biến được hỗ trợ từ file env, ưu tiên biến đ�
 - V14 thêm các cột ghi nhận thủ công phần tiền thuê còn lại trước bàn giao trong `bookings`; đơn cũ giữ NULL.
 - V15 thêm `fuel_level` (0–8) và `odometer_km` cho biên bản giao/nhận xe, có CHECK, hai giá trị cùng có hoặc cùng trống.
 - V16 thêm `contracts.accepted_at` (thời điểm khách bấm "Đồng ý" hợp đồng); hợp đồng cũ giữ NULL.
+- V17 thêm sáu cột xác minh email trong `users` (bắt buộc xác minh, thời điểm xác minh, hash/hạn/số lần nhập/thời điểm gửi OTP); tài khoản cũ giữ `email_verification_required=false`. Không thêm bảng hay khóa ngoại.
 
 Giữ Hibernate `validate`, Flyway validation, `clean-disabled=true` và `baseline-on-migrate=false`. Không sửa migration đã áp dụng, không tự clean/repair. Trước nâng cấp database có dữ liệu, kiểm tra history/checksum và sao lưu; MySQL DDL có thể tồn tại một phần sau lỗi.
 
