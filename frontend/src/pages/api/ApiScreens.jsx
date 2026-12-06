@@ -1340,6 +1340,9 @@ export function ApiNewBookingPage() {
   );
 }
 
+/** Orders whose customer can plan the trip route (tab "Lộ trình chuyến đi" of the booking detail page). */
+const TRIP_ROUTE_STATUSES = ["PENDING", "CONFIRMED", "IN_PROGRESS"];
+
 export function ApiBookingListPage({ area = "user", mode = "all" }) {
   const request = useApiData("/bookings");
   const [params] = useSearchParams();
@@ -1582,8 +1585,8 @@ export function ApiBookingListPage({ area = "user", mode = "all" }) {
                   <ScheduleWarnings booking={booking} area={area} />
                   {area === 'staff' && mode === 'all' && booking.qrReconciliation ? <StaffQrReconciliationSummary booking={booking} /> : null}
                 </div>
-                <div className="flex items-center gap-4">
-                  <strong>{money(booking.total)}</strong>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <strong className="w-full sm:w-auto">{money(booking.total)}</strong>
                   <Link
                     className="btn-secondary"
                     to={
@@ -1596,6 +1599,12 @@ export function ApiBookingListPage({ area = "user", mode = "all" }) {
                   >
                     Chi tiết
                   </Link>
+                  {/* RT-ROUTE-BTN: a shortcut to the route tab; the list itself never calls OSRM. */}
+                  {area === "user" && TRIP_ROUTE_STATUSES.includes(booking.status) ? (
+                    <Link className="btn-secondary" to={`/user/bookings/${booking.id}?tab=route`}>
+                      Lộ trình chuyến đi
+                    </Link>
+                  ) : null}
                 </div>
               </article>
             ))}</>}
@@ -1742,7 +1751,10 @@ export function ApiBookingDetailPage({ area = "user" }) {
   // Staff's "deposit recorded" message; it is tied to the booking id it was recorded for.
   const [depositRecorded, setDepositRecorded] = useState({ bookingId: null, text: "" });
   // RT-TABS: the open tab lives here because RequestState unmounts the page body while the order reloads.
-  const [detailTab, setDetailTab] = useState(undefined);
+  // RT-ROUTE-BTN: "?tab=route" (the list's route button) opens that tab; Tabs falls back to the first tab
+  // when the order has no route tab.
+  const [detailSearch] = useSearchParams();
+  const [detailTab, setDetailTab] = useState(() => (detailSearch.get("tab") === "route" ? "route" : undefined));
   const [next, setNext] = useState("");
   const [reason, setReason] = useState("");
   const [cancellationKind, setCancellationKind] = useState('');
@@ -2199,7 +2211,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
                   {
                     id: "route",
                     label: "Lộ trình chuyến đi",
-                    hidden: !(currentUser?.role === "USER" && ["PENDING", "CONFIRMED", "IN_PROGRESS"].includes(booking.status)),
+                    hidden: !(currentUser?.role === "USER" && TRIP_ROUTE_STATUSES.includes(booking.status)),
                     content: <TripRoutePanel key={`trip-${booking.id}`} bookingId={booking.id} />,
                   },
                 ]}
