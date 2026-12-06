@@ -81,16 +81,21 @@ public final class CriteriaResolver {
     public static String transmissionChange(String text) { return TransmissionPreference.change(text).name(); }
 
     private static final java.util.regex.Pattern PEOPLE = java.util.regex.Pattern.compile(
-        "\\b([0-9]{1,2}|hai|ba|bon|tu|nam|sau|bay|tam|chin)\\s*(?:nguoi|khach|thanh vien)\\b");
+        "\\b([0-9]{1,2}|mot|hai|ba|bon|tu|nam|sau|bay|tam|chin)\\s*(?:nguoi|khach|thanh vien)\\b(?!\\s+(?:ban|khac|nua|lai|quen|than)\\b)");
+    /** N4: "7 chỗ" with its accents, so "cho" (for) and "chỗ đậu" are not seats. */
+    private static final java.util.regex.Pattern SEATS = java.util.regex.Pattern.compile(
+        "(?<![\\p{L}\\p{N}])([0-9]{1,2}|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín)\\s*chỗ(?![\\p{L}])(?!\\s+(?:đậu|đỗ|để|nghỉ))");
+    private static final java.util.regex.Pattern NO_SEATS_BEFORE = java.util.regex.Pattern.compile(
+        "(?<![\\p{L}])(?:không|ko|chưa|đừng|tránh|khỏi)(?:\\s+[^\\s,.;]+){0,4}\\s*$");
     private static final java.util.regex.Pattern BARE_COUNT = java.util.regex.Pattern.compile(
-        "^(?:(?:nhom|di|chung minh|minh|toi)\\s+)?([0-9]{1,2}|hai|ba|bon|tu|nam|sau|bay|tam|chin)$");
-    private static final List<String> COUNT_WORDS = List.of("", "", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin");
+        "^(?:(?:nhom|di|chung minh|minh|toi)\\s+)?([0-9]{1,2}|mot|hai|ba|bon|tu|nam|sau|bay|tam|chin)$");
+    private static final List<String> COUNT_WORDS = List.of("", "mot", "hai", "ba", "bon", "nam", "sau", "bay", "tam", "chin");
 
     private static Integer count(String token) {
         if ("tu".equals(token)) return 4;
         int word = COUNT_WORDS.indexOf(token);
-        int n = word >= 2 ? word : token.matches("[0-9]{1,2}") ? Integer.parseInt(token) : -1;
-        return n >= 2 && n <= 9 ? n : null;
+        int n = word >= 1 ? word : token.matches("[0-9]{1,2}") ? Integer.parseInt(token) : -1;
+        return n >= 1 && n <= 9 ? n : null;
     }
 
     /**
@@ -114,6 +119,28 @@ public final class CriteriaResolver {
         var bare = BARE_COUNT.matcher(words.strip());
         return bare.matches() ? count(bare.group(1)) : null;
     }
+
+    /**
+     * N4 (26/11/2026, owner): the party size, or else the one seat count asked for ("xe 7 chỗ" is a car for 7). Only for a
+     * search already under way or requested: a seat count alone does not make a question a search.
+     */
+    public static Integer statedPassengersOrSeats(String text, boolean bareAnswer) {
+        Integer people = statedPassengers(text, bareAnswer);
+        if (people != null || PEOPLE_COUNTED.matcher(StatedCriteria.words(text)).find()
+            || StatedCriteria.from(text, List.of()).containsKey(StatedCriteria.PEOPLE)) return people;
+        String t = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC).toLowerCase(java.util.Locale.ROOT);
+        var found = new java.util.LinkedHashSet<Integer>();
+        var m = SEATS.matcher(t);
+        while (m.find()) {
+            if (NO_SEATS_BEFORE.matcher(t.substring(0, m.start())).find()) continue;
+            Integer n = count(StatedCriteria.words(m.group(1)).strip());
+            if (n == null || n < 2) return null;
+            found.add(n);
+        }
+        return found.size() == 1 ? found.iterator().next() : null;
+    }
+    private static final java.util.regex.Pattern PEOPLE_COUNTED = java.util.regex.Pattern.compile(
+        "\\b(?:[0-9]{1,2}|bao nhieu|may)\\s*(?:nguoi|khach|thanh vien)\\b");
 
     /** The total budget the text states; with {@code bareAnswer} one plain amount counts too ("3 triệu"). */
     public static Long statedBudget(String text, boolean bareAnswer) {

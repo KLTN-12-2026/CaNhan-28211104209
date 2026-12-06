@@ -175,7 +175,7 @@ public class ChatVehicleSearch {
             if ("returnBranchId".equals(asked)) returnName = names.get(0);
         }
         var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
-            CriteriaResolver.statedPassengers(message, "passengers".equals(asked)),
+            CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
             CriteriaResolver.statedBudget(message, true), null, List.of());
         var draft = resolve(message, drafted, base, active);
         boolean answered = switch (asked) {
@@ -236,7 +236,7 @@ public class ChatVehicleSearch {
         // D8 (REVIEW #6): party size and budget only when the text states them; a model guess is asked again.
         // One plain amount without a daily rate counts as the budget; a lone number counts as people only when asked.
         return new CriteriaExtractionService.Draft(r.pickupDate(), r.returnDate(), r.pickupBranchId(), r.returnBranchId(),
-            CriteriaResolver.statedPassengers(message, "passengers".equals(asked)),
+            CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
             CriteriaResolver.statedBudget(message, true), r.transmission());
     }
 
@@ -360,7 +360,7 @@ public class ChatVehicleSearch {
         return new Session(start, end,
             activeIds.contains(s.pickupBranchId()) ? s.pickupBranchId() : null,
             activeIds.contains(s.returnBranchId()) ? s.returnBranchId() : null,
-            s.passengers() != null && s.passengers() >= 2 && s.passengers() <= 9 ? s.passengers() : null,
+            s.passengers() != null && s.passengers() >= 1 && s.passengers() <= 9 ? s.passengers() : null,
             s.budgetVndTotal() != null && s.budgetVndTotal() >= 0 && s.budgetVndTotal() <= 9007199254740991L ? s.budgetVndTotal() : null,
             "AUTO".equals(s.transmission()) || "MANUAL".equals(s.transmission()) ? s.transmission() : null,
             s.askedField() != null && REQUIRED.contains(s.askedField()) ? s.askedField() : null);

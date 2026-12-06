@@ -16,7 +16,7 @@ class ChatReadersTest {
         assertNull(CriteriaResolver.statedPassengers("Tìm xe tổng 3 triệu", false), "no count stated");
         assertNull(CriteriaResolver.statedPassengers("đi 3 hoặc 5 người", false), "undecided");
         assertNull(CriteriaResolver.statedPassengers("Mình chưa biết bao nhiêu người", false));
-        assertNull(CriteriaResolver.statedPassengers("12 người", false), "outside 2-9");
+        assertNull(CriteriaResolver.statedPassengers("12 người", false), "outside 1-9");
         assertNull(CriteriaResolver.statedPassengers("4 người hay 6 người", false), "two counts");
         assertNull(CriteriaResolver.statedPassengers("4", false), "a lone number only counts as an answer");
         assertEquals(4, CriteriaResolver.statedPassengers("4", true));
@@ -247,5 +247,22 @@ class ChatReadersTest {
         assertTrue(CriteriaResolver.asksToLookUpOwnBooking("Đơn thuê xe cuối tuần này của mình được duyệt chưa vậy?"));
         for (String not : List.of("Đơn thuê xe bao lâu thì được duyệt?", "Hóa đơn của mình được xác nhận chưa?"))
             assertFalse(CriteriaResolver.asksToLookUpOwnBooking(not), not);
+    }
+
+    /** N4: one person counts, and a seat count stands for the party size only when no people are stated. */
+    @Test
+    void onePersonAndSeatCounts() {
+        for (String one : List.of("xe nhỏ 1 người chạy", "Tìm xe rẻ cho một người", "cho mình thuê xe 1 khách"))
+            assertEquals(1, CriteriaResolver.statedPassengersOrSeats(one, false), one);
+        assertEquals(1, CriteriaResolver.statedPassengersOrSeats("một", true));
+        assertNull(CriteriaResolver.statedPassengersOrSeats("đi với một người bạn", false));
+        assertEquals(7, CriteriaResolver.statedPassengersOrSeats("Cho em xe 7 chỗ nhận ở Đà Nẵng ngày 01/01/2027", false));
+        assertEquals(4, CriteriaResolver.statedPassengersOrSeats("xe bốn chỗ", false));
+        assertEquals(6, CriteriaResolver.statedPassengersOrSeats("cần xe 7 chỗ cho 6 người", false));
+        assertEquals(4, CriteriaResolver.statedPassengersOrSeats("Chưa cần xe 7 chỗ nữa, lấy 4 chỗ", false));
+        for (String none : List.of("xe 5 chỗ hoặc 7 chỗ", "xe 16 chỗ", "có 2 chỗ đậu", "thuê xe 7 cho gia đình", "không lấy xe 7 chỗ",
+                "xe 7 chỗ, chưa biết bao nhiêu người", "xe 7 chỗ, đi 4 hoặc 5 người"))
+            assertNull(CriteriaResolver.statedPassengersOrSeats(none, false), none);
+        assertNull(CriteriaResolver.statedPassengers("xe 7 chỗ", false), "a seat count alone is not a search criterion");
     }
 }

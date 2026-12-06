@@ -320,7 +320,7 @@ class ChatRoutingMatrixTest {
         var kept = service.answer(renter, MESSAGES.get("c-documents"), List.of(), mixed,
             AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT)).criteria();
         assertEquals(new ChatVehicleSearch.Session("2026-11-29", null, null, "dn", null, null, null, null), kept);
-        var unusable = new ChatVehicleSearch.Session("29/11/2026", null, "closed", null, 1, null, "AUTO", "returnDate");
+        var unusable = new ChatVehicleSearch.Session("29/11/2026", null, "closed", null, 0, null, "AUTO", "returnDate");
         assertNull(service.answer(renter, MESSAGES.get("c-documents"), List.of(), unusable,
             AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT)).criteria());
         var t = timings.recent().get(timings.recent().size() - 1);

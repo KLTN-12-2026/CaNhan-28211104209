@@ -28,9 +28,9 @@ public class RecommendationService {
             throw DomainException.bad("Mã yêu cầu không hợp lệ.");
         Criteria c=request.criteria();
         if(c==null) return response(request,"NEEDS_CLARIFICATION",List.of("criteria"),List.of(),clock.instant());
-        if(c.passengers()!=null && (c.passengers()<2 || c.passengers()>9)
+        if(c.passengers()!=null && (c.passengers()<1 || c.passengers()>9)
                 || c.budgetVndTotal()!=null && (c.budgetVndTotal()<0 || c.budgetVndTotal()>9007199254740991L))
-            throw DomainException.bad("Số người từ 2–9 gồm tài xế; ngân sách phải là số nguyên VND hợp lệ.");
+            throw DomainException.bad("Số người từ 1–9 gồm tài xế; ngân sách phải là số nguyên VND hợp lệ.");
         for(String id:Arrays.asList(c.pickupBranchId(),c.returnBranchId()))
             if(id!=null && (id.isBlank() || id.length()>36)) throw DomainException.bad("Chi nhánh không hợp lệ.");
         Preferences p=c.preferences();

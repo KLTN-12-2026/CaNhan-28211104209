@@ -9,9 +9,9 @@ test('USER assistant main routes exclude roles, auth and documents',()=>{
  for(const path of ['/admin','/staff/queue','/login','/register','/unauthorized','/user/bookings/id/contract','/ai/recommend'])assert.equal(assistantVisible('USER',path),false,path);
 });
 test('Criteria validate dates, budget, capacity and active branches; links preserve trip fields',()=>{
- const c=assistantCriteria(valid,branches);assert.equal(c.passengers,4);assert.equal(c.budgetVndTotal,3000000);assert.equal(c.preferences.transmission,null);
+ const c=assistantCriteria(valid,branches);assert.equal(c.passengers,4);assert.equal(assistantCriteria({...valid,passengers:'1'},branches).passengers,1);assert.equal(c.budgetVndTotal,3000000);assert.equal(c.preferences.transmission,null);
  const params=new URLSearchParams(assistantSearch(c));assert.equal(params.get('start'),'2100-10-20');assert.equal(params.get('returnBranchId'),'hn');assert.equal(params.get('budget'),'3000000');assert.equal(params.has('ownerId'),false);
- for(const change of [{start:''},{end:'2100-10-19'},{end:'2100-02-30'},{passengers:'1'},{passengers:'4.5'},{budget:''},{budget:'3.5'},{budget:'9007199254740992'},{pickupBranchId:'closed'},{returnBranchId:'unknown'}])assert.throws(()=>assistantCriteria({...valid,...change},branches));
+ for(const change of [{start:''},{end:'2100-10-19'},{end:'2100-02-30'},{passengers:'0'},{passengers:'4.5'},{budget:''},{budget:'3.5'},{budget:'9007199254740992'},{pickupBranchId:'closed'},{returnBranchId:'unknown'}])assert.throws(()=>assistantCriteria({...valid,...change},branches));
  assert.equal(assistantCriteria({...valid,budget:'0'},branches).budgetVndTotal,0);
  const restored=assistantDraft(new URLSearchParams('start=2100-10-20&end=2100-10-24&pickupBranchId=dn&budget=3000000'));assert.equal(restored.returnBranchId,'dn');assert.equal(restored.start,valid.start);assert.equal(assistantDraft(new URLSearchParams('start=bad')).start,'');
 });
