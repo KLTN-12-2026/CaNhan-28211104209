@@ -620,6 +620,8 @@ public class ChatService {
         var near = retriever.candidates(message);
         if (checked.citations().stream().anyMatch(id -> near.stream()
                 .anyMatch(m -> m.entry().id().equals(id) && m.score() >= CONFIRM_BELOW))) return checked;
+        // G4: with the combined ranking on, an entry it ranks confidently needs no second look either.
+        if (checked.citations().stream().anyMatch(id -> retriever.confidentByMeaning(message, id))) return checked;
         String id = checked.citations().get(0);
         var engine = model.getIfAvailable();
         if (engine != null) {

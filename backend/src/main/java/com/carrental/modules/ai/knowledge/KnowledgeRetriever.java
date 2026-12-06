@@ -82,10 +82,17 @@ public class KnowledgeRetriever {
     static final double HYBRID_MIN = 0.12;
     /** G2: a further question's button from this combined score on (the share of 0.2 lexically). */
     static final double HYBRID_FOLLOW_UP = 0.21;
+    /** G4 (chosen on CX4): at most this many entries for the model when ranked together (shorter prompt, less noise). */
+    public static final int HYBRID_CANDIDATES = 4;
+    /**
+     * G4 (chosen on CX4, 26/11/2026): from this combined score on, a cited entry needs no confirmation call even when its
+     * lexical score is below the rule (top entries passing it: precision 0.93 vs 0.89 for lexical 0.3, same no-answer share).
+     */
+    public static final double HYBRID_CONFIDENT = 0.4;
 
     record Ranked(KnowledgeBase.Entry entry, double lexical, double combined) {}
 
-    /** G3: the combined ranking, at most {@link #CANDIDATES}; null when embeddings are off or unavailable. */
+    /** G3: the combined ranking, at most {@link #HYBRID_CANDIDATES} (G4); null when embeddings are off or unavailable. */
     List<Ranked> hybrid(String text, List<Match> all, List<Match> lexical) {
         if (embeddings == null) return null;
         var meaning = embeddings.similarities(text);
@@ -104,7 +111,14 @@ public class KnowledgeRetriever {
         }
         out.sort(Comparator.comparingDouble(Ranked::combined).reversed().thenComparing(r -> r.entry().id()));
         if (out.isEmpty() || out.get(0).combined() < HYBRID_MIN) return List.of();
-        return List.copyOf(out.subList(0, Math.min(CANDIDATES, out.size())));
+        return List.copyOf(out.subList(0, Math.min(HYBRID_CANDIDATES, out.size())));
+    }
+
+    /** G4: the combined ranking puts this entry for the text at {@value #HYBRID_CONFIDENT} or more; false when off. */
+    public boolean confidentByMeaning(String text, String id) {
+        var all = scored(text);
+        var ranked = hybrid(text, all, lexicalCandidates(all));
+        return ranked != null && ranked.stream().anyMatch(r -> r.entry().id().equals(id) && r.combined() >= HYBRID_CONFIDENT);
     }
 
     /**

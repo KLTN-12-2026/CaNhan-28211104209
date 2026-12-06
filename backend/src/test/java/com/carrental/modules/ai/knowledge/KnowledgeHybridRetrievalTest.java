@@ -99,7 +99,7 @@ class KnowledgeHybridRetrievalTest {
             .findFirst().orElse(0);
         // The score handed on is the lexical one, so the confirmation rule (below 0.3) still applies to it.
         assertEquals(lex, got.get(0).score(), 1e-9);
-        assertTrue(got.size() <= KnowledgeRetriever.CANDIDATES);
+        assertTrue(got.size() <= KnowledgeRetriever.HYBRID_CANDIDATES, "G4: at most 4 when ranked together");
     }
 
     @Test
@@ -164,6 +164,17 @@ class KnowledgeHybridRetrievalTest {
         query.set(close("K-B03", 0.60)); // combined about 0.06: below the button threshold (a new text: vectors are cached)
         assertTrue(hybrid.followUp("qzx wvy kpj mnb").isEmpty());
         assertTrue(lexical.followUp(further).isEmpty(), "off: the caller keeps its lexical rule");
+    }
+
+    @Test
+    void aCitedEntryRankedConfidentlyByTheCombinedScoreSkipsTheConfirmationOnlyWhenOn() {
+        // Words the knowledge never uses, so the combined score is the meaning part alone: 0.5 x (cos - 0.55) / 0.45.
+        query.set(close("K-H07", 0.95)); // combined 0.44
+        assertTrue(hybrid.confidentByMeaning("qzx wvy kpj", "K-H07"));
+        assertFalse(hybrid.confidentByMeaning("qzx wvy kpj", "K-B07"), "only the entry ranked that high");
+        query.set(close("K-H07", 0.85)); // combined 0.33: below 0.4, still confirmed
+        assertFalse(hybrid.confidentByMeaning("qzx wvy kpj lmn", "K-H07"));
+        assertFalse(lexical.confidentByMeaning("Có giao xe tận nhà không?", "K-H07"), "off: the lexical rule alone");
     }
 
     @Test
