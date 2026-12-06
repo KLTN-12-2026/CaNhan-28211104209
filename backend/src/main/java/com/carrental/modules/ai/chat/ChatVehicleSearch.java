@@ -7,11 +7,14 @@ import com.carrental.modules.ai.parser.CriteriaResolver;
 import com.carrental.modules.ai.recommendation.RecommendationModels;
 import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
+import com.carrental.modules.booking.service.RentalTerms;
 import com.carrental.security.Actor;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -53,11 +56,18 @@ public class ChatVehicleSearch {
     private final RentalBranchCatalog branches;
     private final CriteriaResolver resolver;
     private final RecommendationService recommendations;
+    private final Clock clock;
 
     public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations) {
+        this(branches, recommendations, Clock.systemUTC());
+    }
+
+    @Autowired
+    public ChatVehicleSearch(RentalBranchCatalog branches, RecommendationService recommendations, Clock clock) {
         this.branches = branches;
         this.resolver = new CriteriaResolver(branches);
         this.recommendations = recommendations;
+        this.clock = clock;
     }
 
     /** R7: the ACTIVE branches, read once per chat request and passed to every step below. */
@@ -157,6 +167,14 @@ public class ChatVehicleSearch {
             case "CLEAR" -> null;
             default -> base.transmission();
         };
+        // P4-M4.4: a pickup day before today (Vietnam) is refused at once, not after every other question is answered.
+        LocalDate today = LocalDate.now(clock.withZone(RentalTerms.VIETNAM));
+        String pastPickup = null;
+        if (pickupDate != null && LocalDate.parse(pickupDate).isBefore(today)) {
+            pastPickup = pickupDate;
+            pickupDate = null;
+            if (returnDate != null && !LocalDate.parse(returnDate).isAfter(today)) returnDate = null;
+        }
         if (pickupDate != null && returnDate != null && !LocalDate.parse(returnDate).isAfter(LocalDate.parse(pickupDate)))
             returnDate = null;
         var merged = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission);
@@ -170,7 +188,11 @@ public class ChatVehicleSearch {
         if (budget == null) missing.add("budgetVndTotal");
         if (!missing.isEmpty()) {
             var asking = new Session(pickupDate, returnDate, pickupBranch, returnBranch, passengers, budget, transmission, missing.get(0));
-            return new Result("ASK_MISSING", question(missing.get(0), active), asking, List.copyOf(missing), List.of());
+            String ask = question(missing.get(0), active);
+            if (pastPickup != null)
+                ask = "Ngày nhận " + LocalDate.parse(pastPickup).format(VN_DATE) + " đã qua; ngày nhận xe phải từ hôm nay ("
+                    + today.format(VN_DATE) + ") trở đi. " + ask;
+            return new Result("ASK_MISSING", ask, asking, List.copyOf(missing), List.of());
         }
 
         var request = new RecommendationModels.Request("chat-" + UUID.randomUUID(), new RecommendationModels.Criteria(
