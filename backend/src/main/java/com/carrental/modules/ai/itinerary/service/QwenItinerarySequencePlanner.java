@@ -71,7 +71,7 @@ public class QwenItinerarySequencePlanner {
     @org.springframework.beans.factory.annotation.Autowired
     public QwenItinerarySequencePlanner(
             ObjectMapper mapper,
-            @Value("${app.qwen-model:qwen3:8b}") String model,
+            @Value("${app.qwen-model:qwen3:4b}") String model,
             @Value("${app.qwen-parser-enabled:false}") boolean enabled,
             AiProviderCapacity capacity,
             AiDiagnostics diagnostics) {

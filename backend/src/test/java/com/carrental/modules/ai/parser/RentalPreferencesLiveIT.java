@@ -14,7 +14,7 @@ class RentalPreferencesLiveIT {
     @Test void verifyPreferencesThroughExtractionService(){
         assertTrue(Boolean.getBoolean("ai.eval.livePreferences"),"Explicit live fixture opt-in required");
         var beans=new StaticListableBeanFactory();
-        beans.addBean("qwen",new QwenCriteriaParser(new ObjectMapper(),"qwen3:8b"));
+        beans.addBean("qwen",new QwenCriteriaParser(new ObjectMapper(),System.getProperty("ai.eval.model","qwen3:4b")));
         var branches=mock(RentalBranchCatalog.class);
         when(branches.active()).thenReturn(List.of(new RentalBranchCatalog.Item("b","KDrive Biển")));
         var service=new CriteriaExtractionService(beans.getBeanProvider(QwenCriteriaParser.class),branches);

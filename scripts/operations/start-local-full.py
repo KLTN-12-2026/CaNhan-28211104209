@@ -292,7 +292,7 @@ def main(argv=None):
     interrupted = False
     try:
         if not args.no_ollama and env.get('QWEN_PARSER_ENABLED', '').lower() == 'true':
-            ensure_ollama(launcher, env.get('QWEN_MODEL') or 'qwen3:8b', args.timeout)
+            ensure_ollama(launcher, env.get('QWEN_MODEL') or 'qwen3:4b', args.timeout)
         backend = launcher.spawn('backend', [str(java), '-jar', str(JAR), '--server.address=127.0.0.1'],
                                  BACKEND, dict(env, JAVA_HOME=str(JAVA_HOME)))
         print(f'Starting backend (PID {backend.pid}) on 127.0.0.1:{args.backend_port} ...')

@@ -40,4 +40,22 @@ class QwenRuntimeOptionsTest {
         var e = assertThrows(IllegalArgumentException.class, () -> new QwenRuntimeOptions("30m", "x"));
         assertTrue(e.getMessage().contains("app.qwen-num-gpu"));
     }
+
+    @Test
+    void theDefaultModelIsQwen3With4BParametersEverywhereItIsDeclared() throws Exception {
+        // 25/11/2026: the project owner chose answer speed; QWEN_MODEL can still select qwen3:8b. One model for all callers.
+        var yml = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/application.yml"));
+        assertTrue(yml.contains("qwen-model: ${QWEN_MODEL:qwen3:4b}"));
+        int declared = 0;
+        try (var files = java.nio.file.Files.walk(java.nio.file.Path.of("src/main/java"))) {
+            for (var f : files.filter(x -> x.toString().endsWith(".java")).toList()) {
+                var m = java.util.regex.Pattern.compile("app[.]qwen-model:([^}]+)}").matcher(java.nio.file.Files.readString(f));
+                while (m.find()) {
+                    declared++;
+                    assertEquals("qwen3:4b", m.group(1), f.toString());
+                }
+            }
+        }
+        assertEquals(5, declared);
+    }
 }

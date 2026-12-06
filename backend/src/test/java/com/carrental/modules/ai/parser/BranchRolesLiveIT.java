@@ -19,7 +19,7 @@ class BranchRolesLiveIT {
     private void check(String request,String pickup,String returns,Integer people,Set<String> missing){
         assertTrue(Boolean.getBoolean("ai.eval.liveBranchRoles"),"Explicit live fixture opt-in required");
         var beans=new StaticListableBeanFactory();
-        beans.addBean("qwen",new QwenCriteriaParser(new ObjectMapper(),"qwen3:8b"));
+        beans.addBean("qwen",new QwenCriteriaParser(new ObjectMapper(),System.getProperty("ai.eval.model","qwen3:4b")));
         var catalog=mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(ACTIVE);
         var service=new CriteriaExtractionService(beans.getBeanProvider(QwenCriteriaParser.class),catalog);

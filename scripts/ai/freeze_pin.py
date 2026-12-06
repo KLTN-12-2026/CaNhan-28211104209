@@ -37,7 +37,7 @@ GROUPS = {
     'thresholds': ['scripts/ai/evaluation/latency-thresholds.json'],
 }
 SKIP_PARTS = {'__pycache__', 'node_modules', 'target', 'dist'}
-DEFAULT_MODEL = 'qwen3:8b'
+DEFAULT_MODEL = 'qwen3:4b'
 
 
 def sha256(path):

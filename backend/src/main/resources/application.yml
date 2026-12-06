@@ -47,7 +47,7 @@ app:
   gemini-parser-enabled: ${GEMINI_PARSER_ENABLED:false}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
-  qwen-model: ${QWEN_MODEL:qwen3:8b}
+  qwen-model: ${QWEN_MODEL:qwen3:4b}
   # P1-M1.3: how long Ollama keeps the model loaded after the last call; layers on the GPU (empty = Ollama decides).
   qwen-keep-alive: ${QWEN_KEEP_ALIVE:30m}
   qwen-num-gpu: ${QWEN_NUM_GPU:}

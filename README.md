@@ -90,7 +90,7 @@ Trên Windows có thể bấm đúp `scripts/start-local-full.cmd`. Script đọ
 
 Trình tự chạy:
 
-1. Nếu cổng 11434 đã mở thì dùng lại Ollama; nếu chưa thì tự chạy `ollama serve` và báo khi thiếu model `qwen3:8b`.
+1. Nếu cổng 11434 đã mở thì dùng lại Ollama; nếu chưa thì tự chạy `ollama serve` và báo khi thiếu model `qwen3:4b`.
 2. Build lại JAR khi JAR thiếu hoặc cũ hơn source. Bước này bỏ qua test nên không thay `./mvnw verify`.
 3. Chạy backend bằng JDK 21, rồi chạy Vite ở chế độ API, chờ health cả hai.
 4. In địa chỉ `http://127.0.0.1:5173` và thư mục log `.runtime/local-full/<thời điểm>/`.

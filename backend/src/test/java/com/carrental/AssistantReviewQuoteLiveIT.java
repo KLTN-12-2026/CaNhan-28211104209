@@ -20,13 +20,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
 
 /**
- * Live local Qwen (Ollama, qwen3:8b) through the real HTTP parse endpoint, then the same
+ * Live local Qwen (Ollama, qwen3:4b by default) through the real HTTP parse endpoint, then the same
  * review/edit → recommendation → vehicle → quote chain. One request per case, no retries.
  * Opt-in only: KDRIVE_AI_LIVE_FLOW=true. Without it the suite fails instead of skipping.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=assistant-live-flow-secret-at-least-32-bytes",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=qwen3:8b",
+    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}",
     "app.gemini-parser-enabled=false", "app.ai-routing-enabled=false",
     "app.seed-enabled=true", "app.seed-password=AssistantLiveFlowOnly123!",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"

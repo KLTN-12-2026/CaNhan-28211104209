@@ -11,7 +11,7 @@ Hướng dẫn chuẩn bị và trình diễn hệ thống trên máy local, ở
    ```
    Nếu container đang dừng thì `docker start <tên container MySQL của website>`. Không dùng MySQL của dự án khác (cổng 3306) và không chạy test ghi dữ liệu vào cơ sở dữ liệu này.
 3. **OSRM cục bộ** (chỉ cần cho phần hành trình): container OSRM của website phải nghe ở `127.0.0.1:5000`. Kiểm tra cổng 5000 còn trống rồi `docker start <tên container OSRM cục bộ>`. Đây là container dành cho website, không phải pool test.
-4. **Ollama** (cho trợ lý chat và hành trình): cài sẵn model `qwen3:8b`; ứng dụng không tự tải model.
+4. **Ollama** (cho trợ lý chat và hành trình): cài sẵn model `qwen3:4b`; ứng dụng không tự tải model.
    ```powershell
    $env:OLLAMA_KEEP_ALIVE = "30m"; ollama serve
    ```
@@ -26,7 +26,7 @@ Backend đọc biến môi trường, không tự đọc file `.env`. Script Git
 | `QWEN_PARSER_ENABLED` | `true` | bật trợ lý chat và hiểu tiêu chí |
 | `AI_RECOMMENDATION_ENABLED` | `true` | gợi ý xe |
 | `AI_ROUTING_ENABLED` | `true` | xem trước tuyến; hành trình còn cần OSRM ở bước 1.3 |
-| `QWEN_NUM_GPU` | tùy máy | số lớp đưa lên GPU; trên laptop RTX 3050 4 GB, 22 là nhanh nhất đã đo |
+| `QWEN_NUM_GPU` | tùy máy | số lớp đưa lên GPU; trên laptop RTX 3050 4 GB: 99 với qwen3:4b (nằm trọn trên GPU), 22 với qwen3:8b |
 | `AI_DAILY_LIMIT` | mặc định 6 | số lượt hỏi mỗi ngày của một khách |
 | `SEED_ENABLED` | chỉ `true` khi cơ sở dữ liệu còn trống | seed không ghi đè dữ liệu có sẵn |
 

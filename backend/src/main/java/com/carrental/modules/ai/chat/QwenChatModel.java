@@ -104,7 +104,7 @@ public class QwenChatModel {
     void setRuntimeOptions(com.carrental.modules.ai.QwenRuntimeOptions runtime) { this.runtime = runtime; }
 
     @Autowired
-    public QwenChatModel(ObjectMapper mapper, @Value("${app.qwen-model:qwen3:8b}") String model,
+    public QwenChatModel(ObjectMapper mapper, @Value("${app.qwen-model:qwen3:4b}") String model,
                          ObjectProvider<AiProviderCapacity> capacity, AiDiagnostics diagnostics) {
         this(mapper, URI.create("http://127.0.0.1:11434/api/chat"), Duration.ofSeconds(60), model,
             capacity.getIfAvailable(AiProviderCapacity::new), diagnostics);

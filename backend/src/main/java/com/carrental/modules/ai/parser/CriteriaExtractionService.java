@@ -26,7 +26,7 @@ public class CriteriaExtractionService {
             ObjectProvider<QwenCriteriaParser> parser,
             RentalBranchCatalog branches,
             AiDiagnostics diagnostics,
-            @Value("${app.qwen-model:qwen3:8b}") String model,
+            @Value("${app.qwen-model:qwen3:4b}") String model,
             com.carrental.modules.ai.AiDailyQuota quota) {
         this.parser=parser;this.branches=branches;this.diagnostics=diagnostics;this.model=model;this.quota=quota;this.resolver=new CriteriaResolver(branches);
     }
