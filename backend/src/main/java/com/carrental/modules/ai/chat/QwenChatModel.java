@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @ConditionalOnProperty(name = "app.qwen-parser-enabled", havingValue = "true")
-public class QwenChatModel {
+public class QwenChatModel implements ChatModel {
     public static final int MAX_REPLY = 800;
     public static final List<String> INTENTS = List.of("ANSWER", "SEARCH_VEHICLES", "ASK_MISSING", "OUT_OF_SCOPE");
     static final String FORMAT_RULES = """
@@ -149,6 +149,8 @@ public class QwenChatModel {
         this.json = mapper.copy().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
+
+    public String provider() { return "qwen"; }
 
     public String model() { return model; }
 
@@ -313,7 +315,7 @@ public class QwenChatModel {
         return new Reply(intent.textValue(), reply.textValue().strip(), List.copyOf(ids));
     }
 
-    private static String branchLine(SearchHints hints) {
+    static String branchLine(SearchHints hints) {
         return hints.branchNames().isEmpty() ? "Tin nhắn không nêu chi nhánh đang hoạt động nào; để tên chi nhánh là null.\n"
             : "Chi nhánh cho phép: " + String.join("; ", hints.branchNames()) + ".\n";
     }

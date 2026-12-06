@@ -200,7 +200,7 @@ public class ChatService {
     private final KnowledgeBase knowledge;
     private final KnowledgeRetriever retriever;
     private final ChatPromptBuilder builder;
-    private final ObjectProvider<QwenChatModel> model;
+    private final ObjectProvider<? extends ChatModel> model;
     private final AiDailyQuota quota;
     @Autowired private VerifiedEmailGuard emailVerification;
     private final ChatVehicleSearch search;
@@ -214,19 +214,19 @@ public class ChatService {
     static final int LEAK_RUN = 8;
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
+                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search) {
         this(knowledge, retriever, builder, model, quota, search, new ChatTimings());
     }
 
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings) {
         this(knowledge, retriever, builder, model, quota, search, timings, new ChatGaps(java.time.Clock.systemUTC()));
     }
 
     @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       @org.springframework.beans.factory.annotation.Qualifier("selectedChatModel") ObjectProvider<? extends ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings, ChatGaps gaps) {
         this.timings = timings;
         this.gaps = Objects.requireNonNull(gaps);
@@ -236,7 +236,9 @@ public class ChatService {
         this.model = model;
         this.quota = quota;
         this.search = search;
-        var runs = new HashSet<String>(runs(builder.rules() + " " + QwenChatModel.FORMAT_RULES));
+        var selected = model.getIfAvailable();
+        var runs = new HashSet<String>(runs(builder.rules() + " " + QwenChatModel.FORMAT_RULES
+            + " " + (selected == null ? "" : selected.additionalInstructionRules())));
         runs.removeAll(runs(knowledge.fallbackReply()));
         for (var e : knowledge.entries()) runs.removeAll(runs(e.answer()));
         this.instructionRuns = Set.copyOf(runs);
@@ -278,13 +280,13 @@ public class ChatService {
 
     /** Question answering only (no vehicle search), with a daily limit. */
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model, AiDailyQuota quota) {
+                       ObjectProvider<? extends ChatModel> model, AiDailyQuota quota) {
         this(knowledge, retriever, builder, model, quota, null);
     }
 
     /** No daily limit: unit tests and offline tools. */
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
-                       ObjectProvider<QwenChatModel> model) {
+                       ObjectProvider<? extends ChatModel> model) {
         this(knowledge, retriever, builder, model, AiDailyQuota.unlimited());
     }
 
@@ -322,6 +324,8 @@ public class ChatService {
         if (session != null && ChatVehicleSearch.STOPPED.equals(session)) session = null;
         message = withRelativeDates(message, session, choice);
         try {
+            var selected = model.getIfAvailable();
+            if (selected != null) selected.checkHistory(history);
             // L4: several questions in one message → the first is answered, the others become follow-up buttons.
             String asked = message;
             List<Option> followUps = List.of();
@@ -496,7 +500,7 @@ public class ChatService {
         }
     }
 
-    private static QwenChatModel.Reply ask(QwenChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
+    private static QwenChatModel.Reply ask(ChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
                                            QwenChatModel.SearchHints hints, ChatTimings.Clock clock) {
         clock.modelCalled = true;
         long t = System.nanoTime();

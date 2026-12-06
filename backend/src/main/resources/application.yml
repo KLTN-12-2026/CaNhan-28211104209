@@ -54,6 +54,9 @@ app:
   seed-enabled: ${SEED_ENABLED:false}
   seed-password: ${SEED_PASSWORD:}
   ai-recommendation-enabled: ${AI_RECOMMENDATION_ENABLED:false}
+  ai-chat-provider: ${AI_CHAT_PROVIDER:qwen}
+  gemini-chat-model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}
+  gemini-daily-limit: ${GEMINI_DAILY_LIMIT:200}
   gemini-parser-enabled: ${GEMINI_PARSER_ENABLED:false}
   qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}

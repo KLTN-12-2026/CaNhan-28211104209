@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 public final class AiProviderCapacity {
     public enum Provider {
         QWEN,
+        GEMINI,
         OSRM
     }
 
@@ -40,12 +41,14 @@ public final class AiProviderCapacity {
         }
     }
 
+    private final Semaphore gemini = new Semaphore(1);
     private final Semaphore qwen = new Semaphore(1);
     private final Semaphore osrm = new Semaphore(2);
 
     public Permit acquire(Provider provider) {
         Semaphore semaphore = switch (provider) {
             case QWEN -> qwen;
+            case GEMINI -> gemini;
             case OSRM -> osrm;
         };
         if (!semaphore.tryAcquire()) {

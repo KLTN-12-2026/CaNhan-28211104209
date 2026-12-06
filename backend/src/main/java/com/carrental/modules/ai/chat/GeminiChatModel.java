@@ -1,0 +1,278 @@
+package com.carrental.modules.ai.chat;
+
+import com.carrental.exception.DomainException;
+import com.carrental.modules.ai.*;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.net.URI;
+import java.net.http.*;
+import java.time.*;
+import java.util.*;
+import java.util.function.Function;
+import org.springframework.beans.factory.annotation.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
+/** Experimental chat adapter. No retry, provider fallback, or configurable production host. */
+@Component
+@ConditionalOnProperty(name = "app.ai-chat-provider", havingValue = "gemini")
+public class GeminiChatModel implements ChatModel {
+    static final String FLAT_RULES = """
+        Luôn trả một object gồm reply, intent, citations, criteria.
+        Với ANSWER hoặc OUT_OF_SCOPE, criteria là null.
+        Với SEARCH_VEHICLES hoặc ASK_MISSING, citations là [] và criteria là object đủ các trường.
+        """;
+    private final ObjectMapper json;
+    private final String key, model;
+    private final URI endpoint;
+    private final Duration timeout;
+    private final GeminiDailyLimit daily;
+    private final AiProviderCapacity capacity;
+    private final AiDiagnostics diagnostics;
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+        .followRedirects(HttpClient.Redirect.NEVER).build();
+
+    @Autowired
+    public GeminiChatModel(ObjectMapper mapper, @Value("${GEMINI_API_KEY:}") String key,
+                           @Value("${app.gemini-chat-model:gemini-3.5-flash-lite}") String model,
+                           @Value("${app.gemini-daily-limit:200}") int limit,
+                           AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+        this(mapper, key, model, productionEndpoint(model), Duration.ofSeconds(30),
+            new GeminiDailyLimit(Clock.systemUTC(), limit), capacity, diagnostics);
+    }
+
+    /** Package-private injection point for loopback HTTP tests only; not a runtime property. */
+    GeminiChatModel(ObjectMapper mapper, String key, String model, URI endpoint, Duration timeout,
+                    GeminiDailyLimit daily, AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+        safeModel(model);
+        if (key == null || key.isBlank()) throw new IllegalArgumentException("Chưa cấu hình khóa Gemini.");
+        if (key.length() > 512 || key.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)))
+            throw new IllegalArgumentException("Cấu hình khóa Gemini chưa hợp lệ.");
+        if (!endpoint.equals(productionEndpoint(model)) && !("http".equals(endpoint.getScheme())
+                && "127.0.0.1".equals(endpoint.getHost()) && endpoint.getUserInfo() == null
+                && endpoint.getQuery() == null && endpoint.getFragment() == null))
+            throw new IllegalArgumentException("Endpoint Gemini không hợp lệ.");
+        this.json = mapper.copy().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        this.key = key; this.model = model; this.endpoint = endpoint; this.timeout = timeout;
+        this.daily = daily; this.capacity = capacity; this.diagnostics = diagnostics;
+    }
+
+    static URI productionEndpoint(String model) {
+        return URI.create("https://generativelanguage.googleapis.com/v1beta/models/" + safeModel(model) + ":generateContent");
+    }
+
+    private static String safeModel(String model) {
+        if (model == null || !model.matches("gemini-[a-z0-9.-]{1,80}"))
+            throw new IllegalArgumentException("Cần chọn model Gemini hợp lệ.");
+        return model;
+    }
+
+    public String provider() { return "gemini"; }
+    public String model() { return model; }
+    public String additionalInstructionRules() { return FLAT_RULES + QwenChatModel.CONFIRM_RULES; }
+
+    public void checkHistory(List<ChatPromptBuilder.Turn> history) {
+        if (history != null && history.stream().anyMatch(t -> t != null && SensitiveText.contains(t.text())))
+            throw DomainException.bad("Vui lòng bỏ email, số điện thoại hoặc số giấy tờ khỏi lịch sử trò chuyện.");
+    }
+
+    public QwenChatModel.Reply ask(ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
+                                    QwenChatModel.SearchHints hints) {
+        var system = new StringBuilder(QwenChatModel.FORMAT_RULES).append(FLAT_RULES);
+        var contents = new ArrayList<Map<String, Object>>();
+        for (var message : prompt.messages()) {
+            if ("system".equals(message.role())) system.append(message.content());
+            else {
+                if (SensitiveText.contains(message.content()))
+                    throw DomainException.bad("Vui lòng bỏ email, số điện thoại hoặc số giấy tờ khỏi câu hỏi.");
+                contents.add(content("assistant".equals(message.role()) ? "model" : "user", message.content()));
+            }
+        }
+        system.append(QwenChatModel.branchLine(hints));
+        return call(system.toString(), contents, schema(prompt.passageIds(), hints), deadline,
+            node -> validate(node, prompt.passageIds(), hints));
+    }
+
+    public boolean confirms(String question, String answer, AiRequestDeadline deadline) {
+        if (SensitiveText.contains(question) || SensitiveText.contains(answer)) return false;
+        try {
+            var properties = Map.of("y_chinh", Map.of("type", "STRING"),
+                "kq", Map.of("type", "STRING", "enum", List.of("co", "khong")));
+            return call(QwenChatModel.CONFIRM_RULES,
+                List.of(content("user", "KHÁCH HỎI: " + question + "\nCÂU TRẢ LỜI: " + answer)),
+                object(properties), deadline, node -> {
+                    if (!fields(node, Set.of("y_chinh", "kq")) || !node.path("y_chinh").isTextual()
+                        || node.path("y_chinh").textValue().length() > 60
+                        || !Set.of("co", "khong").contains(node.path("kq").asText())) throw invalid();
+                    return "co".equals(node.path("kq").textValue());
+                });
+        } catch (DomainException error) { return false; }
+    }
+
+    private static Map<String, Object> content(String role, String text) {
+        return Map.of("role", role, "parts", List.of(Map.of("text", text)));
+    }
+
+    private <T> T call(String system, List<Map<String, Object>> contents, Map<String, Object> schema,
+                       AiRequestDeadline deadline, Function<JsonNode, T> validator) {
+        AiDiagnostics.Cause cause = AiDiagnostics.Cause.UNKNOWN;
+        try {
+            deadline.requireRemaining();
+            try (var permit = capacity.acquire(AiProviderCapacity.Provider.GEMINI)) {
+                var body = Map.of("systemInstruction", Map.of("parts", List.of(Map.of("text", system))),
+                    "contents", contents, "generationConfig", Map.of("responseMimeType", "application/json",
+                        "responseSchema", schema, "candidateCount", 1, "temperature", 0.1, "maxOutputTokens", 2048));
+                var request = HttpRequest.newBuilder(endpoint).timeout(deadline.timeoutFor(timeout))
+                    .header("Content-Type", "application/json").header("x-goog-api-key", key)
+                    .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+                deadline.requireRemaining();
+                if (!daily.acquire()) throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.DAILY_LIMIT,
+                    "Gemini đã dùng hết " + daily.limit() + " lượt thử nghiệm hôm nay; dừng thử, không chuyển sang Qwen.");
+                var response = LocalHttp.send(client, request, timeout, 32768, deadline);
+                int status = response.status();
+                if (status == 429) throw failure(HttpStatus.TOO_MANY_REQUESTS, AiDiagnostics.Cause.QUOTA,
+                    "Gemini báo hết hạn mức (HTTP 429); dừng thử, không chuyển sang Qwen.");
+                if (Set.of(400, 401, 403).contains(status)) throw failure(HttpStatus.SERVICE_UNAVAILABLE,
+                    AiDiagnostics.Cause.PROVIDER_HTTP, "Gemini từ chối yêu cầu (HTTP " + status + ") — kiểm tra khóa/quyền API.");
+                if (status != 200) throw failure(HttpStatus.SERVICE_UNAVAILABLE, AiDiagnostics.Cause.PROVIDER_HTTP,
+                    "Gemini không phản hồi kịp hoặc lỗi máy chủ (" + status + ").");
+                cause = AiDiagnostics.Cause.ENVELOPE_INVALID;
+                JsonNode envelope = json.readTree(response.body());
+                if (envelope == null || !envelope.isObject()) throw invalid();
+                var block = envelope.path("promptFeedback").path("blockReason");
+                if (!block.isMissingNode() && !block.isNull()) throw blocked(block.asText());
+                var candidates = envelope.path("candidates");
+                if (!candidates.isArray() || candidates.size() != 1) throw invalid();
+                var candidate = candidates.get(0);
+                String finish = candidate.path("finishReason").asText();
+                if ("MAX_TOKENS".equals(finish)) throw failure(HttpStatus.SERVICE_UNAVAILABLE,
+                    AiDiagnostics.Cause.PROVIDER_BLOCKED, "Gemini dừng vì vượt giới hạn độ dài câu trả lời.");
+                if (!"STOP".equals(finish)) {
+                    if (finish.isBlank()) throw invalid();
+                    throw blocked(finish);
+                }
+                var parts = candidate.path("content").path("parts");
+                // Gemini 3.x may add an opaque thoughtSignature string next to the text; anything else (functionCall…) is refused.
+                if (!parts.isArray() || parts.size() != 1 || !textPart(parts.get(0))) throw invalid();
+                cause = AiDiagnostics.Cause.SCHEMA_INVALID;
+                T result = validator.apply(json.readTree(parts.get(0).path("text").textValue()));
+                deadline.requireRemaining();
+                cause = AiDiagnostics.Cause.SUCCESS;
+                return result;
+            }
+        } catch (Failure error) {
+            cause = error.cause;
+            throw new DomainException(error.status, error.getMessage());
+        } catch (AiProviderCapacity.CapacityExceededException error) {
+            cause = AiDiagnostics.Cause.CAPACITY;
+            throw new DomainException(HttpStatus.TOO_MANY_REQUESTS, "Gemini đang trả lời câu hỏi khác; vui lòng thử lại.");
+        } catch (Exception error) {
+            var transport = AiDiagnostics.transportCause(error);
+            if (transport != AiDiagnostics.Cause.UNKNOWN) cause = transport;
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            boolean timed = Set.of(AiDiagnostics.Cause.DEADLINE, AiDiagnostics.Cause.CONNECT,
+                AiDiagnostics.Cause.PROVIDER_TIMEOUT, AiDiagnostics.Cause.INTERRUPTED).contains(cause);
+            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, timed
+                ? "Gemini không phản hồi kịp hoặc lỗi máy chủ (quá thời gian)."
+                : "Gemini trả phản hồi không đúng định dạng.");
+        } finally {
+            diagnostics.record(deadline.operation(), AiDiagnostics.Provider.GEMINI, model, cause, deadline.elapsedNanos());
+        }
+    }
+
+    private static QwenChatModel.Reply validate(JsonNode node, List<String> offered, QwenChatModel.SearchHints hints) {
+        if (!fields(node, Set.of("reply", "intent", "citations", "criteria"))) throw invalid();
+        String intent = node.path("intent").asText(), reply = node.path("reply").asText();
+        boolean search = Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(intent);
+        if (!QwenChatModel.INTENTS.contains(intent)) throw invalid();
+        var codes = search ? List.of("TIM_XE") : "ANSWER".equals(intent)
+            ? List.of("TRA_LOI", "CHUA_CO") : List.of("NGOAI_LE", "LAM_HO", "DON_RIENG");
+        if (!codes.contains(reply) || !node.path("citations").isArray()) throw invalid();
+        var citations = node.path("citations");
+        if (citations.size() > Math.min(2, offered.size())) throw invalid();
+        for (var id : citations) if (!id.isTextual() || !offered.contains(id.textValue())) throw invalid();
+        if (!"TRA_LOI".equals(reply) && !citations.isEmpty()) throw invalid();
+        ObjectNode shaped = ((ObjectNode) node).deepCopy();
+        if (search) shaped.remove("citations");
+        else {
+            if (!node.path("criteria").isNull()) throw invalid();
+            shaped.remove("criteria");
+        }
+        try { return QwenChatModel.validate(shaped, offered, hints); }
+        catch (DomainException error) { throw invalid(); }
+    }
+
+    static Map<String, Object> schema(List<String> ids, QwenChatModel.SearchHints hints) {
+        var criteria = new LinkedHashMap<String, Object>();
+        for (String field : List.of("pickupDate", "returnDate", "pickupBranchName", "returnBranchName", "transmission"))
+            criteria.put(field, Map.of("type", "STRING", "nullable", true));
+        for (String field : List.of("passengers", "budgetVndTotal"))
+            criteria.put(field, Map.of("type", "INTEGER", "nullable", true));
+        criteria.put("unresolvedFields", Map.of("type", "ARRAY", "maxItems", 6,
+            "items", Map.of("type", "STRING", "enum", QwenChatModel.CRITERIA_FIELDS)));
+        var nullableCriteria = new LinkedHashMap<>(object(criteria));
+        nullableCriteria.put("nullable", true);
+        var properties = new LinkedHashMap<String, Object>();
+        properties.put("reply", Map.of("type", "STRING", "enum",
+            List.of("TRA_LOI", "CHUA_CO", "NGOAI_LE", "LAM_HO", "DON_RIENG", "TIM_XE")));
+        properties.put("intent", Map.of("type", "STRING", "enum", QwenChatModel.INTENTS));
+        properties.put("citations", Map.of("type", "ARRAY", "maxItems", Math.min(2, ids.size()),
+            "items", ids.isEmpty() ? Map.of("type", "STRING") : Map.of("type", "STRING", "enum", ids)));
+        properties.put("criteria", nullableCriteria);
+        return object(properties);
+    }
+
+    private static Map<String, Object> object(Map<String, ?> properties) {
+        return Map.of("type", "OBJECT", "properties", properties, "required", List.copyOf(properties.keySet()));
+    }
+
+    private static boolean textPart(JsonNode part) {
+        if (part == null || !part.isObject() || !part.path("text").isTextual()) return false;
+        var names = new HashSet<String>();
+        part.fieldNames().forEachRemaining(names::add);
+        names.remove("text");
+        if (names.remove("thoughtSignature") && !part.path("thoughtSignature").isTextual()) return false;
+        return names.isEmpty();
+    }
+
+    private static boolean fields(JsonNode node, Set<String> expected) {
+        if (node == null || !node.isObject() || node.size() != expected.size()) return false;
+        for (String name : expected) if (!node.has(name)) return false;
+        return true;
+    }
+
+    /** Only approved reason labels enter exceptions; never echo arbitrary provider text. */
+    private static Failure blocked(String code) {
+        String reason = switch (code) {
+            case "SAFETY" -> "bị chặn vì an toàn (SAFETY)";
+            case "RECITATION" -> "nội dung trích dẫn (RECITATION)";
+            case "BLOCKLIST" -> "nội dung bị chặn (BLOCKLIST)";
+            case "PROHIBITED_CONTENT" -> "nội dung bị cấm (PROHIBITED_CONTENT)";
+            case "SPII" -> "thông tin cá nhân nhạy cảm (SPII)";
+            case "OTHER" -> "lý do khác (OTHER)";
+            default -> "lý do chặn không xác định";
+        };
+        return failure(HttpStatus.SERVICE_UNAVAILABLE, AiDiagnostics.Cause.PROVIDER_BLOCKED,
+            "Gemini từ chối trả lời: " + reason + ".");
+    }
+
+    private static Failure invalid() {
+        return failure(HttpStatus.SERVICE_UNAVAILABLE, AiDiagnostics.Cause.SCHEMA_INVALID,
+            "Gemini trả phản hồi không đúng định dạng.");
+    }
+
+    private static Failure failure(HttpStatus status, AiDiagnostics.Cause cause, String message) {
+        return new Failure(status, cause, message);
+    }
+
+    private static final class Failure extends RuntimeException {
+        final HttpStatus status;
+        final AiDiagnostics.Cause cause;
+        Failure(HttpStatus status, AiDiagnostics.Cause cause, String message) {
+            super(message); this.status = status; this.cause = cause;
+        }
+    }
+}
