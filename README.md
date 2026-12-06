@@ -73,7 +73,7 @@ bash scripts/run-frontend-gitbash.sh
 
 Mở `http://127.0.0.1:5173`. Script dùng API mode, proxy `/api/v1` sang backend mặc định `127.0.0.1:8080`. Không đặt mật khẩu hoặc API secret vào biến `VITE_*`. Cấu hình mẫu frontend không chứa tài khoản thật.
 
-- Chuẩn bị tài khoản/dữ liệu mẫu theo [hướng dẫn database](database/README.md); seed chỉ bật khi chủ động cấu hình và không dùng mật khẩu thật.
+- Tạo tài khoản Admin/Staff/User để đăng nhập theo mục [Tài khoản dùng thử](#tài-khoản-dùng-thử); seed chỉ bật khi chủ động cấu hình và không dùng mật khẩu thật.
 - Cổng bận: dừng đúng tiến trình của mình hoặc chọn cổng khác và đồng bộ CORS/proxy; không tắt dịch vụ của dự án khác.
 - Backend chưa sẵn sàng: kiểm tra cấu hình MySQL và health trước; frontend API không tự dùng dữ liệu demo để che lỗi.
 - Chi tiết PowerShell, demo/API và kiểm thử: [frontend README](frontend/README.md).
@@ -107,6 +107,34 @@ Script dừng với thông báo, không dừng dịch vụ khác, khi:
 - cổng 8080/5173 đang bận.
 
 Script không in secrets. Đơn mới tạo trong lúc chạy sẽ lưu chính sách cọc QR DEMO; đơn cũ giữ chính sách đã lưu. VNPAY cần merchant thật. Vẽ tuyến/hành trình cần OSRM: bật container OSRM trước (script không khởi động Docker), rồi chạy với `--routing` để bật `AI_ROUTING_ENABLED=true`; thiếu OSRM ở 127.0.0.1:5000 thì script dừng với thông báo. Tùy chọn: `--routing`, `--skip-build`, `--rebuild`, `--env-file`, `--backend-port`, `--frontend-port`.
+
+## Tài khoản dùng thử
+
+Repository không chứa tài khoản hay mật khẩu dùng chung. Admin đầu tiên chỉ được tạo bằng seed; trên web không có cách đăng ký Admin hoặc Staff.
+
+1. Với database **mới, chưa có tài khoản nào**, thêm vào `backend/.env.local`:
+
+   ```dotenv
+   SEED_ENABLED=true
+   SEED_PASSWORD=<mat_khau_tu_dat_it_nhat_12_ky_tu>
+   ```
+
+2. Khởi động backend như trên. Ở lần khởi động đầu, seed tạo bốn tài khoản dùng chung mật khẩu `SEED_PASSWORD` bạn đặt, đăng nhập được ngay (không cần mã xác minh email):
+
+   | Email | Vai trò | Phạm vi |
+   |---|---|---|
+   | `admin@example.test` | Admin | Quản lý tài khoản, xe, danh mục, chi nhánh, tuyến và báo cáo |
+   | `staff.dn@example.test` | Staff | Chi nhánh "Đà Nẵng · mẫu" |
+   | `staff.hn@example.test` | Staff | Chi nhánh "Hà Nội · mẫu" |
+   | `user@example.test` | User | Khách hàng mẫu |
+
+   Seed cũng tạo hai chi nhánh mẫu, các tuyến nhận/trả giữa chúng và ba xe mẫu để thử đặt xe.
+
+3. Sau lần khởi động đầu, có thể đặt lại `SEED_ENABLED=false`. Seed tự bỏ qua khi database đã có tài khoản; không dùng seed để reset dữ liệu hay đổi mật khẩu.
+
+- Khách hàng khác tự đăng ký trên web (vai trò User, xác minh email bằng mã OTP; với `MAIL_MODE=dev-log` mã nằm trong log backend).
+- Admin tạo thêm tài khoản Staff và phân công chi nhánh trong mục "Quản lý tài khoản".
+- Tài khoản và `SEED_PASSWORD` chỉ dùng thử trên máy của bạn; không dùng cho môi trường có dữ liệu thật và không đưa mật khẩu vào Git.
 
 ## Nhóm người sử dụng
 
