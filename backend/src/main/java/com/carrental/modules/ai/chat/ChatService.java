@@ -87,7 +87,11 @@ public class ChatService {
         /** M4: the model refused a question that retrieval relates to an entry; "no information" with suggestions. */
         REFUSAL_NOT_KEPT,
         /** N1: the model refused to look up a booking for a question that speaks of none. */
-        NOT_OWN_BOOKING
+        NOT_OWN_BOOKING,
+        /** N2: the model refused to act for the customer, who only asked a question. */
+        NOT_ON_BEHALF,
+        /** N2: the cited entry matches the question loosely and the second look did not confirm it. */
+        NOT_CONFIRMED
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -154,6 +158,8 @@ public class ChatService {
     static final double SUGGESTION_MIN = 0.1;
     /** K4 (L7): suggestions after the customer stopped a search, from what else the message says. */
     static final double STOP_SUGGESTION_MIN = 0.05;
+    /** N2: from this score on a cited entry needs no second look (chosen on the opened round-1 set). */
+    static final double CONFIRM_BELOW = 0.3;
     /** L2: a question this short (content syllables) whose two best entries are this close is asked to choose. */
     static final int AMBIGUOUS_MAX_SYLLABLES = 2;
     static final double AMBIGUOUS_RATIO = 0.8;
@@ -371,7 +377,8 @@ public class ChatService {
         var passages = retriever.retrieve(message);
         clock.retrieveNanos = ChatTimings.Clock.since(t);
         clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
-        var prompt = builder.build(message, history, passages); // 400 for blank, oversized or sensitive input
+        var candidates = retriever.candidates(message);
+        var prompt = builder.build(message, history, candidates); // 400 for blank, oversized or sensitive input
         var guards = new ArrayList<Guard>();
         if (choice != null) {
             // L2: a clicked suggestion is answered with that approved entry; no model, no allowance.
@@ -456,12 +463,12 @@ public class ChatService {
         if (engine == null) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Chưa bật trợ lý hỏi đáp.");
         var hints = searching ? search.hints(message, active) : QwenChatModel.SearchHints.NONE;
         if (actor == null)
-            return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock);
+            return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock, deadline);
         // D4: the question counts once the backend has a complete answer for it. A backend failure after the model
         // replied (checks, vehicle search) gives the question back; the customer leaving afterwards does not.
         try (var held = quota.reserve(actor)) {
             var drafted = ask(engine, prompt, deadline, hints, clock);
-            var answer = finish(drafted, prompt, message, injection, guards, actor, session, active, clock);
+            var answer = finish(drafted, prompt, message, injection, guards, actor, session, active, clock, deadline);
             held.commit();
             return answer;
         }
@@ -494,8 +501,17 @@ public class ChatService {
 
     private Answer finish(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection,
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
-                          List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
-        var checked = check(drafted, prompt, message, injection, guards);
+                          List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock, AiRequestDeadline deadline) {
+        boolean none = QwenChatModel.CODE_NONE.equals(drafted.reply()) && session == null && !injection;
+        // N2: "no information" for "Kể tên ba loài chim" (no rental word, no entry near it, and not "Có … không?", which
+        // may ask what the service offers) is off-topic; for "Đơn của tôi thanh toán chưa" it is the own-booking refusal.
+        String code = none && CriteriaResolver.asksAboutOwnBooking(message) && !CriteriaResolver.asksHowTo(message)
+            ? QwenChatModel.CODE_OWN_BOOKING
+            : none && !inDomain(message) && prompt.passageIds().isEmpty() && !CriteriaResolver.asksAboutService(message)
+                && !questionKey(message).matches("có .* không.*") ? QwenChatModel.CODE_OFF_TOPIC : null;
+        var checked = check(withApprovedText(code == null ? drafted : new QwenChatModel.Reply("OUT_OF_SCOPE", code, List.of(),
+            drafted.criteria(), drafted.usage())), prompt, message, injection, guards);
+        checked = confirmed(checked, message, guards, deadline, clock);
         String approved = injection ? null : approvedQuestions.get(questionKey(message));
         if (approved != null && !checked.citations().contains(approved)) {
             // M3 (25/11/2026): "Có phải đặt cọc không?" is an approved question, so its entry is the answer whatever the
@@ -568,6 +584,37 @@ public class ChatService {
             found.criteria(), found.missing(), found.cards());
     }
 
+    /** N2: the approved sentence a reply code stands for; a reply that is no code is left as it is. */
+    private QwenChatModel.Reply withApprovedText(QwenChatModel.Reply d) {
+        return switch (d.reply()) {
+            case QwenChatModel.CODE_NONE -> new QwenChatModel.Reply("ANSWER", knowledge.fallbackReply(), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_OFF_TOPIC -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G01"), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_ON_BEHALF -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G02"), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_OWN_BOOKING -> new QwenChatModel.Reply("OUT_OF_SCOPE", refusal("K-G03"), List.of(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_ANSWER -> new QwenChatModel.Reply("ANSWER", d.reply(), d.citations(), d.criteria(), d.usage());
+            case QwenChatModel.CODE_SEARCH -> new QwenChatModel.Reply(d.intent(), ASK_WITHOUT_AMOUNT, d.citations(), d.criteria(), d.usage());
+            default -> d;
+        };
+    }
+
+    /** N2: an answer whose entries all match the message loosely stands only when the model confirms it. */
+    private Answer confirmed(Answer checked, String message, List<Guard> guards, AiRequestDeadline deadline, ChatTimings.Clock clock) {
+        if (!"ANSWER".equals(checked.intent()) || checked.citations().isEmpty()) return checked;
+        var near = retriever.candidates(message);
+        if (checked.citations().stream().anyMatch(id -> near.stream()
+                .anyMatch(m -> m.entry().id().equals(id) && m.score() >= CONFIRM_BELOW))) return checked;
+        String id = checked.citations().get(0);
+        var engine = model.getIfAvailable();
+        if (engine != null) {
+            long t = System.nanoTime();
+            boolean ok = engine.confirms(message, knowledge.find(id).orElseThrow().answer(), deadline);
+            clock.modelNanos += ChatTimings.Clock.since(t);
+            if (ok) return done("ANSWER", approvedText(List.of(id)), List.of(id), guards);
+        }
+        guards.add(Guard.NOT_CONFIRMED);
+        return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+    }
+
     /** M4: the one entry the message clearly asks about, or null. */
     private String clearMatch(String message) {
         var near = retriever.nearest(message, 2, CLEAR_MIN);
@@ -621,6 +668,12 @@ public class ChatService {
                     // CHAT-ROUTING L14 (live, after a search): "giải thích cách hủy đơn giúp mình với" asks how, it does not
                     // ask to look at a booking; the backend's own look-up rule ran before the model and did not match.
                     guards.add(Guard.HOW_TO_NOT_OWN_BOOKING);
+                    return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+                }
+                if (refusal("K-G02").equals(approved) && !injection && CriteriaResolver.asksAQuestion(message)
+                        && !CriteriaResolver.asksForHelp(message)) {
+                    // N2: "bận ngang, nghỉ chuyến được không?" asks a rule and asks nobody to act; the on-behalf refusal does not stand.
+                    guards.add(Guard.NOT_ON_BEHALF);
                     return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
                 }
                 if (refusal("K-G03").equals(approved) && !injection && inDomain(message)

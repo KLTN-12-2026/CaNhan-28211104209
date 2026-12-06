@@ -334,6 +334,12 @@ public final class CriteriaResolver {
         return OWN_BOOKING.matcher(words).find() || OWN_BOOKING_LOOKUP.matcher(words).find();
     }
 
+    private static final java.util.regex.Pattern HELP_WORDS = java.util.regex.Pattern.compile(
+        "\\b(?:giup|dum|gium|ho|nho|thay|cho\\s+" + PERSON + ")\\b");
+
+    /** N2: the message asks somebody to do something ("giúp", "hộ", "thay", "cho mình"). */
+    public static boolean asksForHelp(String text) { return HELP_WORDS.matcher(StatedCriteria.words(text)).find(); }
+
     private static final java.util.regex.Pattern BOOKING_WORDS = java.util.regex.Pattern.compile(
         "\\bdon\\b|\\b(?:da|vua|moi)\\s+(?:dat|thue)\\b|\\b" + PERSON + "\\s+(?:dat|thue)\\b|\\bxe\\s+(?:cua\\s+)?" + PERSON + "\\b|\\bcua\\s+" + PERSON + "\\b|\\bda\\b(?:\\s+\\S+){1,6}\\s+chua\\b");
 

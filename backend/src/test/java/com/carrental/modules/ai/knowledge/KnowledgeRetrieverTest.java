@@ -153,4 +153,15 @@ class KnowledgeRetrieverTest {
         assertTrue(KnowledgeRetriever.features("phí tuyến").containsAll(List.of("phi", "tuyen", "phi_tuyen")));
         assertFalse(KnowledgeRetriever.features("có không").contains("co_khong"), "pairs of function words are dropped");
     }
+
+    /** N2: the model chooses among more entries than are shown as sources, never among far ones. */
+    @Test
+    void candidatesAreBoundedAndIncludeTheRetrievedPassages() {
+        String q = "Có phải đặt cọc không?";
+        var got = retriever.candidates(q);
+        assertTrue(got.size() <= 6 && !got.isEmpty(), got.toString());
+        assertTrue(got.stream().allMatch(m -> m.score() >= 0.14 && m.score() >= 0.2 * got.get(0).score()));
+        assertTrue(got.stream().map(m -> m.entry().id()).toList().containsAll(ids(q)));
+        assertTrue(retriever.candidates("xyz qwerty").isEmpty());
+    }
 }

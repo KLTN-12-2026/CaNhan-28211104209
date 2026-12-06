@@ -49,6 +49,13 @@ class ChatMultiQuestionTest {
         stub.createContext("/api/chat", exchange -> {
             JsonNode request = JSON.readTree(exchange.getRequestBody().readAllBytes());
             var messages = request.path("messages");
+            // N2: the short confirmation call is a check of the answer, not another question.
+            if (request.path("format").path("properties").has("kq")) {
+                byte[] ok = JSON.writeValueAsBytes(Map.of("message", Map.of("content", "{\"kq\":\"co\"}")));
+                exchange.sendResponseHeaders(200, ok.length);
+                try (var out = exchange.getResponseBody()) { out.write(ok); }
+                return;
+            }
             lastUserMessage.set(messages.get(messages.size() - 1).path("content").asText());
             modelCalls.incrementAndGet();
             byte[] body = JSON.writeValueAsBytes(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",

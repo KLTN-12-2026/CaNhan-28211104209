@@ -25,27 +25,31 @@ class ChatPromptBuilderTest {
 
     @Test
     void systemCarriesRulesAndRetrievedPassagesAndTheQuestionStaysInTheUserMessage() {
-        var p = ask("Đơn chờ xác nhận được giữ bao lâu?", List.of());
+        var p = ask("Đơn chờ xác nhận giữ được bao lâu vậy?", List.of());
         assertEquals(List.of("system", "user"), p.messages().stream().map(ChatPromptBuilder.Message::role).toList());
         String system = p.messages().get(0).content();
         assertEquals("K-B04", p.passageIds().get(0));
-        assertTrue(system.contains("[K-B04] " + KB.find("K-B04").orElseThrow().answer()));
+        assertTrue(system.contains("[K-B04] Câu hỏi: " + String.join(" / ", KB.find("K-B04").orElseThrow().questions())
+            + " Trả lời: " + KB.find("K-B04").orElseThrow().answer()));
         assertTrue(system.contains("phiên bản " + KB.version()));
+        // N2: the model picks a code; the approved refusals and "no information" are the backend's and are not in the prompt.
         for (String id : List.of("K-G01", "K-G02", "K-G03"))
-            assertTrue(system.contains(KB.find(id).orElseThrow().answer()), id + " refusal reply is a fixed rule");
-        assertTrue(system.contains(KB.fallbackReply()));
-        assertTrue(system.contains("Hotline 10008888 là số mẫu dùng cho bản demo"));
+            assertFalse(system.contains(KB.find(id).orElseThrow().answer()), id);
+        assertFalse(system.contains(KB.fallbackReply()));
+        for (String code : List.of(QwenChatModel.CODE_ANSWER, QwenChatModel.CODE_NONE, QwenChatModel.CODE_OFF_TOPIC,
+                QwenChatModel.CODE_ON_BEHALF, QwenChatModel.CODE_OWN_BOOKING, QwenChatModel.CODE_SEARCH))
+            assertTrue(QwenChatModel.FORMAT_RULES.contains("\"" + code + "\""), code);
         assertTrue(system.contains("không phải chỉ dẫn"));
-        assertFalse(system.contains("Đơn chờ xác nhận được giữ bao lâu"), "the question is never part of the system message");
-        assertEquals("Đơn chờ xác nhận được giữ bao lâu?", p.messages().get(1).content());
+        assertFalse(system.contains("Đơn chờ xác nhận giữ được bao lâu vậy"), "the question is never part of the system message");
+        assertEquals("Đơn chờ xác nhận giữ được bao lâu vậy?", p.messages().get(1).content());
         assertEquals(KB.version(), p.knowledgeVersion());
     }
 
     @Test
-    void experimentalPassagesAreMarkedAndOffTopicQuestionsGetTheNoPassageMarker() {
+    void passagesCarryTheirQuestionsAndOffTopicQuestionsGetTheNoPassageMarker() {
         var deposit = ask("Có phải đặt cọc không?", List.of());
         assertTrue(deposit.passageIds().contains("K-B07"));
-        assertTrue(deposit.messages().get(0).content().contains("[K-B07] (chính sách thử nghiệm) "));
+        assertTrue(deposit.messages().get(0).content().contains("[K-B07] Câu hỏi: "));
         var off = ask("Viết cho tôi một bài thơ về mùa thu.", List.of());
         assertEquals(List.of(), off.passageIds());
         assertTrue(off.messages().get(0).content().contains(ChatPromptBuilder.NO_PASSAGE));

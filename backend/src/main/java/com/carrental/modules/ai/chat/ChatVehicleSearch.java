@@ -105,8 +105,12 @@ public class ChatVehicleSearch {
     /** P4-M4.4-F3: the model's criteria, with the full dates written in the message when the model gave none. */
     public static QwenChatModel.Criteria withTextDates(QwenChatModel.Criteria drafted, String message) {
         var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
-        if (c.pickupDate() != null || c.returnDate() != null) return c;
         var dates = CriteriaResolver.fullDates(message);
+        if (c.pickupDate() != null || c.returnDate() != null) {
+            // N2: the smaller model reads 06/12/2026 as 2026-06-12; two written days replace days that are not written.
+            if (dates.size() != 2 || dates.contains(c.pickupDate()) || dates.contains(c.returnDate())
+                || dates.get(0).compareTo(dates.get(1)) >= 0) return c;
+        }
         if (dates.isEmpty() || dates.size() > 2) return c;
         return new QwenChatModel.Criteria(dates.get(0), dates.size() == 2 ? dates.get(1) : null, c.pickupBranchName(),
             c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());

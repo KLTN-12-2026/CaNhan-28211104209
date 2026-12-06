@@ -43,6 +43,37 @@ public class KnowledgeRetriever {
         }
     }
 
+    /** N2: what the model may choose from; weaker than {@link #retrieve}, so a weak choice has to be confirmed. */
+    public static final int CANDIDATES = 6;
+    static final double CANDIDATE_MIN = 0.14;
+
+    /** N2: at most {@link #CANDIDATES} entries scoring at least {@value #CANDIDATE_MIN} and a fifth of the best. */
+    public List<Match> candidates(String text) {
+        var all = scored(text);
+        if (all.isEmpty()) return List.of();
+        double floor = Math.max(CANDIDATE_MIN, all.get(0).score() * 0.2);
+        return all.stream().limit(CANDIDATES).filter(m -> m.score() >= floor).toList();
+    }
+
+    /** Every entry with its score for the text, best first; empty when the text has no feature. */
+    private List<Match> scored(String text) {
+        var query = features(text == null ? "" : text);
+        double total = 0;
+        for (String f : query) total += idf(f);
+        if (total == 0) return List.of();
+        var out = new ArrayList<Match>();
+        for (var e : entries) {
+            double s = 0;
+            for (String f : query) {
+                if (questionFeatures.get(e.id()).contains(f)) s += idf(f);
+                else if (answerFeatures.get(e.id()).contains(f)) s += ANSWER_WEIGHT * idf(f);
+            }
+            out.add(new Match(e, s / total));
+        }
+        out.sort(Comparator.comparingDouble(Match::score).reversed().thenComparing(m -> m.entry().id()));
+        return out;
+    }
+
     /** At most {@link #TOP_K} passages, best first; empty when nothing in the knowledge is relevant. */
     public List<Match> retrieve(String text) {
         var query = features(text == null ? "" : text);
