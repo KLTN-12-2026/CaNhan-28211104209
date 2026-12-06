@@ -83,6 +83,9 @@ public class ChatVehicleSearch {
      * at least one criterion the backend can read itself, or a search is already under way.
      */
     public boolean searchRequested(String message, Session session, List<RentalBranchCatalog.Item> active) {
+        // CHAT-ROUTING K4: a yes/no question about a service (L5) or stopping the search (L7) is never a search turn,
+        // whatever date it carries or search is under way.
+        if (CriteriaResolver.asksAboutService(message) || CriteriaResolver.stopsSearch(message)) return false;
         return CriteriaResolver.asksForVehicles(message) || resolver.statesCriterion(message, active)
             || (session != null && sanitize(session, ids(active)).active());
     }
@@ -125,6 +128,13 @@ public class ChatVehicleSearch {
         return CriteriaResolver.asksAQuestion(message) && !CriteriaResolver.asksForVehicles(message)
             && !CriteriaResolver.wantsVehicle(message) && !resolver.statesCriterion(message, active);
     }
+
+    /** CHAT-ROUTING K4-L7: the reply that ends a search; the empty criteria tell the client to drop its own. */
+    static final Session STOPPED = new Session(null, null, null, null, null, null, null, null);
+    static final String STOPPED_REPLY = "Mình đã dừng tìm xe và bỏ các tiêu chí đã ghi. Khi cần, bạn cứ nhắn ngày, "
+        + "chi nhánh và số người để tìm lại; nếu muốn hỏi thể lệ, bạn gửi câu hỏi nhé.";
+    static final String STOPPED_REPLY_WITH_OPTIONS = "Mình đã dừng tìm xe và bỏ các tiêu chí đã ghi. Khi cần, bạn cứ nhắn "
+        + "ngày, chi nhánh và số người để tìm lại; nếu muốn hỏi thể lệ, bạn chọn một mục dưới đây hoặc gửi câu hỏi nhé.";
 
     /** "Xe tôi đặt hôm qua…": a question about the customer's own booking, which the assistant cannot read. */
     public boolean asksAboutOwnBooking(String message) { return CriteriaResolver.asksAboutOwnBooking(message); }

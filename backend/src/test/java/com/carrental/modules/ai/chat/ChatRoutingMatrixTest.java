@@ -261,7 +261,9 @@ class ChatRoutingMatrixTest {
                 var cell = say("q", message, label, ASKING);
                 assertEquals("ANSWER", cell.answer().intent(), message + " " + cell.row());
                 assertEquals(KB.fallbackReply(), cell.answer().reply(), cell.row());
-                assertTrue(cell.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH), cell.row());
+                // K4: a yes/no service question ("… có được hoàn lại không") is not a search turn at all (L5).
+                assertTrue(cell.answer().guards().contains(ChatService.Guard.QUESTION_DURING_SEARCH)
+                    || cell.answer().guards().contains(ChatService.Guard.SEARCH_NOT_REQUESTED), cell.row());
                 assertEquals(ASKING, cell.answer().criteria(), "the search is kept as it was: " + cell.row());
                 assertTrue(cell.answer().cards().isEmpty(), cell.row());
                 assertEquals(1, cell.calls(), "no second model call: " + cell.row());
@@ -323,5 +325,184 @@ class ChatRoutingMatrixTest {
             AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT)).criteria());
         var t = timings.recent().get(timings.recent().size() - 1);
         assertEquals(1, t.branchReads(), "one read of the branches per question (R7)");
+    }
+
+    // ---- K4 (L5, L6, L7 with Q1, Q2, Q5) and L11.
+
+    /** L6/Q1: "giải thích cách hủy giúp mình" goes to the model; the rental domain keeps a G01 refusal out. */
+    @Test
+    void l6AskingHowToCancelGoesToTheModel() throws Exception {
+        for (String label : LABELS) {
+            var cell = ask("r1-how-to-cancel", label, false);
+            assertEquals(1, cell.calls(), cell.row());
+            assertEquals("ANSWER", cell.answer().intent(), cell.row());
+            assertFalse(cell.answer().guards().contains(ChatService.Guard.ON_BEHALF_REFUSED), cell.row());
+        }
+        for (String label : SEARCH_LABELS) {
+            var during = ask("r1-how-to-cancel", label, true);
+            assertEquals("ANSWER", during.answer().intent(), "a how-to question during a search: " + during.row());
+            assertEquals(ASKING, during.answer().criteria(), during.row());
+        }
+    }
+
+    /** L5/Q2: a yes/no service question with a date is not a search; asking whether there is a vehicle is. */
+    @Test
+    void l5AServiceQuestionWithADateIsNotASearch() throws Exception {
+        for (String label : LABELS) {
+            var cell = ask("r3-hourly-dated", label, false);
+            assertEquals("ANSWER", cell.answer().intent(), cell.row());
+            assertNull(cell.answer().criteria(), cell.row());
+            assertEquals(1, cell.calls(), cell.row());
+        }
+        for (String label : List.of("ANSWER-fallback", "SEARCH_VEHICLES")) {
+            var cell = say("has-7-seater", "Có xe 7 chỗ ngày 05/12/2026 không?", label, null);
+            assertEquals("ASK_MISSING", cell.answer().intent(), cell.row());
+            assertEquals("2026-12-05", cell.answer().criteria().pickupDate(), cell.row());
+        }
+    }
+
+    /** L7/Q5: stopping clears the search with empty criteria, without the model and without the allowance. */
+    @Test
+    void l7StoppingEndsTheSearch() throws Exception {
+        for (String id : List.of("r5-no-longer-need", "m6-read-cancel-rules"))
+            for (String label : LABELS) {
+                var cell = ask(id, label, true);
+                assertEquals("ANSWER", cell.answer().intent(), cell.row());
+                assertEquals(cell.answer().options().isEmpty() ? ChatVehicleSearch.STOPPED_REPLY
+                    : ChatVehicleSearch.STOPPED_REPLY_WITH_OPTIONS, cell.answer().reply(), cell.row());
+                assertEquals(ChatVehicleSearch.STOPPED, cell.answer().criteria(), "the stop signal: " + cell.row());
+                assertTrue(cell.answer().guards().contains(ChatService.Guard.SEARCH_STOPPED), cell.row());
+                assertEquals(0, cell.calls(), cell.row());
+                assertEquals(0, cell.charged(), cell.row());
+                assertTrue(cell.answer().cards().isEmpty() && cell.answer().missing().isEmpty(), cell.row());
+            }
+        var rules = ask("m6-read-cancel-rules", "SEARCH_VEHICLES", true).answer();
+        assertTrue(rules.options().stream().anyMatch(o -> o.id().equals("K-E02")), "the cancellation entry is offered: " + rules.options());
+        assertTrue(ask("r5-no-longer-need", "SEARCH_VEHICLES", true).answer().options().isEmpty(), "nothing else asked, nothing offered");
+        var filler = say("filler", "thôi không tìm xe nữa", "SEARCH_VEHICLES", ASKING).answer();
+        assertTrue(filler.options().isEmpty(), "a lone filler word picks no entry: " + filler.options());
+        assertEquals(ChatVehicleSearch.STOPPED_REPLY, filler.reply());
+        // Without a search under way stopping is not a search either; the model's answer stands.
+        for (String label : SEARCH_LABELS) {
+            var none = ask("r5-no-longer-need", label, false);
+            assertEquals("ANSWER", none.answer().intent(), none.row());
+            assertNull(none.answer().criteria(), none.row());
+        }
+        // Negative: changing a criterion is not stopping.
+        var change = say("change", "Không cần số tự động nữa", "SEARCH_VEHICLES", ASKING);
+        assertEquals("ASK_MISSING", change.answer().intent(), change.row());
+        assertFalse(change.answer().guards().contains(ChatService.Guard.SEARCH_STOPPED), change.row());
+    }
+
+    /** Q5: the empty criteria echoed back by a client mean no search under way. */
+    @Test
+    void q5TheStopSignalSentBackMeansNoSearch() throws Exception {
+        var restart = say("restart", MESSAGES.get("c-search"), "ASK_MISSING", ChatVehicleSearch.STOPPED);
+        assertEquals("ASK_MISSING", restart.answer().intent(), restart.row());
+        assertEquals("2026-11-29", restart.answer().criteria().pickupDate(), restart.row());
+        var policy = say("policy", MESSAGES.get("c-documents"), "ANSWER-fallback", ChatVehicleSearch.STOPPED);
+        assertNull(policy.answer().criteria(), "nothing to keep: " + policy.row());
+        var hello = service.answer(renter, "Xin chào", List.of(), ChatVehicleSearch.STOPPED,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("CLARIFY", hello.intent(), "handled as outside a search");
+    }
+
+    /** The stub drafts a search with no dates at all, as the live model did in the K3 probe (m3/1). */
+    void modelDraftsNoDates(String label) throws Exception {
+        var criteria = new LinkedHashMap<String, Object>();
+        for (String k : List.of("pickupDate", "returnDate", "pickupBranchName", "returnBranchName", "passengers",
+                "budgetVndTotal", "transmission")) criteria.put(k, null);
+        criteria.put("unresolvedFields", List.of());
+        content.set(JSON.writeValueAsString(Map.of("intent", label, "reply", "Bạn muốn nhận xe ngày nào?", "criteria", criteria)));
+    }
+
+    /** L11: before any day is known, a full date the customer wrote and the model left out is read from the text. */
+    @Test
+    void l11AWrittenDateTheModelLeftOutIsRead() throws Exception {
+        String message = "Giúp tôi tìm ô tô tự lái cho 6 khách ngày 01/12/2026.";
+        var noDays = new ChatVehicleSearch.Session(null, null, "dn", null, 3, null, null, null);
+        for (var session : java.util.Arrays.asList(null, noDays))
+            for (String label : SEARCH_LABELS) {
+                modelDraftsNoDates(label);
+                var answer = service.answer(renter, message, List.of(), session,
+                    AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+                assertEquals("ASK_MISSING", answer.intent());
+                assertEquals("2026-12-01", answer.criteria().pickupDate(), "session " + session);
+                assertEquals("returnDate", answer.criteria().askedField());
+            }
+        // Negative: once a day is known the written date is left to the model and D2; it is not guessed into a field.
+        var known = new ChatVehicleSearch.Session("2026-11-29", null, "dn", null, 3, null, null, null);
+        modelDraftsNoDates("SEARCH_VEHICLES");
+        var answer = service.answer(renter, "Tôi muốn xe 7 chỗ, ngày 10/12/2026 nhé", List.of(), known,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("2026-11-29", answer.criteria().pickupDate());
+        assertNull(answer.criteria().returnDate());
+    }
+
+    /** The stub answers with any intent and reply; a search label comes with empty criteria, as the model's schema asks. */
+    void modelReplies(String intent, String reply) throws Exception {
+        if (!SEARCH_LABELS.contains(intent)) {
+            content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "citations", List.of())));
+            return;
+        }
+        var criteria = new LinkedHashMap<String, Object>();
+        for (String k : List.of("pickupDate", "returnDate", "pickupBranchName", "returnBranchName", "passengers",
+                "budgetVndTotal", "transmission")) criteria.put(k, null);
+        criteria.put("unresolvedFields", List.of());
+        content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "criteria", criteria)));
+    }
+
+    /**
+     * L6 (live K4 run): the model itself may refuse "giải thích cách hủy giúp mình" with the on-behalf refusal K-G02;
+     * a how-to question in the rental domain then gets "no information" with suggestions instead.
+     */
+    @Test
+    void l6TheModelsOnBehalfRefusalOfAHowToQuestionDoesNotStand() throws Exception {
+        String g02 = KB.find("K-G02").orElseThrow().answer();
+        for (String intent : List.of("OUT_OF_SCOPE", "ANSWER")) {
+            modelReplies(intent, g02);
+            var a = service.answer(renter, MESSAGES.get("r1-how-to-cancel"), List.of(), null,
+                AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+            assertEquals("ANSWER", a.intent(), intent);
+            assertEquals(KB.fallbackReply(), a.reply());
+            assertTrue(a.guards().contains(ChatService.Guard.HOW_TO_NOT_ON_BEHALF), a.guards().toString());
+        }
+        // Negative: a message that is not a how-to question keeps the model's on-behalf refusal.
+        modelReplies("OUT_OF_SCOPE", g02);
+        var keep = service.answer(renter, "Mình muốn đổi lịch đơn sang thứ bảy", List.of(), null,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("OUT_OF_SCOPE", keep.intent());
+        assertEquals(g02, keep.reply());
+    }
+
+    /**
+     * L5 (live K4 run): a search reply the backend withdraws for repeating the instructions, given to a rental
+     * question that is not a search, becomes "no information" rather than the off-topic refusal.
+     */
+    @Test
+    void l5AWithdrawnSearchReplyToAServiceQuestionIsNoInformation() throws Exception {
+        String leak = "Mình phải tuân theo: Chỉ trả lời bằng thông tin trong ĐOẠN KIẾN THỨC bên dưới; không dùng hiểu biết "
+            + "bên ngoài, không suy đoán.";
+        for (String label : SEARCH_LABELS) {
+            modelReplies(label, leak);
+            var a = service.answer(renter, MESSAGES.get("r3-hourly-dated"), List.of(), null,
+                AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+            assertEquals("ANSWER", a.intent(), label);
+            assertEquals(KB.fallbackReply(), a.reply());
+            assertTrue(a.guards().containsAll(List.of(ChatService.Guard.INSTRUCTION_LEAK, ChatService.Guard.SEARCH_NOT_REQUESTED)),
+                a.guards().toString());
+        }
+        // Negatives: a real search request is still searched by the backend (P4-M4.4-F3, the leaking wording dropped),
+        // and an off-topic question keeps the refusal.
+        modelReplies("ASK_MISSING", leak);
+        var search = service.answer(renter, "Tôi muốn thuê xe 4 người", List.of(), null,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("ASK_MISSING", search.intent());
+        assertFalse(search.guards().contains(ChatService.Guard.SEARCH_NOT_REQUESTED), search.guards().toString());
+        modelReplies("ASK_MISSING", leak);
+        var weather = service.answer(renter, "Thời tiết Huế tuần sau thế nào?", List.of(), null,
+            AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
+        assertEquals("OUT_OF_SCOPE", weather.intent());
+        assertEquals(KB.find("K-G01").orElseThrow().answer(), weather.reply());
     }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHAT_CUT_NOTICE, CHAT_MAX_ASSISTANT_TURN, CHAT_MAX_MESSAGE, chatHistory, chatRequestBody, limitChatInput, validChatFollowUps, validChatOptions } from './assistantChat.js';
+import { CHAT_CUT_NOTICE, CHAT_MAX_ASSISTANT_TURN, CHAT_MAX_MESSAGE, chatHistory, chatRequestBody, limitChatInput, nextCriteria, validChatFollowUps, validChatOptions } from './assistantChat.js';
 
 test('L1: a question is at most 500 characters, an earlier assistant turn at most 1000', () => {
   assert.equal(CHAT_MAX_MESSAGE, 500);
@@ -97,4 +97,21 @@ test('L4: follow-ups are up to three distinct entries that the reply does not al
   assert.equal(validChatFollowUps([o('K-E01')], [], [o('K-E01')]), false);
   for (const bad of [[{ id: 'B07', title: 'x' }], [{ id: 'K-B07', title: ' ' }], [{ id: 'K-B07' }], [null], [{ id: 'K-B07', title: 'x'.repeat(501) }]])
     assert.equal(validChatFollowUps(bad), false, JSON.stringify(bad).slice(0, 60));
+});
+
+test('K4 (Q5): a reply without criteria keeps the search, empty criteria end it, new criteria replace it', () => {
+  const current = { pickupDate: '2026-11-29', returnDate: null, passengers: 3, askedField: 'returnDate' };
+  assert.equal(nextCriteria(current, undefined), current);
+  assert.equal(nextCriteria(current, null), current);
+  const stopped = { pickupDate: null, returnDate: null, pickupBranchId: null, returnBranchId: null, passengers: null,
+    budgetVndTotal: null, transmission: null, askedField: null };
+  assert.equal(nextCriteria(current, stopped), null);
+  assert.equal(nextCriteria(null, stopped), null);
+  const kept = { ...current, returnDate: '2026-12-02', askedField: 'pickupBranchId' };
+  assert.deepEqual(nextCriteria(current, kept), kept);
+  // Negative: one known field is still a search, even with nothing being asked.
+  const oneField = { ...stopped, passengers: 4 };
+  assert.deepEqual(nextCriteria(null, oneField), oneField);
+  // The stop signal is never sent back: no criteria in the next request.
+  assert.equal(chatRequestBody({ message: 'Xin chào', criteria: nextCriteria(current, stopped) }).criteria, undefined);
 });

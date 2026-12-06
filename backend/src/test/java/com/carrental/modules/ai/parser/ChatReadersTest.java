@@ -122,4 +122,37 @@ class ChatReadersTest {
                 "Giúp mình với"))
             assertFalse(CriteriaResolver.asksToActOnBehalf(no), no);
     }
+
+    /** CHAT-ROUTING K4: how-to questions (L6), yes/no service questions (L5) and stopping the search (L7). */
+    @Test
+    void howToServiceQuestionsAndStoppingAreRead() {
+        // L6 (Q1): asking how something is done is not asking for it to be done.
+        for (String how : List.of("Giải thích cách hủy giúp mình.", "Hướng dẫn mình đặt xe giúp với",
+                "Chỉ mình cách đổi lịch đơn giúp nhé", "Thủ tục hủy đơn thế nào, giúp mình với"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(how), how);
+        for (String act : List.of("Hủy hộ tôi đơn này.", "Đặt xe giúp tôi luôn đi.", "giúp mình hủy đơn với"))
+            assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        // L5 (Q2): a yes/no question about a service, even with a date; asking whether there is a vehicle is a search.
+        for (String service : List.of("Ngày 03/12/2026 bên mình có cho thuê xe theo giờ không?", "Có giao xe tận nơi không ạ",
+                "Xe có bảo hiểm vào ngày 04/12/2026 không?")) {
+            assertTrue(CriteriaResolver.asksAboutService(service), service);
+            assertFalse(CriteriaResolver.asksForVehicles(service) || CriteriaResolver.wantsVehicle(service), service);
+        }
+        for (String search : List.of("Có xe 7 chỗ ngày 05/12/2026 không?", "Có còn xe số tự động không",
+                "Có loại xe nào 7 chỗ không", "Tôi cần xe 7 chỗ ngày 05/12/2026"))
+            assertFalse(CriteriaResolver.asksAboutService(search), search);
+        assertTrue(CriteriaResolver.wantsVehicle("Có xe 7 chỗ ngày 05/12/2026 không?"));
+        // L7 (Q5): stopping the search; changing a criterion is not stopping.
+        for (String stop : List.of("Tôi không cần xe ngày 05/12/2026 nữa.", "Không tìm nữa, tôi chỉ muốn đọc quy định hủy.",
+                "thôi không tìm xe nữa", "Dừng tìm giúp mình", "Ngừng tìm kiếm nhé", "khỏi tìm nhé", "Mình không cần ô tô nữa")) {
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+            assertFalse(CriteriaResolver.asksForVehicles(stop) || CriteriaResolver.wantsVehicle(stop), stop);
+        }
+        for (String change : List.of("Không cần số tự động nữa", "Không cần xe 7 chỗ nữa, 4 chỗ thôi", "Đừng tìm xe số sàn",
+                "Tôi cần xe 7 chỗ", "Tìm xe cho 4 người"))
+            assertFalse(CriteriaResolver.stopsSearch(change), change);
+        // L6: a how-to request counts as a question during a search.
+        assertTrue(CriteriaResolver.asksAQuestion("Giải thích cách hủy giúp mình."));
+        assertFalse(CriteriaResolver.asksAQuestion("OK, tiếp tục giúp mình"));
+    }
 }

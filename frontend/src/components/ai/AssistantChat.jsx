@@ -6,7 +6,7 @@ import { useApiData } from '../../hooks/useApiData';
 import { sendChat } from '../../api/assistantChat';
 import { assistantQuota, assistantQuotaExhausted, assistantSearch } from '../../utils/assistant';
 import { money } from '../common/PageKit';
-import { CHAT_CUT_NOTICE, CHAT_MAX_MESSAGE, CHAT_SUGGESTIONS, chatHistory, limitChatInput } from '../../utils/assistantChat';
+import { CHAT_CUT_NOTICE, CHAT_MAX_MESSAGE, CHAT_SUGGESTIONS, chatHistory, limitChatInput, nextCriteria } from '../../utils/assistantChat';
 import { getErrorMessage } from '../../utils/roles';
 import RouteExplorer from './RouteExplorer';
 
@@ -116,7 +116,7 @@ export default function AssistantChat({ visible }) {
       // Cards keep the criteria of their own turn, so their links stay right after later turns.
       setMessages(old => [...old.map(m => m.id === id ? { ...m, pending: false } : m),
         { id: nextId.current++, role: 'assistant', text: data.reply, intent: data.intent, citations: data.citations, cards: data.cards, criteria: data.criteria, options: data.options, followUps: data.followUps }]);
-      if (data.criteria) setCriteria(data.criteria);
+      setCriteria(old => nextCriteria(old, data.criteria));
       setResponseQuota(data.quota);
       reloadQuota();
     } catch (failure) {

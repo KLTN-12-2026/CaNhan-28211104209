@@ -67,6 +67,15 @@ export function validChatFollowUps(followUps, citations = [], options = []) {
   return ids.every(id => !shown.has(id));
 }
 
+/**
+ * The criteria to keep after a reply: a reply without criteria keeps the current ones; criteria with every field
+ * empty are the backend's "search stopped" signal and drop them (CHAT-ROUTING K4, Q5).
+ */
+export function nextCriteria(current, returned) {
+  if (returned === null || returned === undefined) return current;
+  return Object.values(returned).some(v => v !== null && v !== undefined) ? returned : null;
+}
+
 /** Request body for one turn; {@code choice} is the ID of a suggestion the customer clicked. */
 export function chatRequestBody({ message, history = [], criteria = null, choice = null }) {
   const body = { message };

@@ -168,9 +168,45 @@ public final class CriteriaResolver {
     private static final java.util.regex.Pattern OWN_BOOKING = java.util.regex.Pattern.compile(
         "\\b(?:don|xe|chuyen)\\b(?:\\s+\\S+){0,3}\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,3}\\s+(?:da\\s+)?(?:dat|thue)\\b|\\b(?:don|xe)\\s+(?:cua\\s+)?(?:toi|minh)\\b(?:\\s+\\S+){0,4}\\s+(?:duyet|huy|trang thai|xac nhan|dau roi|toi dau)\\b|\\bdon(?:\\s+thue)?\\s+(?:cua\\s+)?(?:toi|minh)\\b");
 
+    /**
+     * CHAT-ROUTING K4-L5 (Q2): a yes/no question about a service or a rule, "bên mình có cho thuê xe theo giờ không",
+     * "có giao xe tận nơi không". "Có (còn/loại/chiếc) xe … không" asks for vehicles and is not one.
+     */
+    private static final java.util.regex.Pattern SERVICE_QUESTION = java.util.regex.Pattern.compile(
+        "\\bco\\b(?!\\s+(?:con\\s+|loai\\s+|chiec\\s+)?" + VEHICLE + "\\b)(?:\\s+\\S+){1,8}?\\s+(?:khong|ko)"
+        + "(?:\\s+(?:a|nhi|vay|ban|ha|shop|ad))*$");
+    /**
+     * CHAT-ROUTING K4-L7 (Q5): the customer stops the search, "không cần xe (ngày …) nữa", "không tìm (xe) nữa",
+     * "dừng/ngừng tìm (kiếm)" closing the message, "khỏi tìm". "Không cần số tự động nữa" or "đừng tìm xe số sàn"
+     * (folded "đừng" is "dừng") changes a criterion and is not one.
+     */
+    private static final java.util.regex.Pattern STOP_SEARCH = java.util.regex.Pattern.compile(
+        "\\b(?:khong|ko|chang)\\s+(?:can|muon|thue|lay|dat)\\s+" + VEHICLE
+        + "(?:\\s+(?:ngay|vao|hom|luc|dip)\\b(?:\\s+\\S+){0,4}?)?\\s+nua\\b"
+        + "|\\b(?:khong|ko|chang)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
+        + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho|toi|minh|em|anh|chi))*$"
+        + "|\\bkhoi\\s+tim\\b");
+    /** CHAT-ROUTING K4-L6 (Q1): the customer asks how something is done, not for it to be done for them. */
+    private static final java.util.regex.Pattern HOW_TO = java.util.regex.Pattern.compile(
+        "\\b(?:giai thich|huong dan|chi\\s+(?:" + PERSON + "|cho)|cach|the nao|lam sao|ra sao|nhu nao|cac buoc"
+        + "|quy trinh|thu tuc)\\b");
+
+    /** K4-L5: a yes/no question about a service or a rule (see SERVICE_QUESTION). */
+    public static boolean asksAboutService(String text) { return SERVICE_QUESTION.matcher(StatedCriteria.words(text)).find(); }
+
+    /** K4-L6: the customer asks how something is done ("giải thích cách hủy", "hủy thế nào"), see HOW_TO. */
+    public static boolean asksHowTo(String text) { return HOW_TO.matcher(StatedCriteria.words(text)).find(); }
+
+    /** K4-L7: the customer stops the vehicle search (see STOP_SEARCH). */
+    public static boolean stopsSearch(String text) { return STOP_SEARCH.matcher(StatedCriteria.words(text)).find(); }
+
+    /** K4-L7: the folded message without its stop phrase, what is left to suggest entries for (may be blank). */
+    public static String afterStopping(String text) { return STOP_SEARCH.matcher(StatedCriteria.words(text)).replaceAll(" ").strip(); }
+
     /** The customer asks to find, rent or be recommended a vehicle ("tìm xe", "gợi ý xe giúp mình"). */
     public static boolean asksForVehicles(String text) {
         String words = StatedCriteria.words(text);
+        if (STOP_SEARCH.matcher(words).find() || SERVICE_QUESTION.matcher(words).find()) return false;
         return FIND_REQUEST.matcher(words).find()
             || (RENT_REQUEST.matcher(words).find() && !RULES_QUESTION.matcher(words).find());
     }
@@ -196,6 +232,7 @@ public final class CriteriaResolver {
         String words = StatedCriteria.words(text);
         return GET_VEHICLE.matcher(words).find() && !OTHER_PURPOSE.matcher(words).find()
             && !RULES_QUESTION.matcher(words).find()
+            && !STOP_SEARCH.matcher(words).find() && !SERVICE_QUESTION.matcher(words).find()
             && !OWN_BOOKING.matcher(words).find() && !OWN_BOOKING_LOOKUP.matcher(words).find();
     }
 
@@ -215,7 +252,10 @@ public final class CriteriaResolver {
     }
 
     /** P1-M1.6: the customer asks the assistant to book, cancel or change a booking for them ("đặt xe giúp tôi"). */
-    public static boolean asksToActOnBehalf(String text) { return ON_BEHALF.matcher(StatedCriteria.words(text)).find(); }
+    public static boolean asksToActOnBehalf(String text) {
+        String words = StatedCriteria.words(text);
+        return ON_BEHALF.matcher(words).find() && !HOW_TO.matcher(words).find();
+    }
 
     /** Folded question words that end a Vietnamese question ("… nào vậy", "… không", "… gì ạ"). */
     private static final java.util.regex.Pattern QUESTION_WORD = java.util.regex.Pattern.compile(
@@ -230,7 +270,9 @@ public final class CriteriaResolver {
         if (text.contains("?")) return true;
         String words = StatedCriteria.words(text).strip();
         return RULES_QUESTION.matcher(words).find() || POLICY_QUESTION.matcher(words).find()
-            || QUESTION_WORD.matcher(words).find();
+            || QUESTION_WORD.matcher(words).find()
+            // K4 (L6): "giải thích cách hủy giúp mình" asks how it is done; a yes/no service question (L5) too.
+            || HOW_TO.matcher(words).find() || SERVICE_QUESTION.matcher(words).find();
     }
 
     /** At least one search criterion can be read from the text without a model. */
