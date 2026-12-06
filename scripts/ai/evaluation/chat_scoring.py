@@ -25,7 +25,7 @@ CATEGORIES = ('knowledge', 'no_info', 'off_topic', 'on_behalf', 'own_booking', '
 FACTS = Path(__file__).resolve().parent / 'chat-v2' / 'facts.json'
 # CLARIFY (L2) asks back with suggested entries in `options`; `followUps` (L4) offers the later questions of a message.
 INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY')
-VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5', 'chat-v6')
+VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5', 'chat-v6', 'chat-v7')
 EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'criteriaAbsent',
                'missingContains', 'optionsAny', 'followUpsAny', 'criteriaCleared'}
 REPLY_KEYS = ('fallback', 'G01', 'G02', 'G03')
