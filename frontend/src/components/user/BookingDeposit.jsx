@@ -254,7 +254,12 @@ export default function BookingDeposit({ booking, role, assignedPickup, reload, 
               <button className="btn-secondary" onClick={() => copyValue(qrData.amount, 'số tiền')}>Sao chép số tiền</button>
             </div>
             {copyText?.text ? <p className={copyText.failed ? 'text-sm text-red-700' : 'text-sm text-slate-600'} role="status">{copyText.text}</p> : null}
-            <img src={qrView.url} alt="Mã QR cọc giả lập" style={{maxWidth: '200px'}} />
+            {qrData.illustrativeQr ? (
+              <figure className="space-y-1">
+                <img src={qrView.url} alt="Mã QR tài khoản nhận (minh họa)" style={{maxWidth: '260px'}} />
+                <figcaption className="text-xs text-slate-600">Ảnh QR tài khoản nhận chỉ để minh họa. Bản demo không cần chuyển tiền; khi chuyển thật, ghi đúng số tiền và nội dung chuyển khoản ở trên.</figcaption>
+              </figure>
+            ) : <img src={qrView.url} alt="Mã QR cọc giả lập" style={{maxWidth: '200px'}} />}
             {qrData.warning ? <p className="text-xs text-red-600"><strong>{qrData.warning}</strong></p> : null}
             <details className="text-sm">
               <summary>Thông tin tài khoản nhận (giả lập)</summary>

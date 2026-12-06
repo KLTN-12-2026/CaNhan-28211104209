@@ -64,6 +64,28 @@ class EnvLoading(unittest.TestCase):
 
 
 class Guards(unittest.TestCase):
+    def test_qr_image_found_in_private_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env, source = launcher.qr_image_env(dict(GOOD), folder)
+            self.assertNotIn('DEPOSIT_QR_IMAGE', env)
+            self.assertEqual(source, 'none (generated DEMO QR)')
+            Path(folder, 'qr-coc.jpg').write_bytes(bytes([0xFF, 0xD8, 0xFF]))
+            env, source = launcher.qr_image_env(dict(GOOD), folder)
+            self.assertEqual(env['DEPOSIT_QR_IMAGE'], str(Path(folder, 'qr-coc.jpg')))
+            self.assertEqual(source, 'script default')
+            self.assertNotIn('DEPOSIT_QR_IMAGE', GOOD)
+
+    def test_qr_image_from_shell_or_file_wins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'qr-coc.png').write_bytes(b'x')
+            env, source = launcher.qr_image_env({**GOOD, 'DEPOSIT_QR_IMAGE': 'E:/other.png'}, folder)
+            self.assertEqual(env['DEPOSIT_QR_IMAGE'], 'E:/other.png')
+            self.assertEqual(source, 'shell/env file')
+
+    def test_application_yml_reads_the_qr_image_setting(self):
+        self.assertIn('DEPOSIT_QR_IMAGE', launcher.allowed_keys(launcher.APPLICATION_YML.read_text(encoding='utf-8')))
+        self.assertEqual(launcher.QR_IMAGE_DIR.parts[-2:], (".runtime", "private-payment-qr"))
+
     def test_good_env_returns_db_endpoint(self):
         self.assertEqual(launcher.check_env(dict(GOOD)), ('127.0.0.1', 33385))
 

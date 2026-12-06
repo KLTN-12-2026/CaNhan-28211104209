@@ -16,6 +16,8 @@ import java.util.*;
 @Service
 public class PaymentService {
     @org.springframework.beans.factory.annotation.Autowired private VerifiedEmailGuard emailVerification;
+    /** TS1-QRIMG: optional picture of a real bank QR, shown for illustration only. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private DepositQrImage illustration;
     private final PaymentRepository repo;
     private final BookingService bookings;
     private final PaymentSettings settings;
@@ -95,15 +97,21 @@ public class PaymentService {
             "requestCode", BookingService.requestCode(booking.id()), "amount", booking.deposit().amount(),
             "receiverSnapshot", booking.deposit().receiverSnapshot(), "paymentDueAt", booking.deposit().paymentDueAt(),
             "reviewDueAt", booking.deposit().reviewDueAt(), "originalHoldUntil", booking.deposit().originalHoldUntil(),
-            "warning", "Mô phỏng — Không chuyển tiền thật");
+            "warning", "Mô phỏng — Không chuyển tiền thật", "illustrativeQr", illustration().isPresent());
     }
 
     @Transactional(readOnly = true)
-    public byte[] qrImage(Actor actor, String bookingId) {
+    public DepositQrImage.Image qrImage(Actor actor, String bookingId) {
         if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
         var booking = bookings.view(bookings.require(actor, bookingId));
         requireDemoQr(booking);
-        return QrGenerator.generatePng(QrGenerator.buildDemoPayload(BookingService.requestCode(booking.id()), booking.deposit().amount()), 300);
+        // TS1-QRIMG: the same checks guard the configured illustration; without one, the generated DEMO QR as before.
+        return illustration().orElseGet(() -> new DepositQrImage.Image(QrGenerator.generatePng(
+            QrGenerator.buildDemoPayload(BookingService.requestCode(booking.id()), booking.deposit().amount()), 300), "image/png"));
+    }
+
+    private java.util.Optional<DepositQrImage.Image> illustration() {
+        return illustration == null ? java.util.Optional.empty() : illustration.image();
     }
 
     private static void requireDemoQr(BookingService.View booking) {

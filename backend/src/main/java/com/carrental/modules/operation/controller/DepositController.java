@@ -67,10 +67,10 @@ public class DepositController {
 
     @GetMapping("/bookings/{id}/deposit/qr")
     public ResponseEntity<Resource> qrImage(@AuthenticationPrincipal Actor actor, @PathVariable String id) {
-        byte[] png = payments.qrImage(actor, id);
+        var image = payments.qrImage(actor, id);
         return ResponseEntity.ok()
-            .contentType(MediaType.IMAGE_PNG)
-            .body(new ByteArrayResource(png));
+            .contentType(MediaType.parseMediaType(image.contentType()))
+            .body(new ByteArrayResource(image.bytes()));
     }
 
     @GetMapping("/bookings/{id}/deposit/qr-payload")

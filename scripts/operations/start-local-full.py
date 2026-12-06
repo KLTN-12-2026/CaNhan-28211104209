@@ -44,6 +44,9 @@ OLLAMA_MODELS = os.environ.get('KDRIVE_OLLAMA_MODELS', 'E:/AI_Cache/ollama')
 OLLAMA_PORT = 11434
 REQUIRED = ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'EMAIL_OTP_SECRET')
 OSRM_PORT = 5000
+# TS1-QRIMG: an owner's bank QR picture for illustration on the DEMO deposit page, kept outside Git.
+QR_IMAGE_DIR = REPO / '.runtime' / 'private-payment-qr'
+QR_IMAGE_NAMES = ('qr-coc.png', 'qr-coc.jpg', 'qr-coc.jpeg')
 FEATURE_DEFAULTS = {
     'DEPOSIT_ENABLED': 'true',
     'DEPOSIT_METHOD': 'DEMO_QR_MANUAL',
@@ -100,6 +103,17 @@ def build_env(shell_env, file_values, feature_defaults=FEATURE_DEFAULTS):
             env[key] = value
             sources[key] = 'script default'
     return env, sources
+
+
+def qr_image_env(env, folder=QR_IMAGE_DIR):
+    """DEPOSIT_QR_IMAGE from the shell or env file wins; otherwise the first picture found in the private folder."""
+    if env.get('DEPOSIT_QR_IMAGE'):
+        return env, 'shell/env file'
+    for name in QR_IMAGE_NAMES:
+        picture = Path(folder) / name
+        if picture.is_file():
+            return {**env, 'DEPOSIT_QR_IMAGE': str(picture)}, 'script default'
+    return env, 'none (generated DEMO QR)'
 
 
 def db_endpoint(db_url):
@@ -293,6 +307,7 @@ def main(argv=None):
                          'MySQL container first (this script does not start Docker)')
     require_free((args.backend_port, args.frontend_port))
     env = routing_env(env, args.routing, args.routing and port_open(OSRM_PORT))
+    env, qr_source = qr_image_env(env)
     java = JAVA_HOME / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
     if not java.exists():
         raise StartError(f'JDK 21 not found at {JAVA_HOME}; set KDRIVE_JAVA_HOME')
@@ -304,6 +319,7 @@ def main(argv=None):
     for key in FEATURE_DEFAULTS:
         print(f'  {key}={env[key]}  ({sources[key]})')
     print(f"  AI_ROUTING_ENABLED={env.get('AI_ROUTING_ENABLED', 'false')}  ({'--routing' if args.routing else 'default'})")
+    print(f"  DEPOSIT_QR_IMAGE={'set' if env.get('DEPOSIT_QR_IMAGE') else 'not set'}  ({qr_source})")
 
     if args.rebuild or (not args.skip_build and jar_is_stale()):
         build_backend(env)
