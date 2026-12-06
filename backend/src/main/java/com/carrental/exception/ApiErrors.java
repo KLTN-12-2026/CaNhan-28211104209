@@ -30,10 +30,57 @@ public class ApiErrors {
  }
  /** A NullPointerException is a server defect, never a client format error: report 500 and keep the stack trace. */
  @ExceptionHandler(NullPointerException.class)
- ResponseEntity<?> serverDefect(NullPointerException e,HttpServletRequest request){
+ ResponseEntity<?> serverDefect(NullPointerException e,HttpServletRequest request){return serverError(e,request);}
+
+ /**
+  * ERR-R02 (P4-M4.3): the last handler for any exception nothing above maps. Spring's own answers stay as they were:
+  * ErrorResponse types (400/404/405/406/415 …), ResponseStatusException or @ResponseStatus anywhere in the cause chain,
+  * and Spring Security exceptions are thrown on to the resolvers and filters that already handle them. Everything else
+  * is a server error: 500 with a reference, never the exception text. Errors (not Exceptions) are not caught.
+  */
+ @ExceptionHandler(Exception.class)
+ ResponseEntity<?> unmapped(Exception e,HttpServletRequest request) throws Exception{
+  if(handledBySpring(e))throw e;
+  return serverError(e,request);
+ }
+
+ static boolean handledBySpring(Exception e){
+  if(e instanceof org.springframework.web.ErrorResponse)return true;
+  if(e instanceof org.springframework.security.access.AccessDeniedException||e instanceof org.springframework.security.core.AuthenticationException)return true;
+  var seen=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Throwable,Boolean>());
+  for(Throwable t=e;t!=null&&seen.add(t);t=t.getCause()){
+   if(t instanceof org.springframework.web.server.ResponseStatusException)return true;
+   if(org.springframework.core.annotation.AnnotatedElementUtils.hasAnnotation(t.getClass(),ResponseStatus.class))return true;
+  }
+  return false;
+ }
+
+ private ResponseEntity<?> serverError(Exception e,HttpServletRequest request){
   String reference=UUID.randomUUID().toString().substring(0,8);
-  LOGGER.error("api_server_error status=500 reference={} method={} path={}",reference,request.getMethod(),request.getRequestURI(),e);
+  // Exception messages may echo request values or SQL rows: log the type, the stack and the route pattern only.
+  LOGGER.error("api_server_error status=500 reference={} type={} method={} route={}\n{}",reference,e.getClass().getName(),request.getMethod(),route(request),stack(e));
   return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("message","Lỗi hệ thống. Vui lòng thử lại; nếu lặp lại, báo mã "+reference+".","reference",reference));
+ }
+
+ /** The matched route pattern ("/api/v1/bookings/{id}"), not the path with its ids; "unmatched" without one. */
+ static String route(HttpServletRequest request){
+  Object pattern=request.getAttribute(org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+  return pattern==null?"unmatched":pattern.toString();
+ }
+
+ /** Class names and frames of the exception, its causes and suppressed exceptions, without any message. */
+ static String stack(Throwable e){
+  var out=new StringBuilder();
+  append(out,e,"",java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+  return out.toString();
+ }
+
+ private static void append(StringBuilder out,Throwable t,String prefix,java.util.Set<Throwable> seen){
+  if(t==null||!seen.add(t))return;
+  out.append(prefix).append(t.getClass().getName()).append('\n');
+  for(var frame:t.getStackTrace())out.append("\tat ").append(frame).append('\n');
+  for(var suppressed:t.getSuppressed())append(out,suppressed,"Suppressed: ",seen);
+  append(out,t.getCause(),"Caused by: ",seen);
  }
  @ExceptionHandler({DataIntegrityViolationException.class,ObjectOptimisticLockingFailureException.class})
  ResponseEntity<?> conflict(Exception e,HttpServletRequest request){
