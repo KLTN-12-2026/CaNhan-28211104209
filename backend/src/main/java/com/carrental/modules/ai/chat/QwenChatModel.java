@@ -97,6 +97,12 @@ public class QwenChatModel {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
+    /** P1-M1.3: shared Ollama runtime settings; the configured bean replaces the default in a Spring context. */
+    private com.carrental.modules.ai.QwenRuntimeOptions runtime = com.carrental.modules.ai.QwenRuntimeOptions.DEFAULT;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRuntimeOptions(com.carrental.modules.ai.QwenRuntimeOptions runtime) { this.runtime = runtime; }
+
     @Autowired
     public QwenChatModel(ObjectMapper mapper, @Value("${app.qwen-model:qwen3:8b}") String model,
                          ObjectProvider<AiProviderCapacity> capacity, AiDiagnostics diagnostics) {
@@ -189,9 +195,9 @@ public class QwenChatModel {
                 String content = "system".equals(m.role()) ? m.content() + FORMAT_RULES + branchLine(hints) : m.content();
                 messages.add(Map.of("role", m.role(), "content", content));
             }
-            var body = Map.of("model", model, "think", false, "stream", false, "keep_alive", "2m",
+            var body = Map.of("model", model, "think", false, "stream", false, "keep_alive", runtime.keepAlive(),
                 "format", schema(prompt.passageIds(), hints),
-                "options", Map.of("num_ctx", 4096, "num_predict", 512, "temperature", 0.1),
+                "options", runtime.modelOptions(),
                 "messages", messages);
             var request = HttpRequest.newBuilder(endpoint).timeout(deadline.timeoutFor(timeout))
                 .header("Content-Type", "application/json")
