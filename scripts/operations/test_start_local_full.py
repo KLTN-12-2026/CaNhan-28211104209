@@ -1,0 +1,221 @@
+"""Checks for the local full-feature launcher; nothing here starts the real backend or Docker."""
+import importlib.util
+import os
+import socket
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('local_full', Path(__file__).with_name('start-local-full.py'))
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+
+GOOD = {'DB_URL': 'jdbc:mysql://127.0.0.1:33385/kdrive?useSSL=false', 'DB_USER': 'u',
+        'DB_PASSWORD': 'p', 'JWT_SECRET': 'x' * 32}
+
+
+class EnvLoading(unittest.TestCase):
+    def test_application_yml_still_reads_every_feature_flag(self):
+        keys = launcher.allowed_keys(launcher.APPLICATION_YML.read_text(encoding='utf-8'))
+        for key in list(launcher.FEATURE_DEFAULTS) + list(launcher.REQUIRED):
+            self.assertIn(key, keys)
+
+    def test_parse_keeps_allowed_keys_and_strips_quotes(self):
+        text = '# c\nexport DB_USER="kdrive"\nDB_PASSWORD=\'p=1\'\nUNKNOWN=1\nbroken line\n DEPOSIT_ENABLED = false \n'
+        values = launcher.parse_env_file(text, {'DB_USER', 'DB_PASSWORD', 'DEPOSIT_ENABLED'})
+        self.assertEqual(values, {'DB_USER': 'kdrive', 'DB_PASSWORD': 'p=1', 'DEPOSIT_ENABLED': 'false'})
+
+    def test_precedence_shell_over_file_over_default(self):
+        shell = {'QWEN_PARSER_ENABLED': 'false', 'DB_USER': 'shell', 'SPRING_PROFILES_ACTIVE': 'x',
+                 'VITE_DATA_MODE': 'demo'}
+        file_values = {'DEPOSIT_METHOD': 'VNPAY_SANDBOX', 'DB_USER': 'file', 'DB_URL': 'jdbc:x'}
+        env, sources = launcher.build_env(shell, file_values)
+        self.assertEqual(env['QWEN_PARSER_ENABLED'], 'false')
+        self.assertEqual(sources['QWEN_PARSER_ENABLED'], 'shell')
+        self.assertEqual(env['DEPOSIT_METHOD'], 'VNPAY_SANDBOX')
+        self.assertEqual(sources['DEPOSIT_METHOD'], 'env file')
+        self.assertEqual(env['DEPOSIT_ENABLED'], 'true')
+        self.assertEqual(env['AI_RECOMMENDATION_ENABLED'], 'true')
+        self.assertEqual(sources['DEPOSIT_ENABLED'], 'script default')
+        self.assertEqual(env['DB_USER'], 'shell')
+        self.assertEqual(env['DB_URL'], 'jdbc:x')
+        self.assertNotIn('SPRING_PROFILES_ACTIVE', env)
+        self.assertNotIn('VITE_DATA_MODE', env)
+
+    def test_defaults_turn_on_qr_demo_and_ai(self):
+        env, _ = launcher.build_env({}, {})
+        self.assertEqual(env['DEPOSIT_METHOD'], 'DEMO_QR_MANUAL')
+        self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
+
+
+class Guards(unittest.TestCase):
+    def test_good_env_returns_db_endpoint(self):
+        self.assertEqual(launcher.check_env(dict(GOOD)), ('127.0.0.1', 33385))
+
+    def test_missing_settings_are_named_without_values(self):
+        with self.assertRaisesRegex(launcher.StartError, 'DB_PASSWORD, JWT_SECRET') as caught:
+            launcher.check_env({'DB_URL': GOOD['DB_URL'], 'DB_USER': 'secret-user'})
+        self.assertNotIn('secret-user', str(caught.exception))
+
+    def test_short_jwt_refused(self):
+        with self.assertRaisesRegex(launcher.StartError, 'JWT_SECRET'):
+            launcher.check_env(dict(GOOD, JWT_SECRET='short'))
+
+    def test_port_3306_refused(self):
+        for url in ('jdbc:mysql://127.0.0.1:3306/kdrive', 'jdbc:mysql://localhost/kdrive'):
+            with self.assertRaisesRegex(launcher.StartError, '3306'):
+                launcher.check_env(dict(GOOD, DB_URL=url))
+
+    def test_non_mysql_url_refused(self):
+        with self.assertRaisesRegex(launcher.StartError, 'jdbc:mysql'):
+            launcher.check_env(dict(GOOD, DB_URL='jdbc:h2:mem:x'))
+
+    def test_occupied_port_refused_and_owner_keeps_running(self):
+        with socket.socket() as owner:
+            owner.bind(('127.0.0.1', 0)); owner.listen(); port = owner.getsockname()[1]
+            with self.assertRaisesRegex(launcher.StartError, f'Port {port}'):
+                launcher.require_free((port,))
+            with socket.create_connection(('127.0.0.1', port), timeout=1):
+                pass
+
+    def test_frontend_gets_api_mode_but_no_backend_secrets(self):
+        env = dict(GOOD, SEED_PASSWORD='s', PATH='p', TOKEN_MINUTES='30')
+        result = launcher.frontend_env(env, 8080, {'TOKEN_MINUTES': '30'})
+        for key in ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'SEED_PASSWORD', 'TOKEN_MINUTES'):
+            self.assertNotIn(key, result)
+        self.assertEqual(result['PATH'], 'p')
+        self.assertEqual(result['VITE_DATA_MODE'], 'api')
+        self.assertEqual(result['VITE_API_BASE_URL'], '/api/v1')
+        self.assertEqual(result['VITE_PROXY_TARGET'], 'http://127.0.0.1:8080')
+
+    def test_unreachable_db_stops_before_any_process(self):
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 0)); free = probe.getsockname()[1]
+        with tempfile.TemporaryDirectory() as folder:
+            env_file = Path(folder) / 'backend.env'
+            env_file.write_text('\n'.join(f'{k}={v}' for k, v in
+                                          dict(GOOD, DB_URL=f'jdbc:mysql://127.0.0.1:{free}/kdrive').items()))
+            with patch.dict(os.environ, {}, clear=True), \
+                    patch.object(launcher.subprocess, 'Popen') as popen, \
+                    patch.object(launcher.subprocess, 'run') as run:
+                with self.assertRaisesRegex(launcher.StartError, 'not reachable'):
+                    launcher.main(['--env-file', str(env_file)])
+                popen.assert_not_called(); run.assert_not_called()
+
+    def test_missing_env_file_refused(self):
+        with self.assertRaisesRegex(launcher.StartError, 'Env file not found'):
+            launcher.main(['--env-file', 'does-not-exist.env'])
+
+
+class Ollama(unittest.TestCase):
+    class FakeLauncher:
+        def __init__(self):
+            self.calls = []
+
+        def spawn(self, label, args, cwd, env):
+            self.calls.append((label, args, env))
+            return type('P', (), {'pid': 1})()
+
+    def test_running_ollama_is_reused_not_started(self):
+        fake = self.FakeLauncher()
+        tags = {'models': [{'name': 'qwen3:8b'}]}
+        with patch.object(launcher, 'port_open', return_value=True), \
+                patch.object(launcher, 'get_json', return_value=tags):
+            launcher.ensure_ollama(fake, 'qwen3:8b', 5)
+        self.assertEqual(fake.calls, [])
+
+    def test_stopped_ollama_is_started_on_loopback(self):
+        fake = self.FakeLauncher()
+        with tempfile.NamedTemporaryFile(suffix='.exe', delete=False) as exe:
+            exe_path = Path(exe.name)
+        try:
+            with patch.object(launcher, 'OLLAMA_EXE', exe_path), \
+                    patch.object(launcher, 'port_open', return_value=False), \
+                    patch.object(launcher, 'get_json', return_value={'models': [{'name': 'qwen3:8b'}]}):
+                launcher.ensure_ollama(fake, 'qwen3:8b', 5)
+        finally:
+            exe_path.unlink()
+        self.assertEqual(len(fake.calls), 1)
+        label, args, env = fake.calls[0]
+        self.assertEqual((label, args[1:]), ('ollama', ['serve']))
+        self.assertEqual(env['OLLAMA_HOST'], '127.0.0.1:11434')
+
+    def test_missing_ollama_exe_refused(self):
+        with patch.object(launcher, 'OLLAMA_EXE', Path('Z:/nope/ollama.exe')), \
+                patch.object(launcher, 'port_open', return_value=False):
+            with self.assertRaisesRegex(launcher.StartError, 'ollama.exe'):
+                launcher.ensure_ollama(self.FakeLauncher(), 'qwen3:8b', 5)
+
+    def test_model_presence(self):
+        tags = {'models': [{'name': 'qwen3:8b'}, {'name': 'llama3:latest'}]}
+        self.assertTrue(launcher.model_present(tags, 'qwen3:8b'))
+        self.assertTrue(launcher.model_present(tags, 'llama3'))
+        self.assertFalse(launcher.model_present(tags, 'qwen3:4b'))
+
+
+class StopStartedOnly(unittest.TestCase):
+    """Real processes: stop_all ends the started tree and leaves other processes alone."""
+
+    @staticmethod
+    def alive(pid):
+        if os.name == 'nt':
+            out = launcher.subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'],
+                                          capture_output=True, text=True).stdout
+            return str(pid) in out
+        try:
+            os.kill(pid, 0); return True
+        except OSError:
+            return False
+
+    def test_stop_all_kills_child_and_grandchild_but_not_outsider(self):
+        import sys
+        with tempfile.TemporaryDirectory() as folder:
+            logs = Path(folder); pid_file = logs / 'grandchild.pid'
+            outsider = launcher.subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+            try:
+                code = ('import subprocess,sys,time;'
+                        'g=subprocess.Popen([sys.executable,"-c","import time; time.sleep(60)"]);'
+                        f'open(r"{pid_file}","w").write(str(g.pid));time.sleep(60)')
+                runner = launcher.Launcher(logs)
+                child = runner.spawn('probe', [sys.executable, '-c', code], folder, dict(os.environ))
+                deadline = time.monotonic() + 20
+                while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+                    time.sleep(.2)
+                grandchild = int(pid_file.read_text())
+                runner.stop_all()
+                time.sleep(1)
+                self.assertIsNotNone(child.poll())
+                self.assertFalse(self.alive(grandchild))
+                self.assertIsNone(outsider.poll())
+                self.assertEqual(runner.started, [])
+            finally:
+                outsider.kill(); outsider.wait()
+
+
+class Npm(unittest.TestCase):
+    def test_windows_uses_npm_cmd_not_shell_script(self):
+        found = {'npm': 'C:/node/npm', 'npm.cmd': 'C:/node/npm.cmd'}
+        self.assertEqual(launcher.find_npm(found.get, windows=True), 'C:/node/npm.cmd')
+        self.assertEqual(launcher.find_npm(found.get, windows=False), 'C:/node/npm')
+
+    def test_windows_without_npm_cmd_is_not_found(self):
+        self.assertIsNone(launcher.find_npm({'npm': 'C:/node/npm'}.get, windows=True))
+
+
+class JarFreshness(unittest.TestCase):
+    def test_stale_when_missing_or_older_than_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder); src = root / 'src'; src.mkdir()
+            source = src / 'A.java'; source.write_text('a'); jar = root / 'app.jar'
+            self.assertTrue(launcher.jar_is_stale(jar, (src,)))
+            jar.write_text('j')
+            os.utime(source, (time.time() - 100, time.time() - 100))
+            self.assertFalse(launcher.jar_is_stale(jar, (src,)))
+            os.utime(source, (time.time() + 100, time.time() + 100))
+            self.assertTrue(launcher.jar_is_stale(jar, (src,)))
+
+
+if __name__ == '__main__':
+    unittest.main()
