@@ -101,7 +101,7 @@ EXCLUSION_REASONS = {'MISSING_METADATA','MISSING_DURATION','NOT_OPEN_ON_DATE'}
 def plan_context(body,inp,s,locs,chosen):
     """planSource/candidateSet must agree with the status and with the scenario facts."""
     source=body['planSource']; cs=body['candidateSet']; status=body['status']
-    require(source in (None,'QWEN','BACKEND_SEARCH'),'plan source')
+    require(source in (None,'BACKEND_SEARCH'),'plan source')
     if cs is not None:
         keys(cs,{'eligibleCount','candidateIds','excluded','truncatedLocationIds'},'candidate set')
         ids=cs['candidateIds']; truncated=cs['truncatedLocationIds']; strings(ids); strings(truncated)
@@ -119,7 +119,7 @@ def plan_context(body,inp,s,locs,chosen):
             require(e['reason']==actual,'exclusion reason facts')
         if status=='VALIDATED': require(chosen<=set(ids),'order outside candidate set')
         if status=='NO_FEASIBLE_PLAN': require(source=='BACKEND_SEARCH','infeasible concluded before the whole set was examined')
-    if status=='VALIDATED': require(source in ('QWEN','BACKEND_SEARCH') and cs is not None,'validated plan context')
+    if status=='VALIDATED': require(source=='BACKEND_SEARCH' and cs is not None,'validated plan context')
     if status in ('NEEDS_DATA','UNAVAILABLE'): require(source is None,'no plan source without a plan')
 
 

@@ -28,7 +28,6 @@ public class ItineraryPreviewService {
 
     private final LocationService locationService;
     private final OsrmRoutingClient osrmRoutingClient;
-    private final QwenItinerarySequencePlanner sequencePlanner;
     private final Clock clock;
 
     public record EffectiveInterval(int startMinute, int endMinute) {}
@@ -46,11 +45,9 @@ public class ItineraryPreviewService {
     public ItineraryPreviewService(
             LocationService locationService,
             OsrmRoutingClient osrmRoutingClient,
-            QwenItinerarySequencePlanner sequencePlanner,
             Clock clock) {
         this.locationService = locationService;
         this.osrmRoutingClient = osrmRoutingClient;
-        this.sequencePlanner = sequencePlanner;
         this.clock = clock;
     }
 
@@ -124,60 +121,12 @@ public class ItineraryPreviewService {
                 .withPlanContext(null, candidateSet);
         }
 
-        List<PublicView> filteredCandidates = selection.candidates();
-
-        int availableWindowMinutes = (endTime.getHour() * 60 + endTime.getMinute()) - (startTime.getHour() * 60 + startTime.getMinute());
-        int targetCount = 2;
-        if (availableWindowMinutes >= 360 && filteredCandidates.size() >= 4) {
-            targetCount = 4;
-        } else if (availableWindowMinutes >= 240 && filteredCandidates.size() >= 3) {
-            targetCount = 3;
-        }
-
-        List<QwenItinerarySequencePlanner.Candidate> plannerCandidates = filteredCandidates.stream()
-            .map(c -> new QwenItinerarySequencePlanner.Candidate(c.id(), c.name(), c.categoryName()))
-            .toList();
-
-        QwenItinerarySequencePlanner.SequenceResult planResult;
-        try {
-            planResult = sequencePlanner.planSequence(startLocation.id(), plannerCandidates, targetCount, deadline);
-        } catch (QwenItinerarySequencePlanner.QwenPlanningException qpe) {
-            if (qpe.getStatusCode() == 429) {
-                throw new DomainException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, qpe.getMessage());
-            }
-            return unavailable(criteria, List.of(), List.of(qpe.getMessage())).withPlanContext(null, candidateSet);
-        }
-
-        List<String> orderedIds = planResult.orderedLocationIds();
-        Map<String, PublicView> viewMap = new HashMap<>();
-        for (PublicView v : filteredCandidates) {
-            viewMap.put(v.id(), v);
-        }
-        List<PublicView> orderedLocations = orderedIds.stream().map(viewMap::get).toList();
-
-        Map<String, LegResult> legs = new HashMap<>();
-        ScheduleComputationResult scheduleResult = computeSchedule(
-            criteria, orderedLocations, request.tripDate(), startTime, endTime, deadline, legs);
-        if (scheduleResult.errorResponse != null) {
-            if (scheduleResult.errorResponse.status() != Status.NO_FEASIBLE_PLAN) {
-                return scheduleResult.errorResponse.withPlanContext(null, candidateSet);
-            }
-            // G6.3: Qwen's order does not fit; examine every 2..4 order in the same finite set before concluding.
-            var searched = searchFeasibleOrder(criteria, filteredCandidates, request.preferredCategoryId(),
-                request.tripDate(), startTime, endTime, deadline, scheduleResult.errorResponse, legs);
-            boolean concluded = searched.status() == Status.VALIDATED || searched.status() == Status.NO_FEASIBLE_PLAN;
-            return searched.withPlanContext(concluded ? ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH : null, candidateSet);
-        }
-
-        return new ItineraryPreviewResponse(
-            Status.VALIDATED,
-            criteria,
-            orderedIds,
-            scheduleResult.items,
-            scheduleResult.totals,
-            scheduleResult.fingerprint,
-            List.of()
-        ).withPlanContext(ItineraryPreviewResponse.PLAN_SOURCE_QWEN, candidateSet);
+        // G3 (RT-ITIN-P2-SEARCH): the backend chooses the order itself. Every 2..4 stop order of the finite
+        // candidate set is examined and ranked; no language model proposes or filters the order.
+        var searched = searchFeasibleOrder(criteria, selection.candidates(), request.preferredCategoryId(),
+            request.tripDate(), startTime, endTime, deadline, new HashMap<>());
+        boolean concluded = searched.status() == Status.VALIDATED || searched.status() == Status.NO_FEASIBLE_PLAN;
+        return searched.withPlanContext(concluded ? ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH : null, candidateSet);
     }
 
     private static CandidateSet candidateSet(ItineraryCandidateSelector.Selection selection) {
@@ -197,6 +146,8 @@ public class ItineraryPreviewService {
         List<PublicView> best;
         int[] bestKey;
         int examined;
+        /** First order rejected as infeasible (candidates in ID order): its reason explains a NO_FEASIBLE_PLAN. */
+        ItineraryPreviewResponse firstFailure;
         ItineraryPreviewResponse unavailable;
     }
 
@@ -208,7 +159,6 @@ public class ItineraryPreviewService {
             LocalTime startTime,
             LocalTime endTime,
             AiRequestDeadline deadline,
-            ItineraryPreviewResponse qwenFailure,
             Map<String, LegResult> legs) {
         var state = new SearchState(legs);
         var prefix = new ArrayList<PublicView>();
@@ -218,10 +168,11 @@ public class ItineraryPreviewService {
             return state.unavailable;
         }
         if (state.best == null) {
-            var notices = new ArrayList<>(qwenFailure.notices());
+            var notices = new ArrayList<String>(state.firstFailure == null ? List.of() : state.firstFailure.notices());
             notices.add("Đã xét toàn bộ " + state.examined + " thứ tự 2–" + MAX_STOPS
                 + " điểm trong " + candidates.size() + " địa điểm ứng viên; không có thứ tự khả thi.");
-            return noFeasiblePlan(criteria, qwenFailure.orderedLocationIds(), notices);
+            return noFeasiblePlan(criteria, state.firstFailure == null ? List.of(candidates.get(0).id())
+                : state.firstFailure.orderedLocationIds(), notices);
         }
         // The winner's legs are already in the shared pair cache; save recomputes the same pair legs.
         ScheduleComputationResult chosen = computeSchedule(criteria, state.best, tripDate, startTime, endTime, deadline, state.legs);
@@ -266,6 +217,8 @@ public class ItineraryPreviewService {
                 extendSearch(state, criteria, candidates, prefix, preferredCategoryId, tripDate, startTime, endTime, deadline);
             } else if (result.errorResponse.status() == Status.UNAVAILABLE) {
                 state.unavailable = result.errorResponse;
+            } else if (state.firstFailure == null) {
+                state.firstFailure = result.errorResponse;
             }
             // A failing prefix fails every extension: earlier stops never depend on later ones.
             prefix.remove(prefix.size() - 1);
@@ -481,7 +434,7 @@ public class ItineraryPreviewService {
     }
 
     /**
-     * Every leg is a directed 2-point OSRM route (G6.4b-F1): the same definition is used for Qwen's order,
+     * Every leg is a directed 2-point OSRM route (G6.4b-F1): the same definition is used for
      * the backend search, the displayed schedule and save revalidation. A multi-waypoint route can impose
      * through-waypoint constraints and differ from the pair route used to choose the order.
      * {@code legs} is shared within one request so each directed pair is routed at most once.

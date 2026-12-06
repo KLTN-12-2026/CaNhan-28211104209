@@ -3,7 +3,6 @@ package com.carrental;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.itinerary.dto.CreateItineraryRequest;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewRequest;
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,9 +51,6 @@ public class ItineraryStorageIntegrationTest {
 
     @MockBean
     private OsrmRoutingClient osrmRoutingClient;
-
-    @MockBean
-    private QwenItinerarySequencePlanner sequencePlanner;
 
     private String userToken;
     private String adminToken;
@@ -171,6 +167,9 @@ public class ItineraryStorageIntegrationTest {
             .andExpect(status().isCreated())
             .andReturn();
         locBId = json.readTree(locRes2.getResponse().getContentAsString()).path("id").asText();
+        // G3: the backend picks the best order among all active places. Keep only this test's A and B active so the
+        // previewed plan is A -> B whatever earlier tests (or the seed) added to this isolated database.
+        jdbc.update("UPDATE locations SET status = 'INACTIVE' WHERE id NOT IN (?, ?)", locAId, locBId);
 
         var leg = new OsrmRoutingClient.Leg(12000.0, 1080.0);
         when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenReturn(
@@ -180,8 +179,6 @@ public class ItineraryStorageIntegrationTest {
 
     @Test
     void saveAndRetrieveItineraryFlow() throws Exception {
-        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
 
         String tripDate = LocalDate.now().plusDays(3).toString();
 
@@ -204,6 +201,10 @@ public class ItineraryStorageIntegrationTest {
 
         JsonNode previewNode = json.readTree(previewRes.getResponse().getContentAsString());
         String fingerprint = previewNode.path("fingerprint").asText();
+        // G3: the backend chooses the order (the catalog grows across tests); save exactly what the preview showed.
+        List<String> order = ordered(previewNode);
+        assertEquals(List.of(locAId, locBId), order, "only A and B are active");
+        assertEquals("BACKEND_SEARCH", previewNode.path("planSource").asText());
         assertNotNull(fingerprint);
         assertFalse(fingerprint.isBlank());
 
@@ -221,7 +222,7 @@ public class ItineraryStorageIntegrationTest {
             "17:00",
             locAId,
             null,
-            List.of(locAId, locBId)
+            order
         );
         mvc.perform(post(ITINERARIES_URL)
                 .header("Authorization", "Bearer " + userToken)
@@ -234,7 +235,7 @@ public class ItineraryStorageIntegrationTest {
         assertEquals(beforeDays, jdbc.queryForObject("SELECT count(*) FROM itinerary_days", Integer.class));
         assertEquals(beforeItems, jdbc.queryForObject("SELECT count(*) FROM itinerary_items", Integer.class));
 
-        // 3. Gửi request lưu hợp lệ (F02: Gửi orderedLocationIds, không gọi lại Qwen)
+        // 3. Gửi request lưu hợp lệ (F02: gửi orderedLocationIds của preview; backend kiểm lại, không tìm lại thứ tự)
         CreateItineraryRequest saveReq = new CreateItineraryRequest(
             "Chuyến đi Đà Nẵng 1 ngày",
             fingerprint,
@@ -243,7 +244,7 @@ public class ItineraryStorageIntegrationTest {
             "17:00",
             locAId,
             null,
-            List.of(locAId, locBId)
+            order
         );
         var saveRes = mvc.perform(post(ITINERARIES_URL)
                 .header("Authorization", "Bearer " + userToken)
@@ -252,7 +253,7 @@ public class ItineraryStorageIntegrationTest {
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.id").isNotEmpty())
             .andExpect(jsonPath("$.title").value("Chuyến đi Đà Nẵng 1 ngày"))
-            .andExpect(jsonPath("$.items.length()").value(2))
+            .andExpect(jsonPath("$.items.length()").value(order.size()))
             .andExpect(jsonPath("$.items[0].fullHoursDescription").isNotEmpty())
             .andExpect(jsonPath("$.items[0].osmAttribution").value("© OpenStreetMap contributors; OSRM driving estimate"))
             .andExpect(jsonPath("$.items[0].contractVersion").value("kdrive-itinerary-v1"))
@@ -263,7 +264,7 @@ public class ItineraryStorageIntegrationTest {
         // Kiểm tra đúng 3 bảng DB được ghi nguyên tử (atomic)
         assertEquals(beforeItineraries + 1, jdbc.queryForObject("SELECT count(*) FROM itineraries", Integer.class));
         assertEquals(beforeDays + 1, jdbc.queryForObject("SELECT count(*) FROM itinerary_days", Integer.class));
-        assertEquals(beforeItems + 2, jdbc.queryForObject("SELECT count(*) FROM itinerary_items", Integer.class));
+        assertEquals(beforeItems + order.size(), jdbc.queryForObject("SELECT count(*) FROM itinerary_items", Integer.class));
 
         // 4. Lấy danh sách GET /api/v1/itineraries
         mvc.perform(get(ITINERARIES_URL)
@@ -358,8 +359,6 @@ public class ItineraryStorageIntegrationTest {
         assertEquals(beforeItineraries + 1, jdbc.queryForObject("SELECT count(*) FROM itineraries", Integer.class));
 
         when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenThrow(new IllegalStateException("Provider must not be used to read"));
-        when(sequencePlanner.planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new IllegalStateException("Qwen must not be used to read"));
         var offlineRead = mvc.perform(get(ITINERARIES_URL + "/" + itineraryId)
             .header("Authorization", "Bearer " + userToken)).andExpect(status().isOk()).andReturn();
         assertEquals(json.readTree(detailRes.getResponse().getContentAsString()),
@@ -369,18 +368,18 @@ public class ItineraryStorageIntegrationTest {
     /** P2-M2.1 (G7.1): OSRM is called with no transaction open, and a provider failure while saving writes nothing. */
     @Test
     void routeIsReverifiedOutsideAnyTransactionAndAProviderFailureLeavesTheDatabaseUnchanged() throws Exception {
-        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
         LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(4);
         var preview = mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
             .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new ItineraryPreviewRequest(date, "08:00", "17:00", locAId, null))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED")).andReturn();
-        String fp = json.readTree(preview.getResponse().getContentAsString()).path("fingerprint").asText();
+        JsonNode previewNode = json.readTree(preview.getResponse().getContentAsString());
+        String fp = previewNode.path("fingerprint").asText();
+        List<String> order = ordered(previewNode);
         var transactionOpenDuringCall = new java.util.concurrent.CopyOnWriteArrayList<Boolean>();
         java.util.function.Supplier<List<Integer>> counts = () -> List.of("itineraries", "itinerary_days", "itinerary_items").stream()
             .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();
         var save = new CreateItineraryRequest("Không giữ transaction khi gọi OSRM", fp, date, "08:00", "17:00", locAId, null,
-            List.of(locAId, locBId));
+            order);
 
         // The provider times out (the client reports a timeout as UNAVAILABLE) while the save re-verifies the route.
         when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(call -> {
@@ -404,7 +403,7 @@ public class ItineraryStorageIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(save)))
             .andExpect(status().isCreated());
         List<Integer> after = counts.get();
-        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + 2), after);
+        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + order.size()), after);
         assertTrue(transactionOpenDuringCall.size() >= 2);
         assertEquals(List.of(), transactionOpenDuringCall.stream().filter(open -> open).toList(),
             "no OSRM call happens inside a database transaction");
@@ -416,8 +415,6 @@ public class ItineraryStorageIntegrationTest {
      */
     @Test
     void aLocationEditedOrDeactivatedWhileSavingIsAConflictAndWritesNothing() throws Exception {
-        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
         LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(5);
         java.util.function.Supplier<List<Integer>> counts = () -> List.of("itineraries", "itinerary_days", "itinerary_items").stream()
             .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();
@@ -465,31 +462,43 @@ public class ItineraryStorageIntegrationTest {
         mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(saveRequest(fp, date))))
             .andExpect(status().isCreated());
-        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + 2), counts.get());
+        assertEquals(List.of(before.get(0) + 1, before.get(1) + 1, before.get(2) + lastPreviewOrder.size()), counts.get());
     }
 
     private String previewFingerprint(LocalDate date) throws Exception {
         var preview = mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new ItineraryPreviewRequest(date, "08:00", "17:00", locAId, null))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED")).andReturn();
-        return json.readTree(preview.getResponse().getContentAsString()).path("fingerprint").asText();
+        JsonNode node = json.readTree(preview.getResponse().getContentAsString());
+        lastPreviewOrder = ordered(node);
+        return node.path("fingerprint").asText();
     }
+
+    /** Order of the last {@link #previewFingerprint} call: a save must send what the preview showed. */
+    private List<String> lastPreviewOrder;
 
     private CreateItineraryRequest saveRequest(String fingerprint, LocalDate date) {
         return new CreateItineraryRequest("Địa điểm đổi trong lúc lưu", fingerprint, date, "08:00", "17:00", locAId, null,
-            List.of(locAId, locBId));
+            lastPreviewOrder);
+    }
+
+    private static List<String> ordered(JsonNode preview) {
+        var ids = new java.util.ArrayList<String>();
+        preview.path("orderedLocationIds").forEach(n -> ids.add(n.asText()));
+        assertTrue(ids.size() >= 2, "a validated preview has at least two stops");
+        return List.copyOf(ids);
     }
 
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named = "KDRIVE_TEST_DB_URL", matches = "jdbc:mysql:.*")
     void nativeMySqlRollbackAfterFirstItemInsert() throws Exception {
-        when(sequencePlanner.planSequence(eq(locAId), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locAId, locBId), "QWEN_OPTIMIZED"));
         LocalDate date = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3);
         var preview = mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
             .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new ItineraryPreviewRequest(date, "08:00", "17:00", locAId, null))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED")).andReturn();
-        String fp = json.readTree(preview.getResponse().getContentAsString()).path("fingerprint").asText();
+        JsonNode previewNode = json.readTree(preview.getResponse().getContentAsString());
+        String fp = previewNode.path("fingerprint").asText();
+        List<String> order = ordered(previewNode);
         List<Integer> before = List.of("itineraries", "itinerary_days", "itinerary_items").stream()
             .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();
         jdbc.execute("CREATE TRIGGER ai4_fail_second_item BEFORE INSERT ON itinerary_items FOR EACH ROW BEGIN "
@@ -498,7 +507,7 @@ public class ItineraryStorageIntegrationTest {
         try {
             mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(new CreateItineraryRequest(
-                    "Rollback fixture", fp, date, "08:00", "17:00", locAId, null, List.of(locAId, locBId)))))
+                    "Rollback fixture", fp, date, "08:00", "17:00", locAId, null, order))))
                 .andExpect(status().isConflict());
             List<Integer> after = List.of("itineraries", "itinerary_days", "itinerary_items").stream()
                 .map(table -> jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class)).toList();

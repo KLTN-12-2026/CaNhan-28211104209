@@ -3,7 +3,6 @@ package com.carrental;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiProviderCapacity.Provider;
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.carrental.modules.location.service.VisitMetadata;
 import com.carrental.modules.user.service.AccountService;
@@ -29,7 +28,6 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -59,7 +57,6 @@ class AiEvaluationFixtureTest {
     @Autowired TokenService tokens;
     @Autowired AccountService accounts;
     @Autowired com.carrental.modules.booking.repository.BookingRepository bookingRepository;
-    @MockBean QwenItinerarySequencePlanner planner;
     @MockBean OsrmRoutingClient routing;
 
     Path repo=Path.of("..").toAbsolutePath().normalize();
@@ -140,7 +137,7 @@ class AiEvaluationFixtureTest {
     final class Providers implements AutoCloseable {
         HttpServer server; ExecutorService executor=Executors.newCachedThreadPool();
         AtomicInteger modelCalls=new AtomicInteger(),routeCalls=new AtomicInteger();
-        QwenItinerarySequencePlanner qwen; OsrmRoutingClient osrm; AiProviderCapacity.Permit held;
+        OsrmRoutingClient osrm; AiProviderCapacity sharedCapacity; AiProviderCapacity.Permit held;
         JsonNode scenario; String cause;
         Providers(JsonNode s)throws Exception{
             scenario=s;cause=s.path("provider").path("cause").asText("");
@@ -182,22 +179,19 @@ class AiEvaluationFixtureTest {
             });
             server.start();
             URI base=URI.create("http://127.0.0.1:"+server.getAddress().getPort());
-            var sharedCapacity=new AiProviderCapacity();
-            var qc=QwenItinerarySequencePlanner.class.getDeclaredConstructor(ObjectMapper.class,URI.class,Duration.class,String.class,boolean.class,AiProviderCapacity.class);qc.setAccessible(true);
-            boolean useLive=liveQwen && cause.isEmpty();
-            qwen=qc.newInstance(json,useLive?URI.create("http://127.0.0.1:11434/api/chat"):base.resolve("/api/chat"),useLive?Duration.ofSeconds(60):Duration.ofMillis(cause.equals("QWEN_TIMEOUT")?150:5000),"qwen3:8b",!cause.equals("QWEN_DISABLED"),sharedCapacity);
+            // G3 (RT-ITIN-P2-SEARCH): the itinerary calls no language model. The /api/chat stub stays only to prove that.
+            sharedCapacity=new AiProviderCapacity();
             var oc=OsrmRoutingClient.class.getDeclaredConstructor(ObjectMapper.class,URI.class,AiProviderCapacity.class);oc.setAccessible(true);osrm=oc.newInstance(json,base,sharedCapacity);
             if(cause.equals("QWEN_CAPACITY"))held=sharedCapacity.acquire(Provider.QWEN);
-            when(planner.planSequence(anyString(),anyList(),anyInt(),any(AiRequestDeadline.class)))
-                .thenAnswer(a->qwen.planSequence(a.getArgument(0),a.getArgument(1),a.getArgument(2),a.getArgument(3)));
             when(routing.route(anyList(),any(AiRequestDeadline.class))).thenAnswer(a->osrm.route(a.getArgument(0),a.getArgument(1)));
         }
         boolean proof(){
+            assertEquals(0,modelCalls.get(),"the itinerary never calls a language model");
             if(cause.isEmpty())return false;
-            if(cause.equals("QWEN_DISABLED") || cause.equals("QWEN_CAPACITY")){assertEquals(0,modelCalls.get());assertEquals(0,routeCalls.get());}
-            else if(cause.startsWith("QWEN_")){assertEquals(1,modelCalls.get());assertEquals(0,routeCalls.get());}
-            else{assertEquals(1,modelCalls.get());assertEquals(1,routeCalls.get());}
-            var capacity=(AiProviderCapacity)ReflectionTestUtils.getField(qwen,"capacity");
+            // Frozen scenarios-v1 QWEN_* causes (iti-21/22/23/25) no longer apply: no planner model exists to fail.
+            if(cause.startsWith("QWEN_"))return false;
+            assertEquals(1,routeCalls.get());
+            var capacity=sharedCapacity;
             if(held==null) {
                 try(var permit=capacity.acquire(Provider.QWEN)) { assertNotNull(permit); }
             } else {
@@ -220,7 +214,7 @@ class AiEvaluationFixtureTest {
         var observations=new ArrayList<ObjectNode>();
         for(String suite:List.of("recommendation","itinerary"))for(JsonNode c:cases(suite)){
             String id=c.path("caseId").asText();JsonNode s=facts.path("scenarios").path(c.path("fixtureRef").asText());
-            reset(planner,routing);if(suite.equals("recommendation"))loadVehicles(s);else loadLocations(s);
+            reset(routing);if(suite.equals("recommendation"))loadVehicles(s);else loadLocations(s);
             try(Providers provider=suite.equals("itinerary")?new Providers(s):null){
                 var before=snapshot();var request=post(suite.equals("recommendation")?"/api/v1/ai/recommendations":"/api/v1/ai/itineraries/preview").contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(c.path("input")));
                 String actor=c.path("actor").asText();if(!actor.equals("GUEST"))request.header("Authorization","Bearer "+auth.get(actor));
@@ -234,7 +228,7 @@ class AiEvaluationFixtureTest {
             }
         }
         assertEquals(60,observations.size());assertEquals(60,observations.stream().map(o->o.path("caseId").asText()).distinct().count());
-        assertEquals(5,observations.stream().filter(o->o.path("evidence").path("causeConfirmed").asBoolean()).count());
+        assertEquals(1,observations.stream().filter(o->o.path("evidence").path("causeConfirmed").asBoolean()).count(),"only OSRM_UNAVAILABLE remains a provider cause");
         assertTrue(observations.stream().noneMatch(o->o.path("httpStatus").asInt()>=500),"Unexpected API server error");
         if(output!=null){
             var lines=new ArrayList<String>();for(var row:observations)lines.add(json.writeValueAsString(row));

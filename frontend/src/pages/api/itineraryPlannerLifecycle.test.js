@@ -441,8 +441,7 @@ test("P2-M2.3 (G7.4): a lost save response is never re-sent by the UI; only the 
 
 test("G6.4: preview shows plan source, candidate set and a distinct explanation per status", async () => {
   const outcomes = [
-    { status: "VALIDATED", planSource: "BACKEND_SEARCH", expect: ["HÀNH TRÌNH KHẢ THI", "hệ thống đã tự xét", "Đã xét 2 địa điểm", "Không dùng Test C: thiếu thời lượng"] },
-    { status: "VALIDATED", planSource: "QWEN", expect: ["Thứ tự do trợ lý AI (Qwen) đề xuất"] },
+    { status: "VALIDATED", planSource: "BACKEND_SEARCH", expect: ["HÀNH TRÌNH KHẢ THI", "Thứ tự do hệ thống tính", "Đã xét 2 địa điểm", "Không dùng Test C: thiếu thời lượng"] },
     { status: "NO_FEASIBLE_PLAN", planSource: "BACKEND_SEARCH", expect: ["KHÔNG CÓ THỨ TỰ KHẢ THI", "Đã xét mọi thứ tự 2–4 điểm", "Đã xét toàn bộ 1 thứ tự"] },
     { status: "NEEDS_DATA", planSource: null, expect: ["THIẾU DỮ LIỆU KIỂM CHỨNG", "không phải kết luận"] },
     { status: "UNAVAILABLE", planSource: null, expect: ["DỊCH VỤ TẠM THỜI GIÁN ĐOẠN", "chưa thể kết luận"] },

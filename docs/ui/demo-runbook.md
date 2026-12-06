@@ -11,7 +11,7 @@ Hướng dẫn chuẩn bị và trình diễn hệ thống trên máy local, ở
    ```
    Nếu container đang dừng thì `docker start <tên container MySQL của website>`. Không dùng MySQL của dự án khác (cổng 3306) và không chạy test ghi dữ liệu vào cơ sở dữ liệu này.
 3. **OSRM cục bộ** (chỉ cần cho phần hành trình): container OSRM của website phải nghe ở `127.0.0.1:5000`. Kiểm tra cổng 5000 còn trống rồi `docker start <tên container OSRM cục bộ>`. Đây là container dành cho website, không phải pool test.
-4. **Ollama** (cho trợ lý chat và hành trình): cài sẵn model `qwen3:4b`; ứng dụng không tự tải model.
+4. **Ollama** (chỉ khi chọn provider Qwen cho trợ lý; hành trình không dùng mô hình): cài sẵn model `qwen3:4b`; ứng dụng không tự tải model.
    ```powershell
    $env:OLLAMA_KEEP_ALIVE = "30m"; ollama serve
    ```

@@ -24,8 +24,7 @@ public record ItineraryPreviewResponse(
             planSource, candidateSet);
     }
 
-    /** QWEN: the planner's order fits. BACKEND_SEARCH: the backend examined the candidate set after it did not. */
-    public static final String PLAN_SOURCE_QWEN = "QWEN";
+    /** BACKEND_SEARCH: the backend examined every 2..4 stop order of the candidate set (G3: always the source of a plan). */
     public static final String PLAN_SOURCE_BACKEND_SEARCH = "BACKEND_SEARCH";
 
     /** Finite set used for planning; excluded locations carry the missing or closed fact. */

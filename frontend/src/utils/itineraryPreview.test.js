@@ -6,7 +6,7 @@ test('each preview status has its own heading and only failures carry an explana
   const headings = ['VALIDATED', 'NO_FEASIBLE_PLAN', 'NEEDS_DATA', 'UNAVAILABLE'].map(previewHeading);
   assert.equal(new Set(headings).size, 4);
   const set = { eligibleCount: 2, candidateIds: ['s', 'a'], excluded: [], truncatedLocationIds: [] };
-  assert.equal(previewExplanation({ status: 'VALIDATED', planSource: 'QWEN', candidateSet: set }), null);
+  assert.equal(previewExplanation({ status: 'VALIDATED', planSource: 'BACKEND_SEARCH', candidateSet: set }), null);
   assert.match(previewExplanation({ status: 'NO_FEASIBLE_PLAN', planSource: 'BACKEND_SEARCH', candidateSet: set }), /Đã xét mọi thứ tự/);
   assert.match(previewExplanation({ status: 'NEEDS_DATA', planSource: null, candidateSet: set }), /không phải kết luận/);
   assert.match(previewExplanation({ status: 'UNAVAILABLE', planSource: null, candidateSet: null }), /chưa thể kết luận/);
@@ -26,9 +26,10 @@ test('G6-R1: NO_FEASIBLE_PLAN claims an exhaustive search only when the backend 
   assert.match(previewExplanation({ status: 'NO_FEASIBLE_PLAN', planSource: 'BACKEND_SEARCH', candidateSet: set }), /Đã xét mọi thứ tự 2–4 điểm/);
 });
 
-test('plan source distinguishes Qwen order from backend search and hides unknown values', () => {
-  assert.match(planSourceLabel('QWEN'), /Qwen/);
-  assert.match(planSourceLabel('BACKEND_SEARCH'), /hệ thống đã tự xét/);
+test('plan source names the backend search and hides retired or unknown values', () => {
+  assert.match(planSourceLabel('BACKEND_SEARCH'), /^Thứ tự do hệ thống tính: đã xét mọi thứ tự 2–4 điểm/);
+  assert.doesNotMatch(planSourceLabel('BACKEND_SEARCH'), /AI|Qwen|Gemini/);
+  assert.equal(planSourceLabel('QWEN'), null, 'G3: Qwen no longer chooses the order');
   assert.equal(planSourceLabel(null), null);
   assert.equal(planSourceLabel('GUESS'), null);
 });

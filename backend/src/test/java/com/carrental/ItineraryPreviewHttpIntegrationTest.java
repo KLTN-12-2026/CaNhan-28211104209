@@ -1,7 +1,6 @@
 package com.carrental;
 
 import com.carrental.modules.ai.AiRequestDeadline;
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDate;
@@ -46,9 +45,6 @@ public class ItineraryPreviewHttpIntegrationTest {
 
     @MockBean
     private OsrmRoutingClient osrmRoutingClient;
-
-    @MockBean
-    private QwenItinerarySequencePlanner sequencePlanner;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -206,9 +202,6 @@ public class ItineraryPreviewHttpIntegrationTest {
 
     @Test
     void postPreview_ReturnsValidatedWithFullSnapshotAndAttribution() throws Exception {
-        when(sequencePlanner.planSequence(eq(locId1), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(locId1, locId2), "QWEN_OPTIMIZED"));
-
         // Mock OSRM leg routing
         var leg = new OsrmRoutingClient.Leg(12000.0, 1080.0); // 12km, 18 phút
         when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenReturn(
@@ -244,10 +237,9 @@ public class ItineraryPreviewHttpIntegrationTest {
     }
 
     @Test
-    void postPreview_ReturnsUnavailableWhenQwenFails() throws Exception {
-        when(sequencePlanner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(503, "Dịch vụ AI hiện không khả dụng (bị tắt)."));
-
+    void postPreview_ReturnsUnavailableWhenOsrmIsDown() throws Exception {
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenReturn(
+            new OsrmRoutingClient.Estimate(OsrmRoutingClient.Status.UNAVAILABLE, null, null, null, List.of()));
         String tripDate = LocalDate.now().plusDays(2).toString();
 
         mvc.perform(post(PREVIEW_URL)
@@ -262,14 +254,14 @@ public class ItineraryPreviewHttpIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("UNAVAILABLE"))
             .andExpect(jsonPath("$.fingerprint").isEmpty())
-            .andExpect(jsonPath("$.notices[0]").value("Dịch vụ AI hiện không khả dụng (bị tắt)."));
+            .andExpect(jsonPath("$.planSource").isEmpty())
+            .andExpect(jsonPath("$.notices[0]").value("Dịch vụ định tuyến OSRM hiện không khả dụng."));
     }
 
     @Test
-    void postPreview_ReturnsTooManyRequestsWhenQwenBusy() throws Exception {
-        when(sequencePlanner.planSequence(any(), any(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(429, "Dịch vụ AI đang bận"));
-
+    void postPreview_ReturnsTooManyRequestsWhenOsrmIsBusy() throws Exception {
+        when(osrmRoutingClient.route(anyList(), any(AiRequestDeadline.class))).thenThrow(
+            new com.carrental.exception.DomainException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "Định tuyến đang bận"));
         String tripDate = LocalDate.now().plusDays(2).toString();
 
         mvc.perform(post(PREVIEW_URL)

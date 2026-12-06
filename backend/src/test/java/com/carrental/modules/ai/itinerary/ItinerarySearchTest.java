@@ -4,13 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.carrental.exception.DomainException;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewRequest;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse.Status;
 import com.carrental.modules.ai.itinerary.service.ItineraryPreviewService;
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.carrental.modules.location.service.LocationService;
 import com.carrental.modules.location.service.LocationService.PublicView;
@@ -27,7 +25,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * G6.3: when Qwen's order does not fit, the backend examines the finite candidate set. Results are judged
+ * G3 (RT-ITIN-P2-SEARCH): the backend alone chooses the order by examining every 2..4 stop order of the finite
+ * candidate set (no language model). Results are judged
  * against the independent ItineraryOracle (G6.1) on the synthetic scenario facts, plus targeted cases for
  * tie-breaking, directional leg memo and provider failures. Providers are test doubles answering from facts.
  */
@@ -78,11 +77,11 @@ class ItinerarySearchTest {
         long pairCalls(String from, String to) { return calls.stream().filter(c -> c.equals(List.of(from, to))).count(); }
     }
 
-    static ItineraryPreviewService service(Facts facts, LocationService locations, QwenItinerarySequencePlanner planner) {
+    static ItineraryPreviewService service(Facts facts, LocationService locations) {
         var routing = mock(OsrmRoutingClient.class);
         when(routing.route(anyList(), any(AiRequestDeadline.class))).thenAnswer(a -> facts.route(a.getArgument(0)));
         when(locations.activeCatalog(USER)).thenAnswer(a -> List.copyOf(facts.views.values()));
-        return new ItineraryPreviewService(locations, routing, planner, CLOCK);
+        return new ItineraryPreviewService(locations, routing, CLOCK);
     }
 
     static Facts fromScenario(JsonNode scenario) throws Exception {
@@ -101,13 +100,6 @@ class ItinerarySearchTest {
         return facts;
     }
 
-    static QwenItinerarySequencePlanner proposing(List<String> order) {
-        var planner = mock(QwenItinerarySequencePlanner.class);
-        when(planner.planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenReturn(new QwenItinerarySequencePlanner.SequenceResult(order, "QWEN_OPTIMIZED"));
-        return planner;
-    }
-
     static List<String> strings(JsonNode a) { var out = new ArrayList<String>(); a.forEach(n -> out.add(n.asText())); return out; }
 
     /** Independent ranking over oracle-feasible orders: preferred count desc, size desc, travel+wait asc, IDs asc. */
@@ -123,15 +115,14 @@ class ItinerarySearchTest {
     }
 
     @Test void everyScenarioMatchesTheOracleAndTieBreakRule() throws Exception {
-        int checked = 0, searched = 0;
+        int checked = 0, validated = 0;
         for (JsonNode c : cases) {
             String category = c.path("category").asText();
             if (!Set.of("FEASIBLE", "INFEASIBLE", "NEEDS_DATA").contains(category)) continue;
             JsonNode scenario = scenarios.path(c.path("fixtureRef").asText());
             JsonNode input = c.path("input");
             var facts = fromScenario(scenario);
-            var proposed = strings(scenario.path("proposedOrder"));
-            var service = service(facts, mock(LocationService.class), proposing(proposed));
+            var service = service(facts, mock(LocationService.class));
             String preferred = input.path("preferredCategoryId").isNull() ? null : input.path("preferredCategoryId").asText();
             var response = service.preview(USER, new ItineraryPreviewRequest(LocalDate.parse(input.path("tripDate").asText()),
                 input.path("startTime").asText(), input.path("endTime").asText(), input.path("startLocationId").asText(), preferred));
@@ -142,9 +133,8 @@ class ItinerarySearchTest {
                 var order = response.orderedLocationIds();
                 var outcome = oracle.schedule(order);
                 assertTrue(outcome.feasible(), id + " backend order rejected by oracle: " + outcome.cause());
-                boolean qwenFits = oracle.schedule(proposed).feasible();
-                assertEquals(qwenFits ? proposed : bestByRule(oracle, scenario, preferred), order, id);
-                if (!qwenFits) searched++;
+                assertEquals(bestByRule(oracle, scenario, preferred), order, id + " best order by the ranking rule");
+                validated++;
                 for (int i = 0; i < order.size(); i++) {
                     var expected = outcome.items().get(i);
                     var actual = response.items().get(i);
@@ -159,11 +149,8 @@ class ItinerarySearchTest {
                 assertTrue(response.notices().stream().anyMatch(n -> n.contains("Đã xét toàn bộ")), id + " exhaustive notice");
                 assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH, response.planSource(), id + " infeasible only after the search");
             }
-            if (response.status() == Status.VALIDATED) {
-                boolean qwenFits = oracle.schedule(proposed).feasible();
-                assertEquals(qwenFits ? ItineraryPreviewResponse.PLAN_SOURCE_QWEN : ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH,
-                    response.planSource(), id);
-            }
+            if (response.status() == Status.VALIDATED)
+                assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH, response.planSource(), id);
             if (response.status() == Status.NEEDS_DATA) assertNull(response.planSource(), id);
             if (response.candidateSet() != null) {
                 assertEquals(new TreeSet<>(strings(scenario.path("proof").path("candidateIds"))),
@@ -174,13 +161,13 @@ class ItinerarySearchTest {
             checked++;
         }
         assertEquals(20, checked);
-        assertTrue(searched >= 1, "iti-09 must exercise the backend search");
+        assertTrue(validated >= 1, "at least one scenario produces a plan");
     }
 
-    @Test void iti09ReturnsAcAfterQwenProposesAb() throws Exception {
+    @Test void iti09ReturnsAcBecauseAbDoesNotFit() throws Exception {
         JsonNode c = cases.stream().filter(x -> "iti-09".equals(x.path("caseId").asText())).findFirst().orElseThrow();
         var facts = fromScenario(scenarios.path("iti-09"));
-        var response = service(facts, mock(LocationService.class), proposing(List.of("a", "b")))
+        var response = service(facts, mock(LocationService.class))
             .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "09:20", "a", null));
         assertEquals(Status.VALIDATED, response.status(), response.notices().toString());
         assertEquals(List.of("a", "c"), response.orderedLocationIds());
@@ -202,10 +189,10 @@ class ItinerarySearchTest {
             new PublicView("shut", "x", "x", "Đóng", new BigDecimal("16.1098"), new BigDecimal("108.2098"), closed)));
         for (int i = 0; i < 8; i++) views.add(open("p" + i, "x", 10 + i));
         var facts = complete(views, 600);
-        var qwen = run(facts, List.of("s", "a"), "12:00", null);
-        assertEquals(Status.VALIDATED, qwen.status());
-        assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_QWEN, qwen.planSource());
-        var set = qwen.candidateSet();
+        var plan = run(facts, "12:00", null);
+        assertEquals(Status.VALIDATED, plan.status());
+        assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH, plan.planSource());
+        var set = plan.candidateSet();
         assertEquals(10, set.eligibleCount());
         assertEquals(List.of("s", "a", "p0", "p1", "p2", "p3", "p4", "p5"), set.candidateIds());
         assertEquals(List.of("p6", "p7"), set.truncatedLocationIds());
@@ -215,19 +202,17 @@ class ItinerarySearchTest {
         var lonely = new Facts();
         lonely.add(open("s", "x", 1));
         lonely.add(new PublicView("nometa", "x", "x", "Thiếu", new BigDecimal("16.1099"), new BigDecimal("108.2099"), null));
-        var needs = run(lonely, List.of("s", "nometa"), "12:00", null);
+        var needs = run(lonely, "12:00", null);
         assertEquals(Status.NEEDS_DATA, needs.status());
         assertNull(needs.planSource());
         assertEquals(1, needs.candidateSet().eligibleCount());
         assertEquals("MISSING_METADATA", needs.candidateSet().excluded().get(0).reason());
 
-        var qwenDown = mock(QwenItinerarySequencePlanner.class);
-        when(qwenDown.planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(503, "Qwen tắt"));
-        var down = service(facts, mock(LocationService.class), qwenDown)
-            .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "12:00", "s", null));
+        facts.calls.clear();
+        facts.unavailableAfterCalls = 0; // OSRM down from the first leg
+        var down = run(facts, "12:00", null);
         assertEquals(Status.UNAVAILABLE, down.status());
-        assertNull(down.planSource(), "no plan source when the planner did not answer");
+        assertNull(down.planSource(), "no plan source when routing did not answer");
         assertNotNull(down.candidateSet());
     }
 
@@ -245,8 +230,8 @@ class ItinerarySearchTest {
         return facts;
     }
 
-    static ItineraryPreviewResponse run(Facts facts, List<String> proposed, String end, String preferred) {
-        return service(facts, mock(LocationService.class), proposing(proposed))
+    static ItineraryPreviewResponse run(Facts facts, String end, String preferred) {
+        return service(facts, mock(LocationService.class))
             .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", end, "s", preferred));
     }
 
@@ -254,14 +239,14 @@ class ItinerarySearchTest {
         // 30-min visits, 10-min legs: 08:00-10:00 fits three stops, not four.
         var views = List.of(open("s", "x", 1), open("a", "x", 2), open("b", "y", 3), open("c", "y", 4), open("z", "x", 5));
         var facts = complete(views, 600);
-        facts.legs.remove("s->z"); // Qwen's proposal s->z has no route, forcing the search
-        assertEquals(List.of("s", "a", "b"), run(facts, List.of("s", "z"), "10:00", null).orderedLocationIds(), "size first, then IDs");
-        assertEquals(List.of("s", "b", "c"), run(facts, List.of("s", "z"), "10:00", "y").orderedLocationIds(), "two preferred stops beat ID order");
+        facts.legs.remove("s->z"); // a missing leg only removes the orders that use it
+        assertEquals(List.of("s", "a", "b"), run(facts, "10:00", null).orderedLocationIds(), "size first, then IDs");
+        assertEquals(List.of("s", "b", "c"), run(facts, "10:00", "y").orderedLocationIds(), "two preferred stops beat ID order");
 
         facts.leg("a", "b", 1000, 1200); // a->b now 20 minutes: same size, more travel than a->c
-        assertEquals(List.of("s", "a", "c"), run(facts, List.of("s", "z"), "10:00", null).orderedLocationIds(), "travel+wait before IDs");
+        assertEquals(List.of("s", "a", "c"), run(facts, "10:00", null).orderedLocationIds(), "travel+wait before IDs");
 
-        var two = run(facts, List.of("s", "z"), "09:20", "y");
+        var two = run(facts, "09:20", "y");
         assertEquals(List.of("s", "b"), two.orderedLocationIds(), "only two stops fit; preferred y, then ID");
     }
 
@@ -271,22 +256,22 @@ class ItinerarySearchTest {
         for (int i = 0; i < 7; i++) views.add(open("p" + i, "x", i + 2));
         var facts = complete(views, 60);
         facts.legs.remove("p0->p6");
-        var proposed = List.of("s", "p0", "p6"); // leg p0->p6 has no route: Qwen's order fails, search begins
-        var response = run(facts, proposed, "23:00", null);
+        var response = run(facts, "23:00", null); // leg p0->p6 has no route
+
         assertEquals(Status.VALIDATED, response.status());
         assertEquals(List.of("s", "p0", "p1", "p2"), response.orderedLocationIds());
         assertTrue(facts.calls.stream().allMatch(c -> c.size() == 2), "every leg is a 2-point route (G6.4b-F1)");
         var pairs = facts.calls;
-        assertEquals(pairs.size(), new HashSet<>(pairs).size(), "each directed pair requested once per preview, Qwen order included");
+        assertEquals(pairs.size(), new HashSet<>(pairs).size(), "each directed pair requested once per preview");
         assertTrue(pairs.size() <= 7 * 8, "at most 56 directed pairs for 8 candidates");
-        assertEquals(1, facts.pairCalls("p0", "p6"), "the failed Qwen leg is cached, not re-requested by the search");
+        assertEquals(1, facts.pairCalls("p0", "p6"), "a failed leg is cached, not re-requested");
         assertEquals(1, facts.pairCalls("s", "p0"));
         assertEquals(0, facts.pairCalls("p1", "s"), "no leg back to the start is ever needed");
     }
 
     /**
      * G6-R1: a start location closed on the trip date stops before candidate selection. NO_FEASIBLE_PLAN without
-     * plan context and without calling the planner or OSRM: it is not an exhaustive search result.
+     * plan context and without calling OSRM: it is not an exhaustive search result.
      */
     @Test void closedStartStopsEarlyWithoutPlanContextOrProviderCalls() {
         var weekly = new EnumMap<DayOfWeek, VisitMetadata.Hours>(DayOfWeek.class);
@@ -299,8 +284,7 @@ class ItinerarySearchTest {
         facts.add(open("b", "x", 3));
         facts.leg("s", "a", 1000, 600);
         facts.leg("s", "b", 1000, 600);
-        var planner = mock(QwenItinerarySequencePlanner.class);
-        var response = service(facts, mock(LocationService.class), planner)
+        var response = service(facts, mock(LocationService.class))
             .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "17:00", "s", null));
         assertEquals(Status.NO_FEASIBLE_PLAN, response.status());
         assertNull(response.planSource(), "no plan was attempted");
@@ -309,7 +293,6 @@ class ItinerarySearchTest {
         assertEquals(List.of("Địa điểm bắt đầu 'Điểm đầu đóng cửa' đóng cửa vào ngày 2027-02-10."), response.notices(),
             "RT-ITIN-P1A: a recorded closed day is stated as closed, not 'closed or unknown'");
         assertTrue(response.notices().stream().noneMatch(n -> n.contains("Đã xét toàn bộ")), "no exhaustive-search notice");
-        verifyNoInteractions(planner);
         assertTrue(facts.calls.isEmpty(), "no OSRM call");
     }
 
@@ -326,15 +309,13 @@ class ItinerarySearchTest {
         facts.add(new PublicView("s", "x", "x", "Điểm đầu chưa rõ giờ", new BigDecimal("16.1001"), new BigDecimal("108.2001"), weeklyAll(VisitMetadata.State.UNKNOWN)));
         facts.add(open("a", "x", 2));
         facts.add(open("b", "x", 3));
-        var planner = mock(QwenItinerarySequencePlanner.class);
-        var response = service(facts, mock(LocationService.class), planner)
+        var response = service(facts, mock(LocationService.class))
             .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "17:00", "s", null));
         assertEquals(Status.NEEDS_DATA, response.status());
         assertEquals(List.of("Địa điểm bắt đầu 'Điểm đầu chưa rõ giờ' chưa có giờ mở cửa được kiểm chứng cho ngày 2027-02-10; chưa thể kết luận địa điểm đóng cửa."),
             response.notices());
         assertNull(response.fingerprint());
         assertNull(response.planSource());
-        verifyNoInteractions(planner);
         assertTrue(facts.calls.isEmpty(), "no OSRM call");
     }
 
@@ -345,12 +326,10 @@ class ItinerarySearchTest {
         facts.add(new PublicView("u1", "x", "x", "Chưa rõ 1", new BigDecimal("16.1002"), new BigDecimal("108.2002"), weeklyAll(VisitMetadata.State.UNKNOWN)));
         facts.add(new PublicView("u2", "x", "x", "Thiếu dữ liệu", new BigDecimal("16.1003"), new BigDecimal("108.2003"), null));
         facts.add(new PublicView("c1", "x", "x", "Đóng", new BigDecimal("16.1004"), new BigDecimal("108.2004"), weeklyAll(VisitMetadata.State.CLOSED)));
-        var planner = mock(QwenItinerarySequencePlanner.class);
-        var response = service(facts, mock(LocationService.class), planner)
+        var response = service(facts, mock(LocationService.class))
             .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "17:00", "s", null));
         assertEquals(Status.NEEDS_DATA, response.status());
         assertEquals("Ngày 2027-02-10: 2 địa điểm khác chưa có giờ mở cửa được kiểm chứng, 1 địa điểm đóng cửa.", response.notices().get(1));
-        verifyNoInteractions(planner);
     }
 
     /** G6.4b-F1 regression: displayed legs equal the pair legs used to choose, never a multi-waypoint variant. */
@@ -360,10 +339,9 @@ class ItinerarySearchTest {
         facts.legs.remove("s->z");
         facts.multiPointExtraMeters = 360;
         facts.multiPointExtraSeconds = 180; // through-waypoint variant: +3 minutes per leg
-        for (var proposed : List.of(List.of("s", "a", "b"), List.of("s", "z"))) { // Qwen order kept / backend search
-            facts.calls.clear();
-            var response = run(facts, proposed, "10:00", null);
-            assertEquals(Status.VALIDATED, response.status(), proposed.toString());
+        {
+            var response = run(facts, "10:00", null);
+            assertEquals(Status.VALIDATED, response.status());
             var order = response.orderedLocationIds();
             assertEquals(List.of("s", "a", "b"), order, "08:00-10:00 fits three stops with 10-minute pair legs only");
             for (int i = 0; i + 1 < order.size(); i++) {
@@ -378,35 +356,32 @@ class ItinerarySearchTest {
     @Test void exhaustedSetReportsNoFeasiblePlanWithTheExaminedCount() {
         var views = List.of(open("s", "x", 1), open("a", "x", 2), open("b", "x", 3));
         var facts = complete(views, 3600); // every leg 60 min: nothing fits 08:00-09:00 after a 30-min visit
-        var response = run(facts, List.of("s", "a"), "09:00", null);
+        var response = run(facts, "09:00", null);
         assertEquals(Status.NO_FEASIBLE_PLAN, response.status());
-        assertTrue(response.notices().stream().anyMatch(n -> n.contains("Đã xét toàn bộ 2 thứ tự")), response.notices().toString());
-        assertEquals(List.of("s", "a"), response.orderedLocationIds(), "Qwen's order kept for explanation");
+        assertEquals(2, response.notices().size(), response.notices().toString());
+        assertTrue(response.notices().get(0).contains("vượt quá giờ kết thúc"), "first examined order explains why");
+        assertEquals("Đã xét toàn bộ 2 thứ tự 2–4 điểm trong 3 địa điểm ứng viên; không có thứ tự khả thi.", response.notices().get(1));
+        assertEquals(ItineraryPreviewResponse.PLAN_SOURCE_BACKEND_SEARCH, response.planSource());
+        assertEquals(List.of("s", "a"), response.orderedLocationIds(), "the first examined order (ID order) is shown with its reason");
+        assertNull(response.fingerprint());
     }
 
-    @Test void providerFailuresStayUnavailableAndAreNotSearchedAround() {
+    @Test void routingFailureMidSearchIsUnavailableNeverInfeasible() {
         var views = List.of(open("s", "x", 1), open("a", "x", 2), open("b", "x", 3));
         var facts = complete(views, 600);
-        var qwenDown = mock(QwenItinerarySequencePlanner.class);
-        when(qwenDown.planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(503, "Qwen tắt"));
-        var down = service(facts, mock(LocationService.class), qwenDown)
-            .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "12:00", "s", null));
-        assertEquals(Status.UNAVAILABLE, down.status());
-        assertTrue(facts.calls.isEmpty(), "no backend search when the planner is unavailable");
-
-        var busy = mock(QwenItinerarySequencePlanner.class);
-        when(busy.planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class)))
-            .thenThrow(new QwenItinerarySequencePlanner.QwenPlanningException(429, "bận"));
-        var ex = assertThrows(DomainException.class, () -> service(facts, mock(LocationService.class), busy)
-            .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "12:00", "s", null)));
-        assertEquals(429, ex.status.value());
-
         facts.legs.remove("s->a");
-        facts.calls.clear();
-        facts.unavailableAfterCalls = 1; // Qwen's s->a gets NO_ROUTE; the next leg the search needs is UNAVAILABLE
-        var midSearch = run(facts, List.of("s", "a", "b"), "12:00", null);
+        facts.unavailableAfterCalls = 1; // s->a gets NO_ROUTE; the next leg the search needs is UNAVAILABLE
+        var midSearch = run(facts, "12:00", null);
         assertEquals(Status.UNAVAILABLE, midSearch.status(), "an unavailable leg is never read as infeasible");
-        assertTrue(facts.calls.size() >= 2, "the search started before OSRM failed");
+        assertNull(midSearch.planSource());
+        assertNull(midSearch.fingerprint());
+        assertEquals(2, facts.calls.size(), "the search stops at the first unavailable leg");
+    }
+
+    @Test void searchNeedsNoLanguageModel() {
+        assertEquals(1, ItineraryPreviewService.class.getConstructors().length);
+        var parameters = List.of(ItineraryPreviewService.class.getConstructors()[0].getParameterTypes());
+        assertEquals(List.of(LocationService.class, OsrmRoutingClient.class, Clock.class), parameters,
+            "the order is computed from the catalog, OSRM and the clock only");
     }
 }

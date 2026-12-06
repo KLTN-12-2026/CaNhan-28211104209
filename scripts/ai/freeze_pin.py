@@ -29,7 +29,8 @@ AI = 'backend/src/main/java/com/carrental/modules/ai'
 GROUPS = {
     'source': ['backend/src/main', 'backend/pom.xml', 'frontend/src', 'frontend/package.json', 'frontend/package-lock.json'],
     'prompts': [AI + '/chat/ChatPromptBuilder.java', AI + '/chat/QwenChatModel.java',
-                AI + '/parser/QwenCriteriaParser.java', AI + '/itinerary/service/QwenItinerarySequencePlanner.java'],
+                AI + '/parser/QwenCriteriaParser.java', AI + '/parser/CriteriaExtractionContract.java'],
+    # G2 moved the criteria prompts into CriteriaExtractionContract; G3 removed the Qwen itinerary planner.
     'config': ['backend/src/main/resources/application.yml'],
     'catalog': ['backend/src/main/resources/ai/kdrive-knowledge.json', 'scripts/ai/locations-pilot.json',
                 'backend/src/main/java/com/carrental/config/DemoSeed.java'],

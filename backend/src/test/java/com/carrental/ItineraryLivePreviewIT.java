@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.itinerary.ItineraryOracle;
-import com.carrental.modules.ai.itinerary.service.QwenItinerarySequencePlanner;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,7 +38,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=itinerary-live-preview-secret-at-least-32-bytes",
     "app.seed-enabled=true", "app.seed-password=ItineraryLiveOnly123!",
-    "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}", "app.ai-criteria-provider=qwen",
+    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
     "app.ai-routing-enabled=true",
     "spring.jpa.properties.hibernate.jdbc.time_zone=UTC",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
@@ -77,7 +76,6 @@ public class ItineraryLivePreviewIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired Clock clock;
     @MockitoSpyBean OsrmRoutingClient osrm;
-    @MockitoSpyBean QwenItinerarySequencePlanner planner;
 
     final HttpClient direct = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build();
     final Map<String, JsonNode> metadataById = new LinkedHashMap<>();
@@ -139,7 +137,7 @@ public class ItineraryLivePreviewIT {
     }
 
     @BeforeEach
-    void resetSpies() { clearInvocations(osrm, planner); }
+    void resetSpies() { clearInvocations(osrm); }
 
     JsonNode preview(String start, String end) {
         var body = new LinkedHashMap<String, Object>();
@@ -200,39 +198,15 @@ public class ItineraryLivePreviewIT {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "KDRIVE_ROUTING_MODE", matches = "online")
-    void onlineRealQwenAndOsrm_PreviewMatchesDirectOsrmLegs() throws Exception {
-        assertEquals("true", System.getenv("KDRIVE_AI_LIVE_ITINERARY"), "Explicit live Qwen opt-in required");
-        var before = records();
-        long started = System.nanoTime();
-        JsonNode response = preview("08:00", "17:00");
-        long elapsed = (System.nanoTime() - started) / 1_000_000;
-        report("qwen-live", response, elapsed, mockingDetails(osrm).getInvocations().size());
-        assertEquals("VALIDATED", response.path("status").asText(), response.toString());
-        assertTrue(Set.of("QWEN", "BACKEND_SEARCH").contains(response.path("planSource").asText()));
-        verify(planner, atLeastOnce()).planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class));
-        var candidates = new HashSet<String>();
-        response.path("candidateSet").path("candidateIds").forEach(n -> candidates.add(n.asText()));
-        assertEquals(coordinatesById.keySet(), candidates, "all eight synthetic-fact pilot points are candidates");
-        response.path("orderedLocationIds").forEach(n -> assertTrue(candidates.contains(n.asText())));
-        assertEquals(startId, response.path("orderedLocationIds").get(0).asText());
-        assertLegsMatchDirectOsrm(response);
-        assertTrue(elapsed < 65_000, "within the frontend 65s timeout");
-        assertEquals(before, records(), "preview must not write");
-    }
-
-    @Test
-    @EnabledIfEnvironmentVariable(named = "KDRIVE_ROUTING_MODE", matches = "online")
-    void onlineForcedSearch_MatchesOracleOnRealGraphWithinBudget() throws Exception {
-        // The late location only opens 19:00-21:00, so this planner answer cannot fit 08:00-17:00 (no Qwen call).
-        doReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(startId, lateId), "TEST_FORCED_INFEASIBLE"))
-            .when(planner).planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class));
+    void onlineBackendSearch_MatchesOracleOnRealGraphWithinBudget() throws Exception {
+        // G3: no language model; the backend examines every 2..4 stop order on the real OSRM graph.
         var before = records();
         long started = System.nanoTime();
         JsonNode response = preview("08:00", "17:00");
         long elapsed = (System.nanoTime() - started) / 1_000_000;
         var invocations = mockingDetails(osrm).getInvocations().stream()
             .filter(i -> i.getMethod().getName().equals("route")).toList();
-        report("forced-search", response, elapsed, invocations.size());
+        report("backend-search", response, elapsed, invocations.size());
         assertEquals("VALIDATED", response.path("status").asText(), response.toString());
         assertEquals("BACKEND_SEARCH", response.path("planSource").asText());
 
@@ -277,9 +251,6 @@ public class ItineraryLivePreviewIT {
     @Test
     @EnabledIfEnvironmentVariable(named = "KDRIVE_ROUTING_MODE", matches = "offline")
     void offlineOsrmStopped_PreviewIsUnavailableNotInfeasible() {
-        String second = coordinatesById.keySet().stream().skip(1).findFirst().orElseThrow();
-        doReturn(new QwenItinerarySequencePlanner.SequenceResult(List.of(startId, second), "TEST_FIXED_ORDER"))
-            .when(planner).planSequence(anyString(), anyList(), anyInt(), any(AiRequestDeadline.class));
         var before = records();
         long started = System.nanoTime();
         JsonNode response = preview("08:00", "17:00");

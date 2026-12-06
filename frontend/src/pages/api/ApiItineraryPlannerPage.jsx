@@ -556,7 +556,7 @@ export default function ApiItineraryPlannerPage() {
   return (
     <Page
       title="Lập kế hoạch hành trình 1 ngày"
-      description="Gợi ý chuỗi thứ tự điểm đến bằng AI và ước tính thời gian từng chặng bằng OSRM."
+      description="Hệ thống tính thứ tự điểm đến phù hợp nhất và ước tính thời gian từng chặng bằng OSRM."
     >
       {user?.role === "USER" && !pendingEmailVerification ? (
         <Tabs

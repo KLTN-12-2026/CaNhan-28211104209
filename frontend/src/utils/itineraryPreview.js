@@ -11,7 +11,7 @@ const STATUS_HEADINGS = {
 const STATUS_EXPLANATIONS = {
   NO_FEASIBLE_PLAN: 'Đã xét mọi thứ tự 2–4 điểm trong tập ứng viên; không thứ tự nào vừa giờ mở cửa, thời lượng và tuyến đường trong khung giờ đã chọn.',
   NEEDS_DATA: 'Chưa đủ địa điểm có giờ mở cửa và thời lượng được kiểm chứng để lập hành trình. Đây không phải kết luận rằng không có lịch trình.',
-  UNAVAILABLE: 'Trợ lý hoặc dịch vụ định tuyến chưa phản hồi kịp, nên hệ thống chưa thể kết luận. Bạn có thể thử lại sau.',
+  UNAVAILABLE: 'Dịch vụ định tuyến chưa phản hồi kịp, nên hệ thống chưa thể kết luận. Bạn có thể thử lại sau.',
 };
 
 const EXCLUSION_LABELS = {
@@ -42,9 +42,9 @@ export function previewExplanation(result) {
 }
 
 export function planSourceLabel(planSource) {
-  if (planSource === 'QWEN') return 'Thứ tự do trợ lý AI (Qwen) đề xuất và đã được hệ thống kiểm tra.';
+  // G3: the backend computes every order itself; no language model proposes it.
   if (planSource === 'BACKEND_SEARCH') {
-    return 'Thứ tự trợ lý AI đề xuất không vừa khung giờ; hệ thống đã tự xét các thứ tự khác trong tập ứng viên.';
+    return 'Thứ tự do hệ thống tính: đã xét mọi thứ tự 2–4 điểm trong tập ứng viên và chọn thứ tự vừa khung giờ, ưu tiên nhiều điểm và ít thời gian di chuyển.';
   }
   return null;
 }
