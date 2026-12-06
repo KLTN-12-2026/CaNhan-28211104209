@@ -8,28 +8,31 @@
       "name": "Bảo tàng Điêu khắc Chăm Đà Nẵng",
       "latitude": 16.0602,
       "longitude": 108.22317,
-      "status": "INACTIVE",
+      "status": "ACTIVE",
       "provenance": {
-        "address": "02 đường 2/9, quận Hải Châu, Đà Nẵng",
-        "addressSource": "https://danangfantasticity.com/diem-den/bao-tang-dieu-khac-cham.html",
-        "coordinatesSource": "https://mapcarta.com/W302872188 (OSM way302872188; ODbL)",
-        "durationBasis": "Admin estimate based on the city tourism portal's suggested visit time of 01h00; not a guaranteed visit length.",
-        "verificationNote": "The city tourism page supports the address and suggests a 01h00 visit time. It reports opening hours 07:00–17:00 without weekday scope, so weekly hours remain UNKNOWN; the visit time is only an admin estimate."
+        "address": "Số 02, đường 2 Tháng 9, Hải Châu, Đà Nẵng",
+        "addressSource": "https://chammuseum.vn/ho-tro-lien-he/",
+        "coordinatesSource": "OSM way 302872188 (ODbL), read back via https://api.openstreetmap.org/api/0.6/way/302872188 on 2026-12-04; addr:street is Đường Bạch Đằng. Coordinates identify the building, accepted by the project owner.",
+        "durationBasis": "Admin estimate based on the city tourism portal's suggested visit time of 01h00; not a guaranteed visit length. Admin estimate accepted by the project owner on 2026-12-04; the 01h00 source has not been reverified.",
+        "verificationNote": "The official museum contact page https://chammuseum.vn/ho-tro-lien-he/ states Số 02, đường 2 Tháng 9, Hải Châu, Đà Nẵng and 07:00 - 17:00 daily, verified on 2026-12-04. The city tourism portal states 07:30–17:00; the official museum page takes priority. OSM way 302872188 identifies the building with addr:street Đường Bạch Đằng; the project owner accepted these coordinates. The 60-minute visit duration remains an Admin estimate accepted on 2026-12-04; its 01h00 source has not been reverified."
       },
       "metadata": {
         "timezone": "Asia/Ho_Chi_Minh",
         "weekly": {
-          "MONDAY": { "state": "UNKNOWN", "intervals": [] },
-          "TUESDAY": { "state": "UNKNOWN", "intervals": [] },
-          "WEDNESDAY": { "state": "UNKNOWN", "intervals": [] },
-          "THURSDAY": { "state": "UNKNOWN", "intervals": [] },
-          "FRIDAY": { "state": "UNKNOWN", "intervals": [] },
-          "SATURDAY": { "state": "UNKNOWN", "intervals": [] },
-          "SUNDAY": { "state": "UNKNOWN", "intervals": [] }
+          "MONDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] },
+          "TUESDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] },
+          "WEDNESDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] },
+          "THURSDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] },
+          "FRIDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] },
+          "SATURDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] },
+          "SUNDAY": { "state": "INTERVALS", "intervals": [{ "start": "07:00", "end": "17:00", "nextDay": false }] }
         },
         "exceptions": {},
         "durationMinutes": 60,
-        "hoursEvidence": null,
+        "hoursEvidence": {
+          "url": "https://chammuseum.vn/ho-tro-lien-he/",
+          "verifiedAt": "2026-12-04T11:00:00Z"
+        },
         "durationEvidence": {
           "url": "https://danangfantasticity.com/diem-den/bao-tang-dieu-khac-cham.html",
           "verifiedAt": "2026-11-02T13:21:13Z"
@@ -452,5 +455,5 @@
       }
     }
   ],
-  "catalogNote": "DRAFT, certified=false. Two facilities have verified daily hours, but only the Fine Arts Museum remains ACTIVE; the Da Nang Museum candidate is INACTIVE because its official 31 Trần Phú address conflicts with the mapped 42 Trần Phú candidate. The Cham page reports 07:00–17:00 without weekday scope, so weekly hours remain UNKNOWN; its suggested 01h00 visit time is only an admin estimate. The Ngũ Hành Sơn brochure lists 07:00–17:00 without weekdays. Four legacy entries retain UNKNOWN addresses and unverified candidate coordinates. Seven locations are INACTIVE. No vehicle-specific amenity evidence was located in the reviewed repository sources. No main DB apply; road snapping and holiday exceptions are not verified."
+  "catalogNote": "DRAFT, certified=false. Three facilities have verified daily hours; the Fine Arts Museum and Cham Museum are ACTIVE; the Da Nang Museum candidate is INACTIVE because its official 31 Trần Phú address conflicts with the mapped 42 Trần Phú candidate. The official Cham Museum page states 07:00–17:00 daily, taking priority over the city tourism portal's 07:30–17:00. The project owner accepted the building coordinates and 60-minute Admin estimate on 2026-12-04; the 01h00 source has not been reverified. The Ngũ Hành Sơn brochure lists 07:00–17:00 without weekdays. Four legacy entries retain UNKNOWN addresses and unverified candidate coordinates. Six locations are INACTIVE. No vehicle-specific amenity evidence was located in the reviewed repository sources. No main DB apply; road snapping and holiday exceptions are not verified."
 }

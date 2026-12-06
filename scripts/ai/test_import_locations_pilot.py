@@ -435,5 +435,53 @@ class ImportLocationsPilotTest(unittest.TestCase):
                 self.assertEqual(validate_dataset(data), [])
 
 
+    def test_18_real_catalog_has_two_approved_active_museums(self):
+        data = json.loads((Path(__file__).parent / "locations-pilot.json").read_text(encoding="utf-8"))
+        self.assertEqual(validate_dataset(data), [])
+        active_names = [loc["name"] for loc in data["locations"] if loc["status"] == "ACTIVE"]
+        self.assertCountEqual(active_names, [
+            "Bảo tàng Mỹ thuật Đà Nẵng",
+            "Bảo tàng Điêu khắc Chăm Đà Nẵng",
+        ])
+        inactive = [loc for loc in data["locations"] if loc["name"] not in active_names]
+        self.assertEqual(len(inactive), 6)
+        self.assertTrue(all(loc["status"] == "INACTIVE" for loc in inactive))
+        cham = next(loc for loc in data["locations"] if loc["name"] == "Bảo tàng Điêu khắc Chăm Đà Nẵng")
+        metadata = cham["metadata"]
+        days = {"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+        self.assertEqual(set(metadata["weekly"]), days)
+        for day in days:
+            with self.subTest(day=day):
+                self.assertEqual(metadata["weekly"][day], {
+                    "state": "INTERVALS",
+                    "intervals": [{"start": "07:00", "end": "17:00", "nextDay": False}],
+                })
+        self.assertEqual(metadata["hoursEvidence"], {
+            "url": "https://chammuseum.vn/ho-tro-lien-he/",
+            "verifiedAt": "2026-12-04T11:00:00Z",
+        })
+        self.assertEqual(metadata["durationMinutes"], 60)
+        self.assertEqual(cham["provenance"]["address"], "Số 02, đường 2 Tháng 9, Hải Châu, Đà Nẵng")
+
+    def test_19_known_day_without_hours_evidence_is_rejected(self):
+        data = json.loads((Path(__file__).parent / "locations-pilot.json").read_text(encoding="utf-8"))
+        index = next(i for i, loc in enumerate(data["locations"])
+                     if loc["name"] == "Bảo tàng Điêu khắc Chăm Đà Nẵng")
+        metadata = data["locations"][index]["metadata"]
+        metadata["weekly"] = {
+            day: {"state": "UNKNOWN", "intervals": []} for day in metadata["weekly"]
+        }
+        metadata["weekly"]["MONDAY"] = {
+            "state": "INTERVALS",
+            "intervals": [{"start": "07:00", "end": "17:00", "nextDay": False}],
+        }
+        self.assertEqual(validate_dataset(data), [])
+        metadata["hoursEvidence"] = None
+        self.assertEqual(validate_dataset(data), [
+            f"locations[{index}]: co gio da biet nhung thieu hoursEvidence.",
+        ])
+
+
+
 if __name__ == "__main__":
     unittest.main()
