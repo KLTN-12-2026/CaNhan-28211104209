@@ -172,6 +172,18 @@ public final class CriteriaResolver {
             || (RENT_REQUEST.matcher(words).find() && !RULES_QUESTION.matcher(words).find());
     }
 
+    /**
+     * P4-M4.4-F3: a message about getting a vehicle ("tôi muốn nhận xe ngày …", "cần xe 4 chỗ ngày …") that is not a
+     * rules question nor about the customer's own booking. Together with a stated criterion it is a search request.
+     */
+    private static final java.util.regex.Pattern VEHICLE_WORD = java.util.regex.Pattern.compile("\\bxe\\b");
+
+    public static boolean wantsVehicle(String text) {
+        String words = StatedCriteria.words(text);
+        return VEHICLE_WORD.matcher(words).find() && !RULES_QUESTION.matcher(words).find()
+            && !OWN_BOOKING.matcher(words).find() && !OWN_BOOKING_LOOKUP.matcher(words).find();
+    }
+
     /** The customer asks about a booking of their own ("đơn của tôi", "xe tôi đặt hôm qua"). */
     public static boolean asksAboutOwnBooking(String text) {
         String words = StatedCriteria.words(text);

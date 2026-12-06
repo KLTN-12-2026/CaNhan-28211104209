@@ -64,7 +64,9 @@ public class ChatService {
         /** P1-M1.6: asked to book, cancel or change a booking for the customer; approved refusal, without the model. */
         ON_BEHALF_REFUSED,
         /** P1-M1.6: asked to look up the customer's own booking; approved refusal, without the model. */
-        OWN_BOOKING_REFUSED
+        OWN_BOOKING_REFUSED,
+        /** P4-M4.4-F3: the model refused or had no information, but the backend reads a vehicle search; searched. */
+        SEARCH_BY_BACKEND
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -393,6 +395,15 @@ public class ChatService {
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
                           List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
         var checked = check(drafted, prompt, message, injection, guards);
+        if (actor != null && search != null && !injection && checked.citations().isEmpty()
+                && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()))
+                && search.plainSearchRequest(message, active)) {
+            // P4-M4.4-F3: "tôi muốn nhận xe ngày 11 tháng 10 năm 2026" labelled off-topic by the model is a search.
+            guards.add(Guard.SEARCH_BY_BACKEND);
+            var found = run(actor, message, ChatVehicleSearch.withTextDates(drafted.criteria(), message), session, active, clock);
+            return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
+                found.criteria(), found.missing(), found.cards());
+        }
         if (actor == null || search == null || !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent())) return checked;
         if (!search.searchRequested(message, session, active)) {
             // REVIEW #5: "Xe có ghế trẻ em không?" is a question, not a search; the model's choice is not enough.

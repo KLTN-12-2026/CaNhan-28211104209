@@ -87,6 +87,25 @@ public class ChatVehicleSearch {
             || (session != null && sanitize(session, ids(active)).active());
     }
 
+    /**
+     * P4-M4.4-F3: the backend itself reads a vehicle search in the message (an explicit request, or "xe" with a date,
+     * branch, party size or budget), whatever label the model gave it.
+     */
+    public boolean plainSearchRequest(String message, List<RentalBranchCatalog.Item> active) {
+        return CriteriaResolver.asksForVehicles(message)
+            || (CriteriaResolver.wantsVehicle(message) && resolver.statesCriterion(message, active));
+    }
+
+    /** P4-M4.4-F3: the model's criteria, with the full dates written in the message when the model gave none. */
+    public static QwenChatModel.Criteria withTextDates(QwenChatModel.Criteria drafted, String message) {
+        var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
+        if (c.pickupDate() != null || c.returnDate() != null) return c;
+        var dates = CriteriaResolver.fullDates(message);
+        if (dates.isEmpty() || dates.size() > 2) return c;
+        return new QwenChatModel.Criteria(dates.get(0), dates.size() == 2 ? dates.get(1) : null, c.pickupBranchName(),
+            c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
+    }
+
     /** "Xe tôi đặt hôm qua…": a question about the customer's own booking, which the assistant cannot read. */
     public boolean asksAboutOwnBooking(String message) { return CriteriaResolver.asksAboutOwnBooking(message); }
 
@@ -170,6 +189,10 @@ public class ChatVehicleSearch {
         // P4-M4.4: a pickup day before today (Vietnam) is refused at once, not after every other question is answered.
         LocalDate today = LocalDate.now(clock.withZone(RentalTerms.VIETNAM));
         String pastPickup = null;
+        // P4-M4.4-F3: the model may leave out a past day the customer wrote; the backend reads it from the text.
+        var written = CriteriaResolver.fullDates(message);
+        if (pickupDate == null && !written.isEmpty() && LocalDate.parse(written.get(0)).isBefore(today))
+            pastPickup = written.get(0);
         if (pickupDate != null && LocalDate.parse(pickupDate).isBefore(today)) {
             pastPickup = pickupDate;
             pickupDate = null;
