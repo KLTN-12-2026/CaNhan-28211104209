@@ -108,12 +108,14 @@ class ContractAcceptanceRaceTest {
         return t == null ? null : t.toInstant();
     }
 
-    /** True once another transaction waits on a row lock of this schema's bookings/vehicles/contracts (polled, at most 5 s). */
+    /** True once another transaction waits on a row lock of this schema's users/bookings/vehicles/contracts (polled, at most 5 s).
+     * Since the one-active-booking rule every transition locks the account first (Account -> Vehicle -> Booking),
+     * so the waiting request may be blocked on the users row. */
     boolean otherRequestBlocked() {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < end) {
             Long waits = jdbc.queryForObject("select count(*) from performance_schema.data_lock_waits w join performance_schema.data_locks l " +
-                "on w.requesting_engine_lock_id=l.engine_lock_id where l.object_schema=database() and l.object_name in ('bookings','vehicles','contracts')", Long.class);
+                "on w.requesting_engine_lock_id=l.engine_lock_id where l.object_schema=database() and l.object_name in ('users','bookings','vehicles','contracts')", Long.class);
             if (waits != null && waits > 0) return true;
             try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         }
