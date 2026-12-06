@@ -13,6 +13,7 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -54,6 +55,21 @@ public class LocationService {
     public List<PublicView> activeCatalog(Actor actor) {
         actor.require("USER");
         return locations.findAllWithCategoryOrderByNameAsc().stream()
+            .filter(location -> "ACTIVE".equals(location.status))
+            .map(location -> new PublicView(location.id, location.category.id, location.category.name,
+                location.name, location.latitude, location.longitude, metadata(location))).toList();
+    }
+
+    /**
+     * P2-M2.2 (G7.2): reads the given locations again under a shared row lock, inside the caller's write
+     * transaction, so an admin edit cannot land between this check and the caller's commit. Only ACTIVE rows
+     * are returned; a missing or inactive id is simply absent.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<PublicView> lockActiveForItinerary(Actor actor, List<String> ids) {
+        actor.require("USER");
+        List<String> sorted = ids.stream().distinct().sorted().toList();
+        return locations.lockSharedWithCategoryByIds(sorted).stream()
             .filter(location -> "ACTIVE".equals(location.status))
             .map(location -> new PublicView(location.id, location.category.id, location.category.name,
                 location.name, location.latitude, location.longitude, metadata(location))).toList();

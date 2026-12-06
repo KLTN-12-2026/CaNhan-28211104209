@@ -427,6 +427,29 @@ public class ItineraryPreviewService {
         );
     }
 
+    /**
+     * P2-M2.2 (G7.2): run inside the save's write transaction. Re-reads the stops under a shared lock and compares
+     * each one's revision (same facts as the fingerprint) with the facts the route was re-verified against; a stop
+     * that is gone, inactive or edited meanwhile is a 409, which rolls the whole save back.
+     */
+    public void confirmFactsUnchanged(Actor actor, VerifiedSchedule verified) {
+        Map<String, PublicView> current = new HashMap<>();
+        for (PublicView view : locationService.lockActiveForItinerary(actor, verified.orderedIds())) {
+            current.put(view.id(), view);
+        }
+        for (PublicView checked : verified.orderedLocations()) {
+            PublicView now = current.get(checked.id());
+            if (now == null) {
+                throw DomainException.conflict("Địa điểm '" + checked.name()
+                    + "' vừa ngừng hoạt động hoặc không còn tồn tại. Vui lòng xem trước lại.");
+            }
+            if (!computeRevision(now).equals(computeRevision(checked))) {
+                throw DomainException.conflict("Thông tin địa điểm '" + checked.name()
+                    + "' vừa được cập nhật trong lúc lưu. Vui lòng xem trước lại.");
+            }
+        }
+    }
+
     private static class ScheduleComputationResult {
         final List<ScheduleItem> items;
         final Totals totals;

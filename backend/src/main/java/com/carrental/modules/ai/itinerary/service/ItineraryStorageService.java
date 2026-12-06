@@ -92,6 +92,8 @@ public class ItineraryStorageService {
 
     private ItineraryDetailDto persist(Actor actor, String title, CreateItineraryRequest request,
                                        ItineraryPreviewService.VerifiedSchedule verified) {
+        // P2-M2.2 (G7.2): the facts must still be the ones the route was checked against; locked until commit.
+        previewService.confirmFactsUnchanged(actor, verified);
         Instant now = Instant.now(clock);
 
         Itinerary itinerary = new Itinerary();
