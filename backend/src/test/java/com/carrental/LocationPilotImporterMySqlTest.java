@@ -240,7 +240,7 @@ class LocationPilotImporterMySqlTest {
         for (JsonNode location : stored) {
             if ("ACTIVE".equals(location.path("status").asText())) activeCount++;
         }
-        assertEquals(1, activeCount);
+        assertEquals(2, activeCount, "The approved pilot catalog has exactly two ACTIVE museums.");
     }
 
     private JsonNode findByName(JsonNode locations, String name) {
