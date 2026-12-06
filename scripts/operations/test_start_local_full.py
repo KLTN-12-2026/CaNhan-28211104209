@@ -49,6 +49,13 @@ class EnvLoading(unittest.TestCase):
         self.assertEqual(env['DEPOSIT_METHOD'], 'DEMO_QR_MANUAL')
         self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
         self.assertEqual(env['MAIL_MODE'], 'dev-log')
+        self.assertEqual(env['RENTAL_BALANCE_ENABLED'], 'true')
+        self.assertEqual(env['RETURN_POLICY_ENABLED'], 'true')
+
+    def test_trial_policies_can_be_turned_off_in_file(self):
+        env, sources = launcher.build_env({}, {'RETURN_POLICY_ENABLED': 'false'})
+        self.assertEqual((env['RETURN_POLICY_ENABLED'], sources['RETURN_POLICY_ENABLED']), ('false', 'env file'))
+        self.assertEqual(env['RENTAL_BALANCE_ENABLED'], 'true')
         self.assertNotIn('AI_ROUTING_ENABLED', env)
 
     def test_mail_mode_from_file_wins(self):

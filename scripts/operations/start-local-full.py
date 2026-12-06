@@ -7,7 +7,8 @@ What it does:
 - reads backend/.env.local (only keys used by application.yml); shell variables win over
   the file, the file wins over this script's feature defaults;
 - turns on DEPOSIT_ENABLED / DEPOSIT_METHOD=DEMO_QR_MANUAL / QWEN_PARSER_ENABLED /
-  AI_RECOMMENDATION_ENABLED and MAIL_MODE=dev-log unless the shell or the file says otherwise;
+  AI_RECOMMENDATION_ENABLED, RENTAL_BALANCE_ENABLED / RETURN_POLICY_ENABLED and MAIL_MODE=dev-log
+  unless the shell or the file says otherwise (new bookings only; old bookings keep their stored policy);
 - requires EMAIL_OTP_SECRET (at least 32 bytes) since email verification (EV1);
 - with --routing, turns on AI_ROUTING_ENABLED and requires OSRM already answering on
   127.0.0.1:5000 (it never starts the OSRM container);
@@ -49,6 +50,8 @@ FEATURE_DEFAULTS = {
     'QWEN_PARSER_ENABLED': 'true',
     'AI_RECOMMENDATION_ENABLED': 'true',
     'MAIL_MODE': 'dev-log',
+    'RENTAL_BALANCE_ENABLED': 'true',
+    'RETURN_POLICY_ENABLED': 'true',
 }
 # Variables that would silently redirect Spring or Vite away from this launcher's settings.
 DROPPED_PREFIXES = ('SPRING_', 'VITE_')
