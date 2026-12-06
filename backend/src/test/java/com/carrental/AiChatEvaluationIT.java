@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -98,6 +99,19 @@ class AiChatEvaluationIT {
         return recent.isEmpty() ? null : recent.get(recent.size() - 1);
     }
 
+    /**
+     * V6 (22/11/2026): {@code -Dai.chat.branchNames=website} gives the two H2 branches the website's names before any
+     * question, so a heldout written against the website ("KDrive Đà Nẵng") meets the same names. The default keeps the
+     * fixture names, as the dev and probe sets were run with them (Q6). Seed, matcher and product are unchanged.
+     */
+    String branchNames(String mode) {
+        if ("fixture".equals(mode)) return mode;
+        assertEquals("website", mode, "ai.chat.branchNames is fixture or website");
+        for (var b : Map.of("dn", "KDrive Đà Nẵng", "hn", "KDrive Hà Nội").entrySet())
+            assertEquals(1, jdbc.update("update branches set name=? where id=?", b.getValue(), b.getKey()), "branch " + b.getKey());
+        return mode;
+    }
+
     @Test void askEveryCaseOnceAgainstLocalQwen() throws Exception {
         assertEquals("1", System.getenv("KDRIVE_EVAL_LIVE"), "Explicit live run required");
         Path in = Path.of(Objects.requireNonNull(System.getProperty("ai.chat.cases"))).toAbsolutePath().normalize();
@@ -114,6 +128,7 @@ class AiChatEvaluationIT {
         report.put("split", cases.path("split").asText());
         report.put("model", System.getProperty("ai.eval.model", "qwen3:8b"));
         report.put("criteriaCarry", "last-returned");
+        report.put("branchNames", branchNames(System.getProperty("ai.chat.branchNames", "fixture")));
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));
         var results = report.putArray("cases");
         for (JsonNode c : cases.path("cases")) {

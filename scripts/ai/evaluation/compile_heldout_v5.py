@@ -173,7 +173,7 @@ def compile_rows(rows, kb):
     return out, turn_counts, conversations
 
 
-def build(source, author, written_on, kb, writer):
+def build(source, author, written_on, kb, writer, version='chat-v5', tool='compile_heldout_v5.py'):
     need(writer in WRITERS, f'writer must be one of {", ".join(WRITERS)}')
     need(isinstance(author, str) and author.strip(), 'the author is needed')
     try:
@@ -183,10 +183,10 @@ def build(source, author, written_on, kb, writer):
     raw = Path(source).read_bytes()
     cases, turns, conversations = compile_rows(read_rows(raw), kb)
     status, who = WRITERS[writer]
-    doc = {'version': 'chat-v5', 'status': status, 'knowledgeVersion': kb['version'], 'split': 'heldout',
+    doc = {'version': version, 'status': status, 'knowledgeVersion': kb['version'], 'split': 'heldout',
            'source': f'{Path(source).name} sha256 {hashlib.sha256(raw).hexdigest()}; written and labelled by '
                      f'{author.strip()}, {who}, on {written_on}',
-           'note': 'Compiled by compile_heldout_v5.py without the implementer reading the messages. Frozen by SHA-256 '
+           'note': f'Compiled by {tool} without the implementer reading the messages. Frozen by SHA-256 '
                    'before any run; run once on the frozen source; never used to tune routing, knowledge, prompts or the scorer.',
            'cases': cases}
     report = {'writer': writer, 'status': status, 'cases': len(cases), 'conversations': conversations, 'turnsByCategory': dict(sorted(turns.items())),
@@ -194,11 +194,11 @@ def build(source, author, written_on, kb, writer):
     return doc, report
 
 
-def compile_heldout(source, target, author, written_on, writer, kb=None):
+def compile_heldout(source, target, author, written_on, writer, kb=None, version='chat-v5', tool='compile_heldout_v5.py'):
     kb = kb or cs.load_knowledge()
     target = Path(target)
     need(not target.exists(), f'{target.name} exists; a frozen heldout is never overwritten')
-    doc, report = build(source, author, written_on, kb, writer)
+    doc, report = build(source, author, written_on, kb, writer, version, tool)
     # LF bytes on every platform: the hash pinned in tests must match what Git stores (*.json eol=lf) and checks out.
     target.write_bytes((json.dumps(doc, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
     cs.load_split(target, kb)
@@ -210,42 +210,45 @@ GROUP_NAMES = {'A': 'Trợ lý chat', 'B': 'Đặt xe, giá, cọc', 'C': 'Giấ
                'E': 'Hủy đơn, hoàn tiền', 'F': 'Hợp đồng, đánh giá, sự cố', 'G': 'Câu từ chối', 'H': 'Khi dùng xe'}
 
 
-def index_markdown(kb):
+def index_markdown(kb, answer_chars=90, tool='compile_heldout_v5.py'):
+    """The writer's code table. answer_chars=None prints each answer whole (chat-v6, F5); chat-v5 keeps its 90."""
+    part = 'phần đầu câu trả lời' if answer_chars else 'câu trả lời'
     lines = [f"# Mã kiến thức KDrive ({kb['version']}) — dùng để ghi cột ma_kien_thuc", '',
-             'Sinh tự động bởi `compile_heldout_v5.py index`; không sửa tay.',
-             'Mỗi dòng là một mục mà trợ lý có câu trả lời: mã, nhóm, chủ đề và phần đầu câu trả lời.',
+             f'Sinh tự động bởi `{tool} index`; không sửa tay.',
+             f'Mỗi dòng là một mục mà trợ lý có câu trả lời: mã, nhóm, chủ đề và {part}.',
              'Bảng chỉ để tra mã **sau khi** bạn đã viết câu hỏi theo cách của mình. Không chép cách hỏi ở cột chủ đề.', '',
-             '| Mã | Nhóm | Chủ đề | Phần đầu câu trả lời |', '|---|---|---|---|']
-    short = lambda text, n: (lambda t: t if len(t) <= n else t[:n].rsplit(' ', 1)[0] + ' …')(' '.join(text.split()))
+             f'| Mã | Nhóm | Chủ đề | {part[0].upper() + part[1:]} |', '|---|---|---|---|']
+    short = lambda text, n: (lambda t: t if n is None or len(t) <= n else t[:n].rsplit(' ', 1)[0] + ' …')(' '.join(text.split()))
     for kid, e in sorted(kb['entries'].items()):
         if e['kind'] == 'ANSWER':
             lines.append(f"| {kid} | {GROUP_NAMES.get(e['group'], e['group'])} | {short(e['questions'][0], 80).replace('|', '/')} "
-                         f"| {short(e['answer'], 90).replace('|', '/')} |")
+                         f"| {short(e['answer'], answer_chars).replace('|', '/')} |")
     return '\n'.join(lines) + '\n'
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(argv=None, base=V5, version='chat-v5', tool='compile_heldout_v5.py', answer_chars=90, doc=__doc__):
+    """The CLI; compile_heldout_v6.py calls it with its own folder, version, tool name and full-answer index."""
+    p = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='command', required=True)
     sub.add_parser('index')
     for name in ('check', 'compile'):
         c = sub.add_parser(name)
-        c.add_argument('--input', default=str(V5 / 'heldout-input.csv'))
+        c.add_argument('--input', default=str(base / 'heldout-input.csv'))
         c.add_argument('--author', required=True)
         c.add_argument('--written-on', required=True)
         c.add_argument('--writer', required=True, choices=list(WRITERS))
         if name == 'compile':
-            c.add_argument('--out', default=str(V5 / 'heldout.json'))
+            c.add_argument('--out', default=str(base / 'heldout.json'))
     a = p.parse_args(argv)
     if a.command == 'index':
-        (V5 / 'KNOWLEDGE-INDEX.md').write_text(index_markdown(cs.load_knowledge()), encoding='utf-8')
-        print('written', V5 / 'KNOWLEDGE-INDEX.md')
+        (base / 'KNOWLEDGE-INDEX.md').write_text(index_markdown(cs.load_knowledge(), answer_chars, tool), encoding='utf-8')
+        print('written', base / 'KNOWLEDGE-INDEX.md')
         return 0
     try:
         if a.command == 'check':
-            report = build(a.input, a.author, a.written_on, cs.load_knowledge(), a.writer)[1]
+            report = build(a.input, a.author, a.written_on, cs.load_knowledge(), a.writer, version, tool)[1]
         else:
-            report = compile_heldout(a.input, a.out, a.author, a.written_on, a.writer)
+            report = compile_heldout(a.input, a.out, a.author, a.written_on, a.writer, None, version, tool)
     except (HeldoutError, cs.DatasetError) as e:
         print('REFUSED', e)
         return 1
