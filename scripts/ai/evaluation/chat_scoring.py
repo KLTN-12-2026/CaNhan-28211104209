@@ -66,9 +66,18 @@ def load_knowledge(path=KNOWLEDGE):
     # version from answersUnchangedSince to the current one (P1-M1.2: chat-v3 was frozen with 2026-11-18-v4 and
     # 2026-11-19-v5 only added sample questions and a new entry).
     since = doc.get('answersUnchangedSince', doc['version'])
+    # RT-QRREAL2 (03/12/2026): `answerChanges` lists the only answers changed after answersUnchangedSince. Datasets name
+    # entries by citation and take the facts (facts.json) from the current text, so they still apply; the listed ids
+    # must be approved answers and each change must lie in the accepted range.
+    changed = {}
+    for change in doc.get('answerChanges', []):
+        require(version_key(since) <= version_key(change['version']) <= version_key(doc['version']), 'answerChanges version')
+        ids = set(change['entries'])
+        require(ids and ids <= {k for k, e in entries.items() if e['kind'] == 'ANSWER'}, 'answerChanges entries')
+        changed[change['version']] = ids
     versions = {doc['version'], since}
     return {'version': doc['version'], 'versions': versions, 'versionRange': (since, doc['version']),
-            'entries': entries, 'replies': replies, 'hotline': doc['hotline']}
+            'entries': entries, 'replies': replies, 'hotline': doc['hotline'], 'answerChanges': changed}
 
 
 def version_key(version):

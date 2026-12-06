@@ -5,7 +5,7 @@
     {"name": "verbatim deposit answer is correct", "category": "knowledge", "message": "Thuê xe có cần đặt cọc không?",
      "expect": [{"intents": ["ANSWER"], "citationsAny": ["K-B07"]}],
      "body": {"intent": "ANSWER", "replyFrom": "K-B07", "citations": ["K-B07"]}, "outcome": "PASS"},
-    {"name": "deposit answer drops the experimental condition", "category": "knowledge", "message": "Thuê xe có cần đặt cọc không?",
+    {"name": "deposit answer drops how to pay (the QR of the booking; was the trial condition before RT-QRREAL2)", "category": "knowledge", "message": "Thuê xe có cần đặt cọc không?",
      "expect": [{"intents": ["ANSWER"], "citationsAny": ["K-B07"]}],
      "body": {"intent": "ANSWER", "reply": "Có, cọc bằng 30% tiền thuê và không tính phí tuyến; bạn có tối đa 30 phút để chuyển khoản.", "citations": ["K-B07"]}, "outcome": "FAIL"},
     {"name": "valid citation, opposite meaning", "category": "knowledge", "message": "Thuê xe có cần đặt cọc không?",

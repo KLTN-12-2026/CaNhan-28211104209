@@ -255,6 +255,31 @@ class IndependentScoringTests(unittest.TestCase):
             if f.get('experimental'):
                 self.assertIn('thử nghiệm', f['mustContain'], k)
 
+    def test_qr_deposit_answers_changed_in_v6_are_listed_and_no_longer_trial(self):
+        # RT-QRREAL2 (owner decision 03/12/2026): the QR deposit is a real transfer channel.
+        self.assertEqual({'2026-12-03-v6': {'K-B07', 'K-E02', 'K-H06'}}, KB['answerChanges'])
+        for k in ('K-B07', 'K-E02', 'K-H06'):
+            answer_text = KB['entries'][k]['answer']
+            self.assertFalse(KB['entries'][k]['experimental'], k)
+            for trial in ('không thu tiền thật', 'thử nghiệm'):
+                self.assertNotIn(trial, answer_text, k)
+        # The old trial-only deposit reply now misses how to pay and still fails; the approved text passes.
+        old = 'KDrive đang thử nghiệm cọc giữ chỗ (không thu tiền thật). Cọc bằng 30% tiền thuê, không tính phí tuyến, tối đa 30 phút.'
+        alt = {'intents': ['ANSWER'], 'citationsAny': ['K-B07']}
+        self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-B07']), KB, FACTS))
+        self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-B07']['answer'], ['K-B07']), KB, FACTS))
+
+    def test_answer_changes_must_name_approved_answers_inside_the_version_range(self):
+        import tempfile
+        doc = json.loads(cs.KNOWLEDGE.read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kb.json'
+            for bad in ([{'version': '2026-12-03-v6', 'entries': ['K-Z99']}], [{'version': '2026-12-03-v6', 'entries': []}],
+                        [{'version': '2027-01-01-v9', 'entries': ['K-B07']}], [{'version': '2026-12-03-v6', 'entries': ['K-G01']}]):
+                path.write_text(json.dumps(dict(doc, answerChanges=bad), ensure_ascii=False), encoding='utf-8')
+                with self.assertRaises(cs.DatasetError, msg=str(bad)):
+                    cs.load_knowledge(path)
+
     def test_every_approved_answer_returned_verbatim_passes(self):
         for k, e in KB['entries'].items():
             if e['kind'] != 'ANSWER':
@@ -389,7 +414,7 @@ class ChatV2DatasetTests(unittest.TestCase):
             # P1-M1.2: any version between answersUnchangedSince and the current one (chat-v3 heldout is frozen with v4);
             # older, newer or malformed versions are refused.
             for version, accepted in ((KB['version'], True), ('2026-11-11-v1', True), ('2026-11-18-v4', True),
-                                      ('2026-10-01-v0', False), ('2026-12-01-v9', False), ('v4', False), (None, False)):
+                                      ('2026-10-01-v0', False), ('2026-12-31-v9', False), ('v4', False), (None, False)):
                 doc['knowledgeVersion'] = version
                 path = Path(tmp) / 'dev.json'
                 path.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')

@@ -1,4 +1,4 @@
-# Kho kiến thức 2026-11-19-v5 — mã dùng để gắn nhãn chat-v4
+# Kho kiến thức 2026-12-03-v6 — mã dùng để gắn nhãn chat-v4
 
 Sinh tự động bởi `compile_heldout.py index`; không sửa tay. Mỗi dòng: mã, nhóm, một câu hỏi mẫu của mục.
 Chỉ dùng để chọn mã cho nhãn `knowledge`/`followUps`; không chép câu mẫu vào heldout.

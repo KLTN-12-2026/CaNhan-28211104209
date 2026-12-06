@@ -219,7 +219,7 @@ test('C4.2 vehicle cards show backend totals, reasons and trip links; earlier ca
 test('C4.2 incomplete criteria give plain links; citations show their titles',async()=>{
  await mount();await open();
  await send('Có phải đặt cọc không?');
- await respond(take('/ai/chat'),reply('KDrive đang thử nghiệm cọc giữ chỗ 30%.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'},{id:'K-E02',title:'Hủy đơn có được hoàn tiền không?'}]}));
+ await respond(take('/ai/chat'),reply('KDrive dùng cọc giữ chỗ 30%.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'},{id:'K-E02',title:'Hủy đơn có được hoàn tiền không?'}]}));
  assert.equal(c.querySelector('.assistant-sources').textContent,'Nguồn: Có phải đặt cọc không? · Hủy đơn có được hoàn tiền không?');
  assert.equal(c.querySelector('.assistant-sources a'),null,'sources are text, not internal links');
  await send('Tìm xe');
@@ -319,7 +319,7 @@ test('R4 the "no information" answer offers the vehicle search page; sourced ans
  await send('Xe có ghế trẻ em không?');await respond(take('/ai/chat'),reply('Mình chưa có thông tin về câu hỏi này.'));
  const turn=[...c.querySelectorAll('.assistant-turn')].at(-1);
  assert.equal(turn.querySelector('a').getAttribute('href'),'/vehicles');
- await send('Có cần đặt cọc không?');await respond(take('/ai/chat'),reply('Cọc thử nghiệm.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'}]}));
+ await send('Có cần đặt cọc không?');await respond(take('/ai/chat'),reply('Cọc giữ chỗ.',{citations:[{id:'K-B07',title:'Có phải đặt cọc không?'}]}));
  const sourced=[...c.querySelectorAll('.assistant-turn')].at(-1);
  assert.equal(sourced.querySelector('a'),null);
 });

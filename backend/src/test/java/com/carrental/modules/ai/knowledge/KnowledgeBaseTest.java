@@ -19,8 +19,8 @@ class KnowledgeBaseTest {
     @Test
     void approvedFileLoadsEveryGroupAThroughHWithSampleHotline() {
         var kb = new KnowledgeBase(json);
-        assertEquals("2026-11-19-v5", kb.version());
-        assertEquals("2026-11-11", kb.approvedOn().toString());
+        assertEquals("2026-12-03-v6", kb.version());
+        assertEquals("2026-12-03", kb.approvedOn().toString());
         assertEquals(38, kb.entries().size());
         Map<String, Long> perGroup = kb.entries().stream()
             .collect(Collectors.groupingBy(KnowledgeBase.Entry::group, TreeMap::new, Collectors.counting()));
@@ -28,8 +28,13 @@ class KnowledgeBaseTest {
         assertEquals("10008888", kb.hotline());
         assertTrue(kb.hotlineSample());
         assertTrue(kb.fallbackReply().contains("10008888 (số mẫu"));
-        assertEquals(List.of("K-B07", "K-D05", "K-E02"),
+        assertEquals(List.of("K-D05"),
             kb.entries().stream().filter(KnowledgeBase.Entry::experimental).map(KnowledgeBase.Entry::id).toList());
+        // RT-QRREAL2 (owner decision 03/12/2026): the QR deposit is a real transfer channel; no answer calls it a trial.
+        for (var e : kb.entries())
+            for (String trial : List.of("không thu tiền thật", "cọc thử nghiệm", "thử nghiệm cọc", "QR thử nghiệm"))
+                assertFalse(e.answer().contains(trial), e.id() + " still says " + trial);
+        assertTrue(kb.find("K-B07").orElseThrow().answer().contains("mã QR của đơn"));
         assertEquals(List.of("K-G01", "K-G02", "K-G03"), kb.entries().stream()
             .filter(e -> e.kind() == KnowledgeBase.Kind.REFUSAL).map(KnowledgeBase.Entry::id).toList());
         for (var e : kb.entries()) {

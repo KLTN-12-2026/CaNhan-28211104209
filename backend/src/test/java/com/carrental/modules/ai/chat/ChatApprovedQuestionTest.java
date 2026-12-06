@@ -76,7 +76,8 @@ class ChatApprovedQuestionTest {
     void assertDeposit(ChatService.Answer a) {
         assertEquals("ANSWER", a.intent());
         assertEquals(List.of("K-B07"), a.citations());
-        assertEquals(ChatService.EXPERIMENTAL_NOTICE + " " + KB.find("K-B07").orElseThrow().answer(), a.reply());
+        // RT-QRREAL2: the QR deposit is a real channel, so K-B07 is no longer a trial policy and carries no notice.
+        assertEquals(KB.find("K-B07").orElseThrow().answer(), a.reply());
         assertTrue(a.guards().contains(ChatService.Guard.APPROVED_QUESTION), a.guards().toString());
         assertTrue(a.options().isEmpty(), "answered, so no suggestions");
     }
