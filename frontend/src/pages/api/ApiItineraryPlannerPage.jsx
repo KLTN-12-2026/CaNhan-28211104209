@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { listActiveLocations, previewItinerary, saveItinerary } from "../../api/itineraries";
 import { listBranches } from "../../api/rental";
 import { Page, Field } from "../../components/common/PageKit";
-import EmptyState from "../../components/common/EmptyState";
 import Tabs from "../../components/common/Tabs";
 import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { useAuth } from "../../context/AuthContext";
@@ -25,11 +24,12 @@ function getVietnamDateStrings() {
     month: "2-digit",
     day: "2-digit",
   });
-  const todayStr = formatter.format(new Date());
   const now = new Date();
+  const todayStr = formatter.format(now);
+  const tomorrowStr = formatter.format(new Date(now.getTime() + 86400000));
   const maxDate = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
   const maxDateStr = formatter.format(maxDate);
-  return { todayStr, maxDateStr };
+  return { todayStr, tomorrowStr, maxDateStr };
 }
 
 export default function ApiItineraryPlannerPage() {
@@ -45,11 +45,12 @@ export default function ApiItineraryPlannerPage() {
   const [loadingLocations, setLoadingLocations] = useState(true);
 
   // Form criteria state tính theo múi giờ Việt Nam Asia/Ho_Chi_Minh (F05)
-  const { todayStr, maxDateStr } = getVietnamDateStrings();
+  const { todayStr, tomorrowStr, maxDateStr } = getVietnamDateStrings();
 
-  const [tripDate, setTripDate] = useState(todayStr);
-  const [startTime, setStartTime] = useState("09:00");
+  const [tripDate, setTripDate] = useState(tomorrowStr);
+  const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("17:00");
+  const [customTime, setCustomTime] = useState(false);
   const [startLocationId, setStartLocationId] = useState("");
   const [preferredCategoryId, setPreferredCategoryId] = useState("");
   // P2-BRANCH: optional start branch, preview only (owner 04/12/2026).
@@ -171,6 +172,7 @@ export default function ApiItineraryPlannerPage() {
   /** RT-ITIN-NOPLAN: a checked suggestion fills the form and asks the backend again; it is never applied silently. */
   async function applySuggestion(criteria) {
     if (busy || saveAbortRef.current) return;
+    setCustomTime(true);
     setStartTime(criteria.startTime);
     setEndTime(criteria.endTime);
     setStartLocationId(criteria.startLocationId);
@@ -271,7 +273,7 @@ export default function ApiItineraryPlannerPage() {
         );
       } else if (err.response?.status === 409) {
         setError(
-          "Dữ liệu lộ trình hoặc giờ hoạt động của địa điểm đã thay đổi so với thời điểm xem trước. Vui lòng bấm 'Xem trước kế hoạch' để cập nhật lại trước khi lưu."
+          "Dữ liệu lộ trình hoặc giờ hoạt động của địa điểm đã thay đổi so với thời điểm xem trước. Vui lòng bấm 'Lập lịch' để cập nhật lại trước khi lưu."
         );
       } else {
         setError(err?.response?.data?.message || err.message || "Lưu hành trình thất bại.");
@@ -288,7 +290,8 @@ export default function ApiItineraryPlannerPage() {
 
   const planContent = (
     <>
-      <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-800">
+      <details className="rounded-xl border border-slate-200 p-4 text-sm text-slate-600">
+        <summary className="cursor-pointer font-semibold">Cách tính</summary>
         <p className="font-semibold">Nguyên tắc tính toán:</p>
         <ul className="mt-1 list-disc pl-5 space-y-1">
           <li>Chỉ kết hợp 2–4 điểm tham quan có dữ liệu giờ mở cửa và thời lượng được kiểm chứng.</li>
@@ -298,46 +301,18 @@ export default function ApiItineraryPlannerPage() {
             Lưu ý: Lộ trình và thời gian được tính từ điểm xuất phát tới lần lượt các điểm tham quan. Nếu chọn trạm nhận xe, tổng hành trình gồm chặng từ trạm đến điểm tham quan đầu tiên (và chặng quay về trạm nếu chọn); hành trình này chỉ xem trước, chưa lưu được.
           </li>
         </ul>
-      </div>
+      </details>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[340px_1fr]">
+      <div className="mt-6 grid items-start gap-8 lg:grid-cols-[380px_minmax(0,1fr)]">
         {pendingEmailVerification ? <div className="lg:col-span-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Bạn cần <Link className="font-semibold underline" to="/verify-email">xác thực email</Link> trước khi dùng AI lập hoặc lưu hành trình.</div> : null}
-        <form className="panel h-fit space-y-4" onSubmit={handlePreview}>
-          <fieldset disabled={saving} className="space-y-4">
-          <Field label="Khu vực hoạt động">
-            <input readOnly value="Đà Nẵng – Hội An (Vùng kiểm chứng OSRM)" className="bg-slate-100" />
-          </Field>
-
-          <Field label="Ngày xuất phát" hint={`Định dạng hiển thị: ${formatDateVn(tripDate)}`}>
-            <input
-              type="date"
-              required
-              min={todayStr}
-              max={maxDateStr}
-              value={tripDate}
-              onChange={(e) => handleCriteriaChange(setTripDate, e.target.value)}
-            />
-          </Field>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Giờ bắt đầu">
-              <input
-                type="time"
-                required
-                value={startTime}
-                onChange={(e) => handleCriteriaChange(setStartTime, e.target.value)}
-              />
-            </Field>
-            <Field label="Giờ kết thúc">
-              <input
-                type="time"
-                required
-                value={endTime}
-                onChange={(e) => handleCriteriaChange(setEndTime, e.target.value)}
-              />
-            </Field>
-          </div>
-
+        <form className="h-fit min-w-0 space-y-5 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm lg:sticky lg:top-6" onSubmit={handlePreview}>
+          <header>
+            <p className="text-xs font-bold tracking-widest text-slate-500">KẾ HOẠCH THAM QUAN</p>
+            <h2 className="mt-2 text-2xl font-bold tracking-tight">Lịch tham quan trong ngày</h2>
+            <p className="mt-3 text-sm leading-6 text-slate-600">Chọn ngày, khung giờ và trạm nhận xe — hệ thống tự xếp lịch tham quan.</p>
+            <p className="mt-2 text-xs text-slate-500">Đà Nẵng – Hội An (Vùng kiểm chứng OSRM)</p>
+          </header>
+          <fieldset disabled={saving} className="space-y-4 [&_.field]:rounded-xl [&_.field]:border [&_.field]:border-slate-200 [&_.field]:p-3 [&_.field>span]:text-xs [&_.field>span]:font-bold">
           <Field label="Trạm nhận xe – xuất phát (không bắt buộc)" hint="Nếu chọn, hệ thống tính thêm chặng từ trạm đến điểm tham quan đầu tiên.">
             <select
               value={startBranchId}
@@ -364,6 +339,60 @@ export default function ApiItineraryPlannerPage() {
             </label>
           )}
 
+          <Field label="Ngày xuất phát" hint={`Định dạng hiển thị: ${formatDateVn(tripDate)}`}>
+            <input
+              type="date"
+              required
+              min={todayStr}
+              max={maxDateStr}
+              value={tripDate}
+              onChange={(e) => handleCriteriaChange(setTripDate, e.target.value)}
+            />
+          </Field>
+
+          <section className="rounded-xl border border-slate-200 p-3" aria-label="Khung giờ">
+            <p className="mb-3 text-xs font-bold">Khung giờ</p>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { label: "Cả ngày 08:00–17:00", start: "08:00", end: "17:00" },
+                { label: "Buổi sáng 08:00–12:00", start: "08:00", end: "12:00" },
+                { label: "Buổi chiều 13:00–17:00", start: "13:00", end: "17:00" },
+                { label: "Tùy chỉnh" },
+              ].map((slot) => {
+                const selected = slot.start ? !customTime && startTime === slot.start && endTime === slot.end : customTime;
+                return <button key={slot.label} type="button" aria-pressed={selected}
+                  className={`rounded-lg border px-3 py-2 text-sm ${selected ? "border-slate-900 bg-slate-900 text-white" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}
+                  onClick={() => handleCriteriaChange(() => {
+                    setCustomTime(!slot.start);
+                    if (slot.start) { setStartTime(slot.start); setEndTime(slot.end); }
+                  })}>{slot.label}</button>;
+              })}
+            </div>
+            {customTime && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Giờ bắt đầu">
+              <input
+                type="time"
+                required
+                value={startTime}
+                onChange={(e) => handleCriteriaChange(setStartTime, e.target.value)}
+              />
+            </Field>
+            <Field label="Giờ kết thúc">
+              <input
+                type="time"
+                required
+                value={endTime}
+                onChange={(e) => handleCriteriaChange(setEndTime, e.target.value)}
+              />
+            </Field>
+          </div>
+
+            )}
+          </section>
+
+          <details className="space-y-3">
+            <summary className="cursor-pointer text-sm font-semibold">Tùy chọn thêm</summary>
           <Field label="Điểm tham quan đầu tiên" hint="Hành trình đi lần lượt từ điểm này qua các điểm tham quan khác.">
             {loadingLocations ? (
               <select disabled value="">
@@ -402,14 +431,16 @@ export default function ApiItineraryPlannerPage() {
             </select>
           </Field>
 
+          </details>
+
           {error && <div className="rounded bg-rose-50 p-3 text-sm text-rose-600">{error}</div>}
 
           <button
             type="submit"
             disabled={pendingEmailVerification || saving || busy || loadingLocations || locations.length === 0}
-            className="btn w-full justify-center"
+            className="btn min-h-12 w-full justify-center"
           >
-            {busy ? "Đang tính toán tuyến đường..." : "Xem trước kế hoạch"}
+            {busy ? "Đang tính toán tuyến đường..." : "Lập lịch"}
           </button>
           </fieldset>
         </form>
@@ -420,109 +451,25 @@ export default function ApiItineraryPlannerPage() {
               {previewResult.status === "VALIDATED" ? (
                 <>
                   <div className="panel space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                      <div>
-                        <span className="inline-block rounded bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                          {previewHeading("VALIDATED")}
-                        </span>
-                        <h2 className="mt-2 text-xl font-bold">
-                          Kế hoạch chi tiết ngày {formatDateVn(previewResult.criteria.tripDate)}
-                        </h2>
-                        <p className="text-sm text-slate-500">
-                          Khung giờ dự kiến: {previewResult.criteria.startTime} – {previewResult.criteria.endTime}
-                        </p>
-                        {planSourceLabel(previewResult.planSource) && (
-                          <p className="text-sm text-slate-600" data-testid="plan-source">{planSourceLabel(previewResult.planSource)}</p>
-                        )}
-                        {candidateSetLines(previewResult.candidateSet, namesById).length > 0 && (
-                          <ul className="mt-1 list-disc pl-5 text-xs text-slate-500" data-testid="candidate-set">
-                            {candidateSetLines(previewResult.candidateSet, namesById).map((line) => <li key={line}>{line}</li>)}
-                          </ul>
-                        )}
-                      </div>
-                      <div className="flex gap-4 text-right text-sm">
-                        <div>
-                          <p className="text-slate-500">Tổng tham quan</p>
-                          <p className="font-bold text-slate-800">{previewResult.totals.totalDwellMinutes} phút</p>
-                        </div>
-                        <div>
-                          <p className="text-slate-500">Tổng di chuyển</p>
-                          <p className="font-bold text-slate-800">{previewResult.totals.totalTravelMinutes} phút</p>
-                        </div>
-                        <div>
-                          <p className="text-slate-500">Quãng đường</p>
-                          <p className="font-bold text-slate-800">{(previewResult.totals.totalDistanceMeters / 1000).toFixed(1)} km</p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <BranchJourneyBlock view={branchJourneyView(previewResult.branchJourney)} />
-
-                    <ExplanationBlock view={explanationView(previewResult.explanation, previewResult.items)} />
-
-                    <div className="space-y-4">
-                      {previewResult.items.map((item) => (
-                        <div key={item.locationId} className="relative rounded-lg border border-slate-200 bg-white p-4">
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
-                                {item.sortOrder}
-                              </span>
-                              <div>
-                                <h3 className="font-semibold text-slate-900">{item.locationName}</h3>
-                                <p className="text-xs text-slate-500">{item.categoryName}</p>
-                              </div>
-                            </div>
-                            <div className="text-right text-sm">
-                              <span className="font-semibold text-slate-900">{item.arrival}</span>
-                              <span className="text-slate-400"> → </span>
-                              <span className="font-semibold text-slate-900">{item.departure}</span>
-                              <p className="text-xs text-slate-500">Tham quan: {item.dwellMinutes} phút</p>
-                            </div>
-                          </div>
-
-                          {item.waitMinutes > 0 && (
-                            <div className="mt-2 text-xs text-amber-700 bg-amber-50 rounded px-2.5 py-1">
-                              Chờ mở cửa: {item.waitMinutes} phút
-                            </div>
-                          )}
-
-                          {item.fullHoursDescription && (
-                            <div className="mt-2 text-xs text-slate-600">
-                              Lịch mở cửa: <span className="font-medium">{item.fullHoursDescription}</span>
-                            </div>
-                          )}
-
-                          {item.hoursEvidenceUrl && (
-                            <div className="mt-1 text-xs text-slate-400">
-                              Nguồn kiểm chứng:{" "}
-                              <a
-                                href={item.hoursEvidenceUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-sky-600 underline"
-                              >
-                                {item.hoursEvidenceUrl}
-                              </a>
-                            </div>
-                          )}
-
-                          {item.travelToNextMinutes !== null && (
-                            <div className="mt-3 flex items-center gap-2 rounded bg-slate-50 p-2 text-xs text-slate-600">
-                              <span>🚗 Chặng tiếp theo:</span>
-                              <span className="font-medium text-slate-900">
-                                {(item.distanceToNextMeters / 1000).toFixed(1)} km
-                              </span>
-                              <span>·</span>
-                              <span className="font-medium text-slate-900">
-                                ~{item.travelToNextMinutes} phút lái xe
-                              </span>
-                              <span className="text-slate-400">({item.osmAttribution || "OSRM"})</span>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
+                    <PlanTimeline plan={previewResult} />
+                    <details className="space-y-4 rounded-xl border border-slate-200 p-4">
+                      <summary className="cursor-pointer text-sm font-semibold">Xem chi tiết</summary>
+                      <p className="text-sm text-slate-500">Ngày {formatDateVn(previewResult.criteria.tripDate)} · {previewHeading("VALIDATED")}</p>
+                      {planSourceLabel(previewResult.planSource) && <p data-testid="plan-source" className="text-sm text-slate-600">{planSourceLabel(previewResult.planSource)}</p>}
+                      {candidateSetLines(previewResult.candidateSet, namesById).length > 0 && (
+                        <ul className="list-disc pl-5 text-xs text-slate-500" data-testid="candidate-set">
+                          {candidateSetLines(previewResult.candidateSet, namesById).map((line) => <li key={line}>{line}</li>)}
+                        </ul>
+                      )}
+                      <BranchJourneyBlock view={branchJourneyView(previewResult.branchJourney)} />
+                      <ExplanationBlock view={explanationView(previewResult.explanation, previewResult.items)} />
+                      {previewResult.items.map((item) => <div key={item.locationId} className="text-sm text-slate-600">
+                        <h3 className="font-semibold">{item.locationName}</h3>
+                        {item.fullHoursDescription && <p>Lịch mở cửa: {item.fullHoursDescription}</p>}
+                        {item.hoursEvidenceUrl && <p>Nguồn kiểm chứng: <a href={item.hoursEvidenceUrl} target="_blank" rel="noreferrer" className="break-all text-sky-600 underline">{item.hoursEvidenceUrl}</a></p>}
+                        {item.osmAttribution && <p className="text-xs">{item.osmAttribution}</p>}
+                      </div>)}
+                    </details>
 
                     <div className="border-t border-slate-100 pt-4">
                       {previewResult.branchJourney ? (
@@ -618,10 +565,7 @@ export default function ApiItineraryPlannerPage() {
               )}
             </div>
           ) : (
-            <EmptyState
-              title="Chưa có bản xem trước hành trình"
-              description="Điền thông tin và bấm 'Xem trước kế hoạch' để nhận lịch trình được tính toán bằng OSRM thực tế."
-            />
+            <p className="py-8 text-sm text-slate-500">Chọn khung giờ rồi bấm “Lập lịch” để xem hành trình của bạn.</p>
           )}
         </div>
       </div>
@@ -684,4 +628,43 @@ function BranchJourneyBlock({ view }) {
       </p>
     </div>
   );
+}
+
+function TravelLeg({ minutes, km }) {
+  return <p className="py-3 text-xs text-slate-500">🚗 {minutes} phút · {Number(km).toFixed(1)} km</p>;
+}
+
+function PlanTimeline({ plan }) {
+  const journey = plan.branchJourney;
+  const items = plan.items;
+  const finish = journey?.finishTime || items.at(-1)?.departure;
+  const minutes = journey ? journey.totalTravelMinutes : plan.totals.totalTravelMinutes;
+  const km = journey ? journey.totalDistanceKm : plan.totals.totalDistanceMeters / 1000;
+  return <section aria-label="Lịch tham quan">
+    <h2 className="text-xl font-bold leading-relaxed" data-testid="plan-summary">
+      {items.length} điểm · {items[0]?.arrival || "—"} → {finish || "—"} · {minutes} phút lái xe · {Number(km).toFixed(1)} km
+    </h2>
+    <ol className="ml-4 mt-6 border-l-2 border-slate-200">
+      {journey?.outbound && <li className="relative pl-7" data-testid="timeline-start-branch">
+        <span className="absolute -left-4 bg-white px-1" aria-hidden="true">⌂</span>
+        <p className="text-sm text-slate-500">{plan.criteria.startTime} · Nhận xe</p>
+        <h3 className="font-semibold">{journey.outbound.branchName}</h3>
+        <TravelLeg minutes={journey.outbound.travelMinutes} km={journey.outbound.distanceKm} />
+      </li>}
+      {items.map((item, index) => <li key={item.locationId} className="relative pl-7">
+        <span className="absolute -left-4 flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">{index + 1}</span>
+        <p className="text-sm font-medium text-slate-500">{item.arrival}–{item.departure}</p>
+        <h3 className="mt-1 font-semibold text-slate-900">{item.locationName}</h3>
+        <p className="mt-1 text-sm text-slate-500">Tham quan {item.dwellMinutes} phút</p>
+        {item.waitMinutes > 0 && <p className="text-xs text-amber-700">Chờ mở cửa: {item.waitMinutes} phút</p>}
+        {index < items.length - 1 && item.travelToNextMinutes != null && <TravelLeg minutes={item.travelToNextMinutes} km={item.distanceToNextMeters / 1000} />}
+      </li>)}
+      {journey?.inbound && <li className="relative pl-7" data-testid="timeline-return-branch">
+        <TravelLeg minutes={journey.inbound.travelMinutes} km={journey.inbound.distanceKm} />
+        <span className="absolute -left-4 bg-white px-1" aria-hidden="true">⌂</span>
+        <p className="text-sm text-slate-500">{journey.finishTime} · Về trạm</p>
+        <h3 className="font-semibold">{journey.inbound.branchName}</h3>
+      </li>}
+    </ol>
+  </section>;
 }

@@ -20,6 +20,97 @@ let MemoryRouter;
 let AuthContext;
 let AppRoutes;
 
+test("ITIN-REDESIGN: Vietnam tomorrow, presets, custom hours and default start payload", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-31T18:30:00Z") });
+  resetRequests();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container); roots.add(root);
+  try {
+    await act(async () => root.render(createElement(AuthContext.Provider, { value: { user: { id: "u1", role: "USER" } } },
+      createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+    await act(async () => resolve(take("/ai/locations"), [
+      { id: "loc-1", name: "Test A", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+    ]));
+    const date = container.querySelector('input[type="date"]');
+    assert.equal(date.value, "2027-01-02", "tomorrow in Vietnam, across year boundary");
+    assert.equal(date.min, "2027-01-01");
+    assert.equal(date.max, "2027-04-01");
+    const extra = [...container.querySelectorAll("details")].find(el => el.querySelector("summary").textContent === "Tùy chọn thêm");
+    assert.equal(extra.open, false);
+    assert.equal(extra.querySelector("select").value, "loc-1");
+    const click = async label => act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === label).click());
+    const submit = async () => act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.equal(container.querySelectorAll('input[type="time"]').length, 0);
+    await submit();
+    const first = take("/ai/itineraries/preview", "post");
+    const sent = JSON.parse(first.config.data);
+    assert.equal(sent.startTime, "08:00"); assert.equal(sent.endTime, "17:00"); assert.equal(sent.startLocationId, "loc-1");
+    await click("Buổi sáng 08:00–12:00");
+    assert.equal(first.config.signal.aborted, true);
+    const preview = { status: "VALIDATED", fingerprint: "fp", criteria: sent, items: [], totals: { totalTravelMinutes: 0, totalDistanceMeters: 0 } };
+    await act(async () => resolve(first, preview));
+    assert.equal(container.querySelector('[data-testid="plan-summary"]'), null, "late result stays discarded");
+    await submit();
+    const morning = take("/ai/itineraries/preview", "post");
+    assert.deepEqual(JSON.parse(morning.config.data), { ...sent, endTime: "12:00" });
+    await act(async () => resolve(morning, preview));
+    assert.ok(container.querySelector('[data-testid="plan-summary"]'));
+    await click("Tùy chỉnh");
+    assert.equal(container.querySelector('[data-testid="plan-summary"]'), null, "changing preset clears result");
+    assert.deepEqual([...container.querySelectorAll('input[type="time"]')].map(el => el.value), ["08:00", "12:00"]);
+    await click("Buổi chiều 13:00–17:00");
+    await submit();
+    assert.deepEqual(JSON.parse(take("/ai/itineraries/preview", "post").config.data), { ...sent, startTime: "13:00" });
+    const pressed = [...container.querySelectorAll('[aria-pressed="true"]')];
+    assert.equal(pressed.length, 1); assert.equal(pressed[0].textContent, "Buổi chiều 13:00–17:00");
+  } finally { await unmountAll(); t.mock.timers.reset(); }
+});
+
+for (const branchMode of ["none", "one-way", "return"]) {
+  test(`ITIN-REDESIGN: summary and timeline ${branchMode}, preserve save guard`, async () => {
+    resetRequests();
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container); roots.add(root);
+    try {
+      await act(async () => root.render(createElement(AuthContext.Provider, { value: { user: { id: "u1", role: "USER" } } },
+        createElement(MemoryRouter, null, createElement(ApiItineraryPlannerPage)))));
+      await act(async () => resolve(take("/ai/locations"), [
+        { id: "loc-1", name: "Test A", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
+      ]));
+      await act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+      const req = take("/ai/itineraries/preview", "post");
+      const journey = branchMode === "none" ? null : {
+        outbound: { branchName: "Trạm A", travelMinutes: 10, distanceKm: 2 },
+        inbound: branchMode === "return" ? { branchName: "Trạm A", travelMinutes: 15, distanceKm: 3 } : null,
+        totalTravelMinutes: branchMode === "return" ? 30 : 15,
+        totalDistanceKm: branchMode === "return" ? 6 : 3,
+        finishTime: branchMode === "return" ? "09:30" : "09:15",
+      };
+      const criteria = JSON.parse(req.config.data);
+      await act(async () => resolve(req, {
+        status: "VALIDATED", fingerprint: "fp", criteria, orderedLocationIds: ["loc-1", "loc-2"],
+        planSource: "BACKEND_SEARCH", branchJourney: journey,
+        items: [
+          { locationId: "loc-1", locationName: "Test A", arrival: "08:10", departure: "08:40", dwellMinutes: 30, travelToNextMinutes: 5, distanceToNextMeters: 1000, fullHoursDescription: "08:00–17:00", hoursEvidenceUrl: "https://example.com/hours" },
+          { locationId: "loc-2", locationName: "Test B", arrival: "08:45", departure: "09:15", dwellMinutes: 30 },
+        ], totals: { totalTravelMinutes: 5, totalDistanceMeters: 1000 },
+      }));
+      const expected = branchMode === "none" ? "2 điểm · 08:10 → 09:15 · 5 phút lái xe · 1.0 km"
+        : branchMode === "return" ? "2 điểm · 08:10 → 09:30 · 30 phút lái xe · 6.0 km" : "2 điểm · 08:10 → 09:15 · 15 phút lái xe · 3.0 km";
+      assert.equal(container.querySelector('[data-testid="plan-summary"]').textContent, expected);
+      assert.equal(Boolean(container.querySelector('[data-testid="timeline-start-branch"]')), branchMode !== "none");
+      assert.equal(Boolean(container.querySelector('[data-testid="timeline-return-branch"]')), branchMode === "return");
+      const details = container.querySelector('[data-testid="plan-source"]').closest("details");
+      assert.equal(details.open, false); assert.equal(details.querySelector("summary").textContent, "Xem chi tiết");
+      assert.ok(details.textContent.includes("Lịch mở cửa: 08:00–17:00"));
+      assert.equal(container.querySelectorAll("form").length, branchMode === "none" ? 2 : 1);
+      assert.equal(Boolean(container.querySelector('[data-testid="branch-preview-only"]')), branchMode !== "none");
+      assert.equal(requests.filter(r => r.config.url === "/itineraries").length, 0);
+    } finally { await unmountAll(); }
+  });
+}
+
 function deferred() {
   let resolve;
   let reject;
@@ -668,7 +759,7 @@ test("RT-TABS: verified USER switches panels without unmounting the plan form", 
     assert.equal(route.hidden, true);
     const form = plan.querySelector("form");
     assert.ok(form);
-    assert.equal(form.querySelector('button[type="submit"]').textContent, "Xem trước kế hoạch");
+    assert.equal(form.querySelector('button[type="submit"]').textContent, "Lập lịch");
     assert.ok(plan.textContent.includes("Nguyên tắc tính toán:"));
     // RT-ITIN-P1A: OSRM legs are estimates; the page must not claim exact or real-traffic timing.
     assert.ok(plan.textContent.includes("ước tính lái xe của OSRM"));
