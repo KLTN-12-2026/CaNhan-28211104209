@@ -52,6 +52,7 @@ class AiChatEvaluationIT {
     @Autowired AccountService accounts;
     @Autowired ObjectMapper json;
     @Autowired com.carrental.modules.ai.chat.ChatTimings timings;
+    @Autowired org.springframework.core.env.Environment env;
     final Path repo = Path.of("..").toAbsolutePath().normalize();
 
     HttpHeaders headers() {
@@ -68,6 +69,7 @@ class AiChatEvaluationIT {
         var row = json.createObjectNode();
         // K0: the criteria this turn sent, so a reading can tell a backend answer from what the client carried over.
         row.set("sentCriteria", body.has("criteria") ? body.get("criteria").deepCopy() : json.nullNode());
+        pace();
         var before = latestTiming();
         var traceBefore = latestTrace();
         long t = System.nanoTime();
@@ -87,6 +89,26 @@ class AiChatEvaluationIT {
         var trace = latestTrace();
         if (trace != null && trace != traceBefore) row.set("trace", json.valueToTree(trace));
         return row;
+    }
+
+    /**
+     * RT-G2: {@code -Dai.chat.paceMs} waits before each question so a provider with a per-minute limit (Gemini free
+     * tier, 15 requests a minute) is not pushed over it by the evaluation itself. Default 0 keeps earlier runs unchanged.
+     */
+    void pace() {
+        long ms = Long.parseLong(System.getProperty("ai.chat.paceMs", "0"));
+        assertTrue(ms >= 0 && ms <= 60_000, "ai.chat.paceMs is 0..60000");
+        if (ms > 0) {
+            try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
+        }
+    }
+
+    /** RT-G2: the chat model that answered, by the provider flag (qwen keeps the earlier label). */
+    String modelLabel() {
+        String provider = env.getProperty("app.ai-chat-provider", "qwen");
+        if ("gemini".equals(provider)) return env.getProperty("app.gemini-chat-model");
+        assertEquals("qwen", provider, "app.ai-chat-provider is qwen or gemini");
+        return System.getProperty("ai.eval.model", "qwen3:4b");
     }
 
     com.carrental.modules.ai.chat.ChatTimings.Timing latestTiming() {
@@ -126,7 +148,8 @@ class AiChatEvaluationIT {
         var report = json.createObjectNode();
         report.put("startedAt", Instant.now().toString());
         report.put("split", cases.path("split").asText());
-        report.put("model", System.getProperty("ai.eval.model", "qwen3:4b"));
+        report.put("model", modelLabel());
+        report.put("provider", env.getProperty("app.ai-chat-provider", "qwen"));
         report.put("criteriaCarry", "last-returned");
         report.put("branchNames", branchNames(System.getProperty("ai.chat.branchNames", "fixture")));
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));
