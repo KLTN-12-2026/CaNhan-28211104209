@@ -532,6 +532,46 @@ public final class CriteriaResolver {
      * "hôm đó", so one day is never read as both the pickup and the return.
      */
     public static String withRelativeDates(String text, java.time.LocalDate today) {
+        return withRelativeDates(text, today, null);
+    }
+
+    /**
+     * TS1-CHATDAY (owner request 30/11/2026, "nhận 20/12 … trả vào ngày 22"): as above, then a bare day "ngày 22"
+     * (no month) is read in the month of the pickup day — the first full date of the message, else the pickup day
+     * already in the search — or in the next month when it is earlier than that day ("nhận 28/12, trả ngày 2" is
+     * 02/01). The pickup day itself and a day not on that calendar are left as written.
+     */
+    public static String withRelativeDates(String text, java.time.LocalDate today, String pickupDate) {
+        String dated = relativeDates(text, today);
+        if (dated == null) return null;
+        var full = fullDates(dated);
+        String anchor = !full.isEmpty() ? full.get(0) : pickupDate;
+        if (anchor == null) return dated;
+        try { return withBareDays(dated, java.time.LocalDate.parse(anchor)); }
+        catch (java.time.DateTimeException notADay) { return dated; } // a carried value is re-checked later, never trusted here
+    }
+
+    private static final java.util.regex.Pattern BARE_DAY = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}\\p{N}/])(ngày|ngay)\\s+([0-9]{1,2})(?![0-9]|\\s*(?:[/.-]\\s*[0-9]|tháng|thang|người|nguoi|chỗ|cho\\b|triệu|trieu|tr\\b|k\\b|nghìn|nghin|ngàn|ngan|đ|d\\b))");
+
+    static String withBareDays(String text, java.time.LocalDate anchor) {
+        var m = BARE_DAY.matcher(text);
+        var out = new StringBuilder();
+        while (m.find()) {
+            int day = Integer.parseInt(m.group(2));
+            java.time.LocalDate read = null;
+            try {
+                if (day > anchor.getDayOfMonth()) read = anchor.withDayOfMonth(day);
+                else if (day < anchor.getDayOfMonth()) read = anchor.plusMonths(1).withDayOfMonth(day);
+            } catch (java.time.DateTimeException notOnTheCalendar) { read = null; }
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                read == null ? m.group() : m.group(1) + " " + read.format(DAY_MONTH_YEAR)));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    private static String relativeDates(String text, java.time.LocalDate today) {
         if (text == null || today == null) return text;
         var m = RELATIVE_DAY.matcher(Normalizer.normalize(text, Normalizer.Form.NFC));
         var out = new StringBuilder();

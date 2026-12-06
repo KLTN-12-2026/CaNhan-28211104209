@@ -136,6 +136,33 @@ class ChatWrittenDateTest {
     }
 
     @Test
+    void aBareReturnDayIsReadInThePickupMonth() {
+        // TS1-CHATDAY (website 30/11/2026): "ngày 20/12 tôi muốn thuê xe và trả vào ngày 22, với giá tầm khoảng 3 triệu".
+        var today = java.time.LocalDate.of(2026, 11, 30);
+        String website = CriteriaResolver.withRelativeDates(
+            "ngày 20/12 tôi muốn thuê xe và trả vào ngày 22 , với giá tầm khoảng 3 triệu , có xe nào trong khoảng thời gian đó tôi có thể thuê không", today);
+        assertEquals(List.of("2026-12-20", "2026-12-22"), CriteriaResolver.fullDates(website), website);
+        assertTrue(website.contains("trả vào ngày 22/12/2026"), website);
+        assertTrue(website.contains("3 triệu"), website);
+        // Into the next month, and the pickup day kept in the search when the message has no full date.
+        assertEquals("nhận 28/12/2026, trả ngày 02/01/2027", CriteriaResolver.withRelativeDates("nhận 28/12, trả ngày 2", today));
+        assertEquals("trả ngày 22/12/2026", CriteriaResolver.withRelativeDates("trả ngày 22", today, "2026-12-20"));
+        // Not read: no pickup day, the pickup day itself, a day not on that calendar, counts and money after "ngày".
+        assertEquals("trả ngày 22", CriteriaResolver.withRelativeDates("trả ngày 22", today, null));
+        assertEquals("nhận 20/12/2026 trả ngày 20", CriteriaResolver.withRelativeDates("nhận 20/12 trả ngày 20", today));
+        assertEquals("nhận 30/01/2027 trả ngày 31/01/2027", CriteriaResolver.withRelativeDates("nhận 30/01/2027 trả ngày 31", today));
+        assertEquals("nhận 31/01/2027 trả ngày 30", CriteriaResolver.withRelativeDates("nhận 31/01/2027 trả ngày 30", today), "no 30/02");
+        assertEquals("nhận 20/12/2026, mỗi ngày 2 người", CriteriaResolver.withRelativeDates("nhận 20/12, mỗi ngày 2 người", today));
+        assertEquals("nhận 20/12/2026, ngày 25/12/2026", CriteriaResolver.withRelativeDates("nhận 20/12, ngày 25 tháng 12", today));
+
+        var answer = service.answer(renter, "trả vào ngày 22", List.of(),
+            new ChatVehicleSearch.Session("2026-12-20", null, null, null, null, null, null, "returnDate"), deadline());
+        assertEquals("2026-12-22", answer.criteria().returnDate());
+        assertEquals("pickupBranchId", answer.criteria().askedField());
+        assertEquals(List.of(ChatService.Guard.ANSWERED_WITHOUT_MODEL), answer.guards());
+    }
+
+    @Test
     void yearRulesOnTheirOwn() {
         var today = java.time.LocalDate.of(2026, 11, 30);
         assertEquals("thuê xe ngày 20/12/2026 nhé", CriteriaResolver.withYears("thuê xe ngày 20/12 nhé", today));

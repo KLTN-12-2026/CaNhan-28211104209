@@ -765,7 +765,7 @@ public class ChatService {
         if (search == null || choice != null || message == null) return message;
         if (session == null && !CriteriaResolver.asksForVehicles(message) && !CriteriaResolver.wantsVehicle(message)
             && !CriteriaResolver.asksWhichVehicles(message)) return message;
-        return CriteriaResolver.withRelativeDates(message, search.today());
+        return CriteriaResolver.withRelativeDates(message, search.today(), session == null ? null : session.pickupDate());
     }
 
     /** L2: a very short question whose two best entries score about the same. */
