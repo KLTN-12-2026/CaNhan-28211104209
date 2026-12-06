@@ -21,11 +21,11 @@ public class ChatTimings {
 
     /**
      * One question. {@code intent} is null when the request ended in an error ({@code status} then says which);
-     * {@code modelMs}, {@code usage} and {@code searchMs} are null when that stage did not run. {@code confirm} is the
+     * {@code modelMs} and {@code searchMs} are null when that stage did not run. {@code confirm} is the
      * second look's {@link Confirmation#label()} (RT-P1-CONFIRM3), null when it did not run.
      */
     public record Timing(String intent, int status, boolean modelCalled, boolean answeredWithoutModel, long retrieveMs,
-                         Long branchesMs, int branchReads, Long modelMs, QwenChatModel.Usage usage, Long searchMs,
+                         Long branchesMs, int branchReads, Long modelMs, Long searchMs,
                          long totalMs, String confirm) {}
 
     /**
@@ -74,14 +74,10 @@ public class ChatTimings {
             if (recent.size() == KEPT) recent.removeFirst();
             recent.addLast(t);
         }
-        var u = t.usage();
         LOGGER.info("ai_chat_timing intent={} status={} model_called={} without_model={} retrieve_ms={} branches_ms={} "
-                + "branch_reads={} model_ms={} ollama_total_ms={} ollama_load_ms={} prompt_tokens={} prompt_ms={} "
-                + "output_tokens={} output_ms={} search_ms={} total_ms={} confirm={}",
+                + "branch_reads={} model_ms={} search_ms={} total_ms={} confirm={}",
             t.intent(), t.status(), t.modelCalled(), t.answeredWithoutModel(), t.retrieveMs(), t.branchesMs(),
-            t.branchReads(), t.modelMs(), u == null ? null : u.totalMs(), u == null ? null : u.loadMs(),
-            u == null ? null : u.promptTokens(), u == null ? null : u.promptMs(), u == null ? null : u.outputTokens(),
-            u == null ? null : u.outputMs(), t.searchMs(), t.totalMs(), t.confirm());
+            t.branchReads(), t.modelMs(), t.searchMs(), t.totalMs(), t.confirm());
     }
 
     /** Oldest first. */
@@ -96,7 +92,6 @@ public class ChatTimings {
         Long branchesNanos;
         int branchReads;
         Long modelNanos;
-        QwenChatModel.Usage usage;
         Long searchNanos;
         boolean modelCalled;
         boolean answeredWithoutModel;
@@ -124,7 +119,7 @@ public class ChatTimings {
 
         Timing finish(String intent, int status) {
             return new Timing(intent, status, modelCalled, answeredWithoutModel, ms(retrieveNanos), ms(branchesNanos),
-                branchReads, ms(modelNanos), usage, ms(searchNanos), ms(since(started)), confirm);
+                branchReads, ms(modelNanos), ms(searchNanos), ms(since(started)), confirm);
         }
 
         private static Long ms(Long nanos) { return nanos == null ? null : Math.max(0, nanos) / 1_000_000; }

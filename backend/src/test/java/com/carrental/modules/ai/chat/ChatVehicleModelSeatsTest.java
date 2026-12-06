@@ -61,15 +61,15 @@ class ChatVehicleModelSeatsTest {
         search = new ChatVehicleSearch(branches, recommendations, CLOCK, () -> CATALOG);
     }
 
-    QwenChatModel.Criteria trip(Integer passengers, Long budget) {
-        return new QwenChatModel.Criteria("2027-01-11", "2027-01-14", "KDrive Đà Nẵng", null, passengers, budget, null, List.of());
+    ChatContract.Criteria trip(Integer passengers, Long budget) {
+        return new ChatContract.Criteria("2027-01-11", "2027-01-14", "KDrive Đà Nẵng", null, passengers, budget, null, List.of());
     }
 
-    ChatVehicleSearch.Result run(String message, QwenChatModel.Criteria drafted, ChatVehicleSearch.Session session) {
+    ChatVehicleSearch.Result run(String message, ChatContract.Criteria drafted, ChatVehicleSearch.Session session) {
         return search.run(renter, message, drafted, session, active);
     }
 
-    static final QwenChatModel.Criteria NOTHING = new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of());
+    static final ChatContract.Criteria NOTHING = new ChatContract.Criteria(null, null, null, null, null, null, null, List.of());
 
     @Test
     void theModelAskedForIsReadFromTheCatalogOrNamedWhenKDriveDoesNotHaveIt() {

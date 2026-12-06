@@ -4,8 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
@@ -13,16 +11,11 @@ import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import com.carrental.security.Actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -36,34 +29,22 @@ class ChatApprovedQuestionTest {
     final AtomicInteger calls = new AtomicInteger();
     final Actor renter = new Actor("u1", "USER", "Renter");
     AiDailyQuota quota;
-    HttpServer stub;
     ChatService service;
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+        var model = new ScriptedChatModel(call -> {
             calls.incrementAndGet();
-            byte[] body = JSON.writeValueAsBytes(Map.of("model", "qwen3:4b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get())));
-            exchange.sendResponseHeaders(200, body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+            return new ScriptedChatModel.Response(200, content.get());
         });
-        stub.start();
-        var model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:4b", new AiProviderCapacity(), new AiDiagnostics());
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(List.of(new RentalBranchCatalog.Item("dn", "KDrive Đà Nẵng")));
         quota = new AiDailyQuota(6, "10008888", true, Clock.systemUTC());
-        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
+        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class),
             quota, new ChatVehicleSearch(catalog, mock(RecommendationService.class)), new ChatTimings());
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     void modelSays(String intent, String reply, String... citations) throws Exception {
         content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "citations", List.of(citations))));

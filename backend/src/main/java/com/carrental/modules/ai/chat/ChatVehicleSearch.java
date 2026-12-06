@@ -108,8 +108,8 @@ public class ChatVehicleSearch {
     public List<RentalBranchCatalog.Item> activeBranches() { return branches.active(); }
 
     /** Branch names the message mentions and the gearbox it states: all the model may fill in. */
-    public QwenChatModel.SearchHints hints(String message, List<RentalBranchCatalog.Item> active) {
-        return new QwenChatModel.SearchHints(resolver.mentioned(message, active).names(), CriteriaResolver.statedTransmission(message));
+    public ChatContract.SearchHints hints(String message, List<RentalBranchCatalog.Item> active) {
+        return new ChatContract.SearchHints(resolver.mentioned(message, active).names(), CriteriaResolver.statedTransmission(message));
     }
 
     /**
@@ -164,14 +164,14 @@ public class ChatVehicleSearch {
     }
 
     /** P4-M4.4-F3: the model's criteria, with the full dates written in the message when the model gave none. */
-    public static QwenChatModel.Criteria withTextDates(QwenChatModel.Criteria drafted, String message) {
-        var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
+    public static ChatContract.Criteria withTextDates(ChatContract.Criteria drafted, String message) {
+        var c = drafted == null ? new ChatContract.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
         var dates = CriteriaResolver.fullDates(message);
         if (dates.size() == 1 && !dates.get(0).equals(c.pickupDate()) && CriteriaResolver.speaksOfPickup(message)
             && !CriteriaResolver.speaksOfReturn(message)) {
             // FT1: one written day said for the pickup ("nhận ở Đà Nẵng ngày 01/03/2027") is the pickup day, whatever
             // the model made of it; a return day the text does not write is dropped later anyway.
-            return new QwenChatModel.Criteria(dates.get(0), null, c.pickupBranchName(), c.returnBranchName(),
+            return new ChatContract.Criteria(dates.get(0), null, c.pickupBranchName(), c.returnBranchName(),
                 c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
         }
         if (c.pickupDate() != null || c.returnDate() != null) {
@@ -180,7 +180,7 @@ public class ChatVehicleSearch {
                 || dates.get(0).compareTo(dates.get(1)) >= 0) return c;
         }
         if (dates.isEmpty() || dates.size() > 2) return c;
-        return new QwenChatModel.Criteria(dates.get(0), dates.size() == 2 ? dates.get(1) : null, c.pickupBranchName(),
+        return new ChatContract.Criteria(dates.get(0), dates.size() == 2 ? dates.get(1) : null, c.pickupBranchName(),
             c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(), List.of());
     }
 
@@ -223,7 +223,7 @@ public class ChatVehicleSearch {
      * itself (a full date, a branch name, "4 người", "3 triệu"), the criteria for this turn without any model call.
      * Null when the message does not answer the asked field that way.
      */
-    public QwenChatModel.Criteria answerToAskedField(String message, Session session, List<RentalBranchCatalog.Item> active) {
+    public ChatContract.Criteria answerToAskedField(String message, Session session, List<RentalBranchCatalog.Item> active) {
         if (session == null) return null;
         var base = sanitize(session, ids(active));
         String asked = base.askedField();
@@ -251,7 +251,7 @@ public class ChatVehicleSearch {
             if (p && !r || !p && !r && "pickupBranchId".equals(asked)) pickupName = names.get(0);
             if (r && !p || !p && !r && "returnBranchId".equals(asked)) returnName = names.get(0);
         }
-        var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
+        var drafted = new ChatContract.Criteria(start, end, pickupName, returnName,
             CriteriaResolver.statedPassengersOrSeats(message, "passengers".equals(asked)),
             CriteriaResolver.chatBudget(message), null, List.of());
         var draft = resolve(message, drafted, base, active);
@@ -272,7 +272,7 @@ public class ChatVehicleSearch {
      * is no search under way, the message is not a plain revision (a question, a negation, another topic, a stop) or
      * it states nothing the backend can place: a single day or branch with no pickup or return word is not guessed.
      */
-    public QwenChatModel.Criteria revisionInSearch(String message, Session session, List<RentalBranchCatalog.Item> active) {
+    public ChatContract.Criteria revisionInSearch(String message, Session session, List<RentalBranchCatalog.Item> active) {
         if (session == null) return null;
         var base = sanitize(session, ids(active));
         if (!base.active() || !CriteriaResolver.plainAnswer(message) || CriteriaResolver.stopsSearch(message)) return null;
@@ -290,7 +290,7 @@ public class ChatVehicleSearch {
             if (pickup) pickupName = names.get(0);
             if (back) returnName = names.get(0);
         }
-        var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
+        var drafted = new ChatContract.Criteria(start, end, pickupName, returnName,
             CriteriaResolver.statedPassengers(message, false), CriteriaResolver.chatBudget(message), null, List.of());
         var d = resolve(message, drafted, base, active);
         boolean placed = d.pickupDate() != null || d.returnDate() != null || d.pickupBranchId() != null
@@ -303,7 +303,7 @@ public class ChatVehicleSearch {
     }
 
     /** This turn's values that the customer's own text supports (dates and branches as the parser checks them). */
-    private CriteriaExtractionService.Draft resolve(String message, QwenChatModel.Criteria c, Session base,
+    private CriteriaExtractionService.Draft resolve(String message, ChatContract.Criteria c, Session base,
                                                      List<RentalBranchCatalog.Item> active) {
         var extraction = new CriteriaParser.Extraction("NEEDS_CLARIFICATION", c.pickupDate(), c.returnDate(),
             c.pickupBranchName(), c.returnBranchName(), c.passengers(), c.budgetVndTotal(), c.transmission(),
@@ -326,10 +326,10 @@ public class ChatVehicleSearch {
             s.budgetVndTotal(), s.transmission(), s.askedField(), s.budgetPeriod(), model);
     }
 
-    public Result run(Actor actor, String message, QwenChatModel.Criteria drafted, Session session,
+    public Result run(Actor actor, String message, ChatContract.Criteria drafted, Session session,
                       List<RentalBranchCatalog.Item> active) {
         var base = withReadModel(sanitize(session, ids(active)));
-        var c = drafted == null ? new QwenChatModel.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
+        var c = drafted == null ? new ChatContract.Criteria(null, null, null, null, null, null, null, List.of()) : drafted;
         var resolved = resolve(message, c, base, active);
         // RT-CHAT-MODEL-SEATS: the model asked for this turn, else the one asked earlier (re-read, never trusted as sent).
         var catalog = models.get();

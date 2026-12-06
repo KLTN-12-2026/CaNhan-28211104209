@@ -9,67 +9,48 @@ import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.chat.ChatService.Guard;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
-/** C2.3: the production Qwen chat adapter against a loopback stub speaking the Ollama chat protocol. */
+/** C2.3: the chat service against a scripted model (no network); the Gemini transport is in GeminiChatModelTest. */
 class ChatServiceTest {
     static final ObjectMapper JSON = new ObjectMapper();
     static final KnowledgeBase KB = new KnowledgeBase(JSON);
     final AiProviderCapacity capacity = new AiProviderCapacity();
     final AiDiagnostics diagnostics = new AiDiagnostics();
-    final List<JsonNode> requests = new CopyOnWriteArrayList<>();
+    final List<ScriptedChatModel.Call> requests = new CopyOnWriteArrayList<>();
     final AtomicReference<String> content = new AtomicReference<>();
-    final AtomicReference<String> envelope = new AtomicReference<>();
     /** N2: the stub's answer to the confirmation call; confirmation calls are not in {@link #requests}. */
     final AtomicReference<String> confirm = new AtomicReference<>("{\"y_chinh\":\"x\",\"kq\":\"co\"}");
     final AtomicInteger confirmCalls = new AtomicInteger();
     final AtomicInteger status = new AtomicInteger(200);
-    HttpServer stub;
-    QwenChatModel model;
+    ScriptedChatModel model;
     ChatService service;
 
     @BeforeEach
-    void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            var request = JSON.readTree(exchange.getRequestBody().readAllBytes());
-            boolean confirming = request.path("format").path("properties").has("kq");
-            if (confirming) confirmCalls.incrementAndGet(); else requests.add(request);
-            String raw = confirming ? JSON.writeValueAsString(Map.of("message", Map.of("content", confirm.get()))) : envelope.get() != null ? envelope.get() : JSON.writeValueAsString(Map.of(
-                "model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get())));
-            byte[] body = raw.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status.get(), body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
-        });
-        stub.start();
-        model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:8b", capacity, diagnostics);
+    void start() {
+        model = new ScriptedChatModel(call -> {
+            if (call.confirming()) {
+                confirmCalls.incrementAndGet();
+                return new ScriptedChatModel.Response(status.get(), confirm.get());
+            }
+            requests.add(call);
+            return new ScriptedChatModel.Response(status.get(), content.get());
+        }, capacity, diagnostics);
         service = service(model);
     }
 
-    @AfterEach
-    void stop() { stub.stop(0); }
-
-    ChatService service(QwenChatModel m) {
+    ChatService service(ScriptedChatModel m) {
         var beans = new StaticListableBeanFactory();
-        if (m != null) beans.addBean("qwenChat", m);
-        return new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class));
+        if (m != null) beans.addBean("chatModel", m);
+        return new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class));
     }
 
     void model(String intent, String reply, String... citations) throws Exception {
@@ -102,53 +83,34 @@ class ChatServiceTest {
         assertEquals(KB.version(), a.knowledgeVersion());
 
         var sent = requests.get(0);
-        assertEquals("qwen3:8b", sent.path("model").asText());
-        assertFalse(sent.path("stream").asBoolean());
-        assertFalse(sent.path("think").asBoolean());
-        var citations = sent.path("format").path("oneOf").get(0).path("properties").path("citations");
-        assertEquals("K-B04", citations.path("items").path("enum").get(0).asText(), "citations are limited to offered passages");
-        assertEquals(sent.path("messages").size(), 2);
-        assertEquals("system", sent.path("messages").get(0).path("role").asText());
-        assertTrue(sent.path("messages").get(0).path("content").asText().contains("[K-B04]"));
-        assertEquals("Đơn chờ xác nhận được giữ bao lâu?", sent.path("messages").get(1).path("content").asText());
+        assertEquals("K-B04", sent.passageIds().get(0), "citations are limited to offered passages");
+        assertEquals(2, sent.messages().size());
+        assertEquals("system", sent.messages().get(0).get("role"));
+        assertTrue(sent.system().contains("[K-B04]"));
+        assertEquals("Đơn chờ xác nhận được giữ bao lâu?", sent.lastContent());
         for (String forbidden : List.of("demo-user", "Bearer", "userId"))
             assertFalse(sent.toString().contains(forbidden), forbidden);
         assertTrue(causes().contains(AiDiagnostics.Cause.SUCCESS));
     }
 
     @Test
-    void runtimeOptionsReachOllamaWithTheFormatRulesUnchanged() throws Exception {
-        // P1-M1.3 default: model kept loaded 30 minutes, GPU layers left to Ollama, context/output/temperature fixed.
+    void theFormatRulesComeFirstAndUnchanged() throws Exception {
         model("ANSWER", "Yêu cầu thuê được giữ lịch tối đa 2 giờ và không quá hết ngày nhận xe.", "K-B04");
         ask("Đơn chờ xác nhận được giữ bao lâu?");
-        var sent = requests.get(0);
-        assertEquals("30m", sent.path("keep_alive").asText());
-        var options = sent.path("options");
-        assertEquals(4096, options.path("num_ctx").asInt());
-        assertEquals(512, options.path("num_predict").asInt());
-        assertEquals(0.1, options.path("temperature").asDouble());
-        assertFalse(options.has("num_gpu"), "no num_gpu unless configured");
-        // The format rules are unchanged: in the live probe (P1-M1.3) even one extra rule ("JSON trên một dòng") made a
-        // licence question miss its answer 4 times out of 4 (search or refusal), so only runtime settings changed.
-        String system = sent.path("messages").get(0).path("content").asText();
-        assertTrue(system.startsWith(QwenChatModel.FORMAT_RULES), "the fixed part comes first, so it stays in Ollama's prompt cache");
-        assertTrue(system.endsWith("Tin nhắn không nêu chi nhánh đang hoạt động nào; để tên chi nhánh là null.\n"), system);
+        // P1-M1.3: in a live probe even one extra rule ("JSON trên một dòng") made a licence question miss its answer
+        // 4 times out of 4 (search or refusal), so the rules stay as they are.
+        String system = requests.get(0).system();
+        assertTrue(system.startsWith(ChatContract.FORMAT_RULES), "the fixed part comes first");
+        assertTrue(system.endsWith(ChatContract.branchLine(ChatContract.SearchHints.NONE)), system);
+        assertTrue(ChatContract.branchLine(ChatContract.SearchHints.NONE).startsWith("Tin nhắn không nêu chi nhánh"));
         assertFalse(system.contains("một dòng") || system.contains("tối đa 20 từ"), system);
-
-        // Configured: both values are sent as given.
-        model.setRuntimeOptions(new com.carrental.modules.ai.QwenRuntimeOptions("10m", 22));
-        ask("Đơn chờ xác nhận được giữ bao lâu?");
-        sent = requests.get(1);
-        assertEquals("10m", sent.path("keep_alive").asText());
-        assertEquals(22, sent.path("options").path("num_gpu").asInt());
-        assertEquals(4096, sent.path("options").path("num_ctx").asInt());
     }
 
     @Test
     void anUnofferedCitationIsDroppedAndAnAnswerLeftWithoutOneBecomesTheFallback() {
         var prompt = new ChatPromptBuilder(KB).build("Đơn chờ xác nhận được giữ bao lâu?", List.of(),
             new KnowledgeRetriever(KB).retrieve("Đơn chờ xác nhận được giữ bao lâu?"));
-        var a = service.check(new QwenChatModel.Reply("ANSWER", "Đơn được giữ 48 giờ.", List.of("K-Z99")), prompt,
+        var a = service.check(new ChatContract.Reply("ANSWER", "Đơn được giữ 48 giờ.", List.of("K-Z99")), prompt,
             "Đơn chờ xác nhận được giữ bao lâu?", false, new java.util.ArrayList<>());
         assertEquals(KB.fallbackReply(), a.reply());
         assertEquals(List.of(), a.citations());
@@ -367,7 +329,7 @@ class ChatServiceTest {
     @Test
     void aLooseMatchIsKeptOnlyWhenConfirmed() throws Exception {
         String loose = "Phí tuyến 500.000đ đúng không?";
-        model("ANSWER", QwenChatModel.CODE_ANSWER, "K-B03");
+        model("ANSWER", ChatContract.CODE_ANSWER, "K-B03");
         assertEquals(List.of("K-B03"), ask(loose).citations());
         assertEquals(1, confirmCalls.get());
         for (String no : List.of("{\"y_chinh\":\"x\",\"kq\":\"khong\"}", "not json", "{}")) {
@@ -377,7 +339,7 @@ class ChatServiceTest {
             assertEquals(KB.fallbackReply(), a.reply());
             assertTrue(a.guards().contains(Guard.NOT_CONFIRMED));
         }
-        model("ANSWER", QwenChatModel.CODE_ANSWER, "K-B07");
+        model("ANSWER", ChatContract.CODE_ANSWER, "K-B07");
         int before = confirmCalls.get();
         assertEquals(List.of("K-B07"), ask("Có phải đặt cọc không?").citations());
         assertEquals(before, confirmCalls.get(), "a close match needs no second call");
@@ -386,11 +348,11 @@ class ChatServiceTest {
     /** N2: the model picks a code; the customer reads the approved text. */
     @Test
     void replyCodesStandForTheApprovedText() throws Exception {
-        model("OUT_OF_SCOPE", QwenChatModel.CODE_ON_BEHALF);
+        model("OUT_OF_SCOPE", ChatContract.CODE_ON_BEHALF);
         assertEquals(answer("K-G02"), ask("Thương lượng thay mình").reply());
-        model("OUT_OF_SCOPE", QwenChatModel.CODE_OFF_TOPIC);
+        model("OUT_OF_SCOPE", ChatContract.CODE_OFF_TOPIC);
         assertEquals(answer("K-G01"), ask("Viết bài thơ mùa thu").reply());
-        model("ANSWER", QwenChatModel.CODE_NONE);
+        model("ANSWER", ChatContract.CODE_NONE);
         assertEquals(answer("K-G01"), ask("Kể tên ba loài chim").reply(), "no rental word and nothing near: off-topic");
         for (String service : List.of("Có ưu đãi giảm giá cho sinh viên không?", "Có chương trình tích điểm đổi vé máy bay không ạ?"))
             assertEquals(KB.fallbackReply(), ask(service).reply(), service);
@@ -456,7 +418,7 @@ class ChatServiceTest {
             new ChatPromptBuilder.Turn(ChatPromptBuilder.Role.USER, "Chào bạn"));
         var a = service.answer("Tôi tự hủy đơn trước bao lâu?", history, AiRequestDeadline.start(AiRequestDeadline.Operation.CHAT));
         assertEquals(answer("K-E01"), a.reply());
-        var sent = requests.get(requests.size() - 1).path("messages");
+        var sent = requests.get(requests.size() - 1).messages();
         assertEquals(3, sent.size(), "system, the honest user turn and the question");
         assertFalse(sent.toString().contains("200.000"), sent.toString());
     }
@@ -467,7 +429,7 @@ class ChatServiceTest {
         var quota = new com.carrental.modules.ai.AiDailyQuota(1, "10008888", true, java.time.Clock.systemUTC());
         var search = org.mockito.Mockito.mock(ChatVehicleSearch.class);
         org.mockito.Mockito.when(search.hints(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
-            .thenReturn(QwenChatModel.SearchHints.NONE);
+            .thenReturn(ChatContract.SearchHints.NONE);
         org.mockito.Mockito.when(search.searchRequested(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any())).thenReturn(true);
         org.mockito.Mockito.when(search.run(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString(),
@@ -475,9 +437,9 @@ class ChatServiceTest {
             .thenThrow(new IllegalStateException("recommendation down"))
             .thenReturn(new ChatVehicleSearch.Result("ASK_MISSING", "Bạn nhận xe ngày nào?", null, List.of("pickupDate"), List.of()));
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         var withSearch = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
-            beans.getBeanProvider(QwenChatModel.class), quota, search);
+            beans.getBeanProvider(ChatModel.class), quota, search);
         var renter = new com.carrental.security.Actor("u1", "USER", "Renter");
         model("ASK_MISSING", "Bạn nhận xe ngày nào?");
         assertThrows(IllegalStateException.class, () -> withSearch.answer(renter, "Tìm xe 4 người", List.of(), null,
@@ -517,7 +479,7 @@ class ChatServiceTest {
         var expected = offered.stream().filter(List.of("K-E01", "K-E02")::contains).toList();
         assertEquals(expected, a.citations());
         assertEquals(new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
-            new StaticListableBeanFactory().getBeanProvider(QwenChatModel.class)).approvedText(expected), a.reply());
+            new StaticListableBeanFactory().getBeanProvider(ChatModel.class)).approvedText(expected), a.reply());
         assertEquals(List.of(Guard.UNKNOWN_CITATION), a.guards());
         assertFalse(a.reply().contains(ChatService.EXPERIMENTAL_NOTICE), "RT-QRREAL2: K-E02 is no longer a trial policy");
         assertTrue(a.citations().size() <= ChatService.MAX_ANSWER_ENTRIES);
@@ -533,10 +495,9 @@ class ChatServiceTest {
             content.set(bad);
             assertEquals(503, assertThrows(DomainException.class, () -> ask("Xe có bảo hiểm không?")).status.value(), bad);
         }
-        content.set("{\"intent\":\"ANSWER\",\"reply\":\"x\",\"citations\":[]}");
-        envelope.set("{\"done\":false,\"message\":{\"role\":\"assistant\",\"content\":\"{}\"}}");
+        content.set(null);
         assertEquals(503, assertThrows(DomainException.class, () -> ask("Xe có bảo hiểm không?")).status.value());
-        envelope.set(null);
+        content.set("{\"intent\":\"ANSWER\",\"reply\":\"x\",\"citations\":[]}");
         status.set(500);
         assertEquals(503, assertThrows(DomainException.class, () -> ask("Xe có bảo hiểm không?")).status.value());
         assertTrue(causes().containsAll(List.of(AiDiagnostics.Cause.PROVIDER_HTTP, AiDiagnostics.Cause.SCHEMA_INVALID, AiDiagnostics.Cause.ENVELOPE_INVALID)));
@@ -546,7 +507,7 @@ class ChatServiceTest {
     @Test
     void busyProviderIs429AndADisabledModelIs503() throws Exception {
         model("ANSWER", KB.fallbackReply());
-        try (var held = capacity.acquire(AiProviderCapacity.Provider.QWEN)) {
+        try (var held = capacity.acquire(AiProviderCapacity.Provider.GEMINI)) {
             var busy = assertThrows(DomainException.class, () -> ask("Xe có bảo hiểm không?"));
             assertEquals(429, busy.status.value());
         }
@@ -558,24 +519,16 @@ class ChatServiceTest {
         assertEquals(0, requests.size(), "refused input never reaches the model");
     }
 
-    @Test
-    void onlyLoopbackAndSupportedModelsAreAccepted() {
-        assertThrows(IllegalArgumentException.class, () -> new QwenChatModel(JSON, URI.create("http://example.com/api/chat"),
-            Duration.ofSeconds(1), "qwen3:8b", capacity, diagnostics));
-        assertThrows(IllegalArgumentException.class, () -> new QwenChatModel(JSON, URI.create("http://127.0.0.1:1/api/chat"),
-            Duration.ofSeconds(1), "llama3", capacity, diagnostics));
-    }
-
     /** N2: the smaller model swaps day and month; two written days win only over days that are not written. */
     @Test
     void writtenDatesReplaceOnlyDraftedDatesThatAreNotWritten() {
         String text = "Thuê xe từ 06/12/2026 đến 08/12/2026";
-        var swapped = new QwenChatModel.Criteria("2026-06-12", "2026-08-12", null, null, 4, null, null, List.of());
+        var swapped = new ChatContract.Criteria("2026-06-12", "2026-08-12", null, null, 4, null, null, List.of());
         var fixed = ChatVehicleSearch.withTextDates(swapped, text);
         assertEquals("2026-12-06", fixed.pickupDate());
         assertEquals("2026-12-08", fixed.returnDate());
         assertEquals(4, fixed.passengers());
-        var written = new QwenChatModel.Criteria("2026-12-06", null, null, null, null, null, null, List.of());
+        var written = new ChatContract.Criteria("2026-12-06", null, null, null, null, null, null, List.of());
         assertSame(written, ChatVehicleSearch.withTextDates(written, text));
         assertSame(swapped, ChatVehicleSearch.withTextDates(swapped, "Thuê xe ngày 06/12/2026"));
     }

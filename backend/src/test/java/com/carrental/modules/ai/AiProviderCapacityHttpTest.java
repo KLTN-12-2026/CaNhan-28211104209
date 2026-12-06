@@ -1,13 +1,10 @@
 package com.carrental.modules.ai;
 
-import com.carrental.modules.ai.parser.QwenCriteriaParser;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -84,7 +81,7 @@ class AiProviderCapacityHttpTest {
             }
         });
         server.start();
-        endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/api/chat");
+        endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
     }
 
     @AfterEach
@@ -101,17 +98,6 @@ class AiProviderCapacityHttpTest {
         if (serverExecutor != null) {
             serverExecutor.shutdownNow();
         }
-    }
-
-    @Test
-    void qwenCapacityIsSharedAcrossDistinctAdapterInstances() throws Exception {
-        // G3: the itinerary no longer calls Qwen; two adapter instances still share the single Qwen permit.
-        var parser = parser();
-        var other = parser();
-
-        assertBusyAcrossAdapters(parser, other);
-        assertEquals(2, requestCount.get());
-        assertEquals(1, maximumActive.get());
     }
 
     @Test
@@ -164,112 +150,6 @@ class AiProviderCapacityHttpTest {
         assertTrue(diagnostics.snapshot().stream().anyMatch(event -> event.cause() == AiDiagnostics.Cause.DEADLINE));
     }
 
-    @Test
-    void providerTimeoutCancelsActualHttpAndReleasesSharedPermitForOtherAdapter() throws Exception {
-        var diagnostics = new AiDiagnostics();
-        var parser = new QwenCriteriaParser(json, endpoint, Duration.ofMillis(300), "qwen3:8b", capacity, diagnostics);
-        var other = parser();
-        entered = new CountDownLatch(1);
-        release = new CountDownLatch(1);
-        handlerFinished = new CountDownLatch(1);
-        bodyHoldsRemaining.set(1);
-
-        Future<com.carrental.exception.DomainException> failedParser = calls.submit(() ->
-            assertThrows(com.carrental.exception.DomainException.class,
-                () -> parser.parse("synthetic timeout request",
-                    AiRequestDeadline.start(Duration.ofSeconds(3), AiRequestDeadline.Operation.CRITERIA_EXTRACTION))));
-        assertTrue(entered.await(3, TimeUnit.SECONDS), "Parser request should reach a held HTTP response body.");
-        var busyOther = assertThrows(com.carrental.exception.DomainException.class, () -> other.parse("synthetic request"));
-        assertEquals(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, busyOther.status);
-
-        var failure = failedParser.get(3, TimeUnit.SECONDS);
-        assertEquals(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, failure.status);
-        assertTrue(diagnostics.snapshot().stream()
-            .anyMatch(event -> event.cause() == AiDiagnostics.Cause.PROVIDER_TIMEOUT));
-        release.countDown();
-        assertTrue(handlerFinished.await(2, TimeUnit.SECONDS), "Cancelled HTTP response handler should finish.");
-
-        assertEquals("NEEDS_CLARIFICATION", other.parse("synthetic request").intent());
-        assertEquals(2, requestCount.get());
-        assertEquals(1, maximumActive.get(), "Recovered shared capacity must not be over-released.");
-    }
-
-    @Test
-    void interruptedActualHttpCallClosesTransportAndReleasesPermitWithoutLosingInterrupt() throws Exception {
-        var diagnostics = new AiDiagnostics();
-        var parser = new QwenCriteriaParser(json, endpoint, Duration.ofSeconds(2), "qwen3:8b", capacity, diagnostics);
-        var other = parser();
-        entered = new CountDownLatch(1);
-        release = new CountDownLatch(1);
-        handlerFinished = new CountDownLatch(1);
-        bodyHoldsRemaining.set(1);
-        var finished = new CountDownLatch(1);
-        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
-        var interruptPreserved = new java.util.concurrent.atomic.AtomicInteger();
-        Thread caller = new Thread(() -> {
-            try {
-                parser.parse("synthetic interrupt request",
-                    AiRequestDeadline.start(Duration.ofSeconds(4), AiRequestDeadline.Operation.CRITERIA_EXTRACTION));
-            } catch (Throwable error) {
-                failure.set(error);
-                interruptPreserved.set(Thread.currentThread().isInterrupted() ? 1 : 0);
-            } finally {
-                finished.countDown();
-            }
-        });
-        caller.start();
-        assertTrue(entered.await(3, TimeUnit.SECONDS), "Parser request should reach a held HTTP response body.");
-        caller.interrupt();
-        assertTrue(finished.await(3, TimeUnit.SECONDS), "Interrupted adapter call must clean up within a bound.");
-        caller.join(1000);
-        assertFalse(caller.isAlive());
-
-        assertInstanceOf(com.carrental.exception.DomainException.class, failure.get());
-        assertEquals(1, interruptPreserved.get(), "The parser adapter must restore the caller interrupt flag.");
-        assertTrue(diagnostics.snapshot().stream()
-            .anyMatch(event -> event.cause() == AiDiagnostics.Cause.INTERRUPTED));
-        release.countDown();
-        assertTrue(handlerFinished.await(2, TimeUnit.SECONDS), "Interrupted HTTP response handler should finish.");
-
-        assertEquals("NEEDS_CLARIFICATION", other.parse("synthetic request").intent());
-        assertEquals(2, requestCount.get());
-        assertEquals(1, maximumActive.get(), "Recovered shared capacity must remain bounded to one Qwen request.");
-    }
-
-    private void assertBusyAcrossAdapters(QwenCriteriaParser parser, QwenCriteriaParser other)
-            throws Exception {
-        entered = new CountDownLatch(1);
-        release = new CountDownLatch(1);
-        holdsRemaining.set(1);
-        Future<?> first;
-
-        first = calls.submit(() -> parser.parse("synthetic request"));
-        assertTrue(entered.await(3, TimeUnit.SECONDS), "Parser request should reach the controlled HTTP handler.");
-        var otherBusy = assertThrows(com.carrental.exception.DomainException.class, () -> other.parse("synthetic request"));
-        assertEquals(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, otherBusy.status);
-        assertEquals(1, requestCount.get());
-        release.countDown();
-        first.get(3, TimeUnit.SECONDS);
-
-        entered = new CountDownLatch(1);
-        release = new CountDownLatch(1);
-        holdsRemaining.set(1);
-        Future<?> second = calls.submit(() -> other.parse("synthetic request"));
-        assertTrue(entered.await(3, TimeUnit.SECONDS), "The other adapter's request should reach the controlled HTTP handler.");
-        var parserBusy = assertThrows(
-            com.carrental.exception.DomainException.class,
-            () -> parser.parse("synthetic request")
-        );
-        assertEquals(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, parserBusy.status);
-        assertEquals(2, requestCount.get());
-        release.countDown();
-        second.get(3, TimeUnit.SECONDS);
-    }
-
-    private QwenCriteriaParser parser() {
-        return new QwenCriteriaParser(json, endpoint, Duration.ofSeconds(2), "qwen3:8b", capacity);
-    }
-
     private byte[] response(byte[] requestBody) throws Exception {
         if (requestBody.length == 0) {
             return json.writeValueAsBytes(java.util.Map.of(
@@ -281,21 +161,7 @@ class AiProviderCapacityHttpTest {
                 ))
             ));
         }
-        JsonNode request = json.readTree(requestBody);
-        if (request.path("format").path("properties").has("intent")) {
-            return envelope("{\"intent\":\"NEEDS_CLARIFICATION\",\"pickupDate\":null,\"returnDate\":null,"
-                + "\"pickupBranchName\":null,\"returnBranchName\":null,\"passengers\":null,"
-                + "\"budgetVndTotal\":null,\"transmission\":null,\"unresolvedFields\":[],\"conflicts\":[]}");
-        }
         throw new IllegalStateException("Unknown test provider request.");
-    }
-
-    private byte[] envelope(String content) throws Exception {
-        return json.writeValueAsBytes(java.util.Map.of(
-            "done", true,
-            "done_reason", "stop",
-            "message", java.util.Map.of("role", "assistant", "content", content)
-        ));
     }
 
     private static List<OsrmRoutingClient.Point> points() {

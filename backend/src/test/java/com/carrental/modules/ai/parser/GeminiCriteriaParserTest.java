@@ -102,7 +102,7 @@ class GeminiCriteriaParserTest {
         assertEquals(AiDiagnostics.Provider.GEMINI, diagnostics.snapshot().get(0).provider());
     }
 
-    @Test void conflictAndOutOfScopeMatchTheQwenReading() throws Exception {
+    @Test void conflictAndOutOfScopeAreReadAsDecisions() throws Exception {
         var p = parser(200, envelope("{\"decision\":\"CONFLICT\"}"));
         var conflict = p.parse("vừa nhận Đà Nẵng vừa nhận Huế cùng lúc", deadline(), List.of("Đà Nẵng", "Huế"));
         assertEquals("NEEDS_CLARIFICATION", conflict.intent()); assertEquals(List.of("conflicts"), conflict.conflicts());

@@ -14,9 +14,7 @@ import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.http.HttpStatus;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.core.read.ListAppender;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -34,11 +32,11 @@ class GeminiChatModelTest {
         "pickupDate":"2026-12-10","returnDate":"2026-12-12","pickupBranchName":"Đà Nẵng",
         "returnBranchName":null,"passengers":4,"budgetVndTotal":3000000,"transmission":"AUTO","unresolvedFields":[]}}
         """;
-    static final QwenChatModel.SearchHints HINTS = new QwenChatModel.SearchHints(List.of("Đà Nẵng"), "AUTO");
-    HttpServer stub, qwenStub;
+    static final ChatContract.SearchHints HINTS = new ChatContract.SearchHints(List.of("Đà Nẵng"), "AUTO");
+    HttpServer stub;
     ExecutorService executor;
     final AtomicReference<String> raw = new AtomicReference<>();
-    final AtomicInteger status = new AtomicInteger(200), qwenCalls = new AtomicInteger();
+    final AtomicInteger status = new AtomicInteger(200);
     final AtomicLong delay = new AtomicLong();
     /** Statuses answered first, one per request, before falling back to {@link #status}. */
     final Queue<Integer> statuses = new ConcurrentLinkedQueue<>();
@@ -67,9 +65,6 @@ class GeminiChatModelTest {
             finally { exchange.close(); }
         });
         stub.start();
-        qwenStub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        qwenStub.createContext("/", e -> { qwenCalls.incrementAndGet(); e.sendResponseHeaders(500, -1); e.close(); });
-        qwenStub.start();
         endpoint = URI.create("http://127.0.0.1:" + stub.getAddress().getPort()
             + "/v1beta/models/" + MODEL + ":generateContent");
         model = create(200, Clock.systemUTC(), Duration.ofSeconds(2));
@@ -77,7 +72,7 @@ class GeminiChatModelTest {
     }
 
     @AfterEach void stop() throws Exception {
-        stub.stop(0); qwenStub.stop(0); executor.shutdownNow();
+        stub.stop(0); executor.shutdownNow();
         assertTrue(executor.awaitTermination(3, TimeUnit.SECONDS));
     }
 
@@ -95,7 +90,7 @@ class GeminiChatModelTest {
             new ChatPromptBuilder.Message("assistant", "Bạn cần biết gì?"),
             new ChatPromptBuilder.Message("user", "Đơn chờ xác nhận được giữ bao lâu?")), List.of("K-B04"), "v1");
     }
-    QwenChatModel.Reply ask() { return model.ask(prompt(), AiRequestDeadline.start(), HINTS); }
+    ChatContract.Reply ask() { return model.ask(prompt(), AiRequestDeadline.start(), HINTS); }
     DomainException error(int code, String contains) {
         var error = assertThrows(DomainException.class, this::ask);
         assertEquals(code, error.status.value());
@@ -161,7 +156,7 @@ class GeminiChatModelTest {
         assertNull(c.pickupDate()); assertNull(c.passengers()); assertNull(c.budgetVndTotal());
         assertEquals(List.of(), c.unresolvedFields());
         reply(SEARCH.replace("2026-12-10", "2026-02-30"));
-        assertNull(ask().criteria().pickupDate(), "invalid dates become missing, same as Qwen");
+        assertNull(ask().criteria().pickupDate(), "invalid dates become missing (ChatContract)");
     }
 
     @ParameterizedTest @ValueSource(strings = {
@@ -451,27 +446,15 @@ class GeminiChatModelTest {
         assertEquals(3, requests.size());
     }
 
-    @Test void selectorUsesGeminiEvenWithQwenPresentAndNeverFallsBack() {
-        var beans = new StaticListableBeanFactory();
-        beans.addBean("gemini", model);
-        var qwen = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + qwenStub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(1), "qwen3:4b", capacity, diagnostics);
-        beans.addBean("qwen", qwen);
-        var config = new ChatModelConfiguration();
-        ChatModel selected = config.selectedChatModel("gemini", beans.getBeanProvider(QwenChatModel.class),
-            beans.getBeanProvider(GeminiChatModel.class));
-        assertSame(model, selected);
-        selected.ask(prompt(), AiRequestDeadline.start(), HINTS);
+    @Test void providerErrorsAreNeverAnsweredByAnotherModel() {
+        model.ask(prompt(), AiRequestDeadline.start(), HINTS);
         for (int code : List.of(400, 401, 403, 429, 500)) {
             status.set(code);
-            assertThrows(DomainException.class, () -> selected.ask(prompt(), AiRequestDeadline.start(), HINTS));
-            assertFalse(selected.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+            assertThrows(DomainException.class, () -> model.ask(prompt(), AiRequestDeadline.start(), HINTS));
+            assertFalse(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
         }
-        assertEquals(0, qwenCalls.get());
-        assertSame(qwen, config.selectedChatModel("qwen", beans.getBeanProvider(QwenChatModel.class),
-            beans.getBeanProvider(GeminiChatModel.class)));
-        assertThrows(IllegalArgumentException.class, () -> config.selectedChatModel("typo",
-            beans.getBeanProvider(QwenChatModel.class), beans.getBeanProvider(GeminiChatModel.class)));
+        assertThrows(IllegalArgumentException.class, () -> new ChatModelConfiguration("typo"));
+        assertThrows(IllegalArgumentException.class, () -> new ChatModelConfiguration("qwen"), "RM-QWEN: no local provider");
     }
 
     @Test void missingKeyStartsButEveryCallIs503WithoutHttpAndModelHostAreRestricted() {
@@ -482,7 +465,7 @@ class GeminiChatModelTest {
             .withPropertyValues("app.ai-chat-provider=gemini", "GEMINI_API_KEY=")
             .run(context -> {
                 assertNull(context.getStartupFailure());
-                var selected = (GeminiChatModel) context.getBean("selectedChatModel");
+                var selected = context.getBean(GeminiChatModel.class);
                 assertFalse(selected.configured());
                 var error = assertThrows(DomainException.class, () -> selected.ask(prompt(), AiRequestDeadline.start(), HINTS));
                 assertEquals(503, error.status.value());

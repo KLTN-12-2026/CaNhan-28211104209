@@ -22,7 +22,7 @@ import org.springframework.http.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=gemini-chat-http-test-secret-at-least-32-bytes",
     "app.ai-chat-provider=gemini", "GEMINI_API_KEY=fake-http-test-key",
-    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-criteria-provider=none",
     "app.seed-enabled=true", "app.seed-password=GeminiChatOnly123!",
     "spring.datasource.url=jdbc:h2:mem:gemini_chat_http;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
     "spring.datasource.username=sa", "spring.datasource.password=",
@@ -30,9 +30,9 @@ import org.springframework.http.*;
 })
 @Import(GeminiChatHttpTest.Config.class)
 class GeminiChatHttpTest {
-    static HttpServer geminiStub, qwenStub;
+    static HttpServer geminiStub;
     static final List<JsonNode> REQUESTS = new CopyOnWriteArrayList<>();
-    static final AtomicInteger STATUS = new AtomicInteger(200), QWEN_CALLS = new AtomicInteger();
+    static final AtomicInteger STATUS = new AtomicInteger(200);
     static final String QUESTION = "Đơn chờ xác nhận được giữ bao lâu?";
     @TestConfiguration static class Config {
         @Bean @Primary Clock geminiTestClock() {
@@ -53,25 +53,14 @@ class GeminiChatHttpTest {
                 URI.create("http://127.0.0.1:" + geminiStub.getAddress().getPort() + "/generateContent"),
                 Duration.ofSeconds(3), new GeminiDailyLimit(Clock.systemUTC(), 200, 1000), capacity, diagnostics);
         }
-        @Bean QwenChatModel scriptedUnusedQwen(ObjectMapper mapper, AiProviderCapacity capacity,
-                                                AiDiagnostics diagnostics) throws Exception {
-            qwenStub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            qwenStub.createContext("/", exchange -> {
-                QWEN_CALLS.incrementAndGet(); exchange.sendResponseHeaders(500, -1); exchange.close();
-            });
-            qwenStub.start();
-            return new QwenChatModel(mapper, URI.create("http://127.0.0.1:" + qwenStub.getAddress().getPort()),
-                Duration.ofSeconds(1), "qwen3:4b", capacity, diagnostics);
-        }
     }
     @AfterAll static void stop() {
         if (geminiStub != null) geminiStub.stop(0);
-        if (qwenStub != null) qwenStub.stop(0);
     }
     @Autowired TestRestTemplate http;
     @Autowired TokenService tokens;
     @Autowired AccountService accounts;
-    @Autowired @Qualifier("selectedChatModel") ChatModel selected;
+    @Autowired ChatModel selected;
     @Autowired @Qualifier("scriptedGemini") GeminiChatModel scripted;
 
     HttpHeaders headers() {
@@ -89,7 +78,7 @@ class GeminiChatHttpTest {
     }
 
     @Test void selectedGeminiHttpContractPrivacyAndUserQuota() {
-        assertSame(scripted, selected, "Spring selects exactly the loopback Gemini bean, never Qwen or the production endpoint");
+        assertSame(scripted, selected, "Spring selects exactly the loopback Gemini bean, never the production endpoint");
         assertEquals(10, remaining());
         for (String pii : List.of("a@b.vn", "0901234567", "123456789012")) {
             assertEquals(400, chat(Map.of("message", QUESTION + " " + pii)).getStatusCode().value());
@@ -122,7 +111,6 @@ class GeminiChatHttpTest {
         var fields = new HashSet<String>(); body.fieldNames().forEachRemaining(fields::add);
         assertEquals(Set.of("intent", "reply", "citations", "knowledgeVersion", "criteria", "missing",
             "cards", "options", "followUps", "quota"), fields);
-        assertEquals(0, QWEN_CALLS.get(), "no Qwen requests on either Gemini success or failure");
         assertFalse(body.toString().contains("fake-http-test-key"));
     }
 }

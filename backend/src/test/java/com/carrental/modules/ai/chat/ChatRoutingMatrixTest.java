@@ -5,8 +5,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
@@ -15,16 +13,12 @@ import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import com.carrental.security.Actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -34,7 +28,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -82,7 +75,6 @@ class ChatRoutingMatrixTest {
     final Actor renter = new Actor("u1", "USER", "Renter");
     final List<RentalBranchCatalog.Item> active = List.of(new RentalBranchCatalog.Item("dn", "KDrive Đà Nẵng"),
         new RentalBranchCatalog.Item("hn", "KDrive Hà Nội"));
-    HttpServer stub;
     RecommendationService recommendations;
     AiDailyQuota quota;
     ChatService service;
@@ -90,31 +82,20 @@ class ChatRoutingMatrixTest {
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+        var model = new ScriptedChatModel(call -> {
             modelCalls.incrementAndGet();
-            byte[] body = JSON.writeValueAsString(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get()))).getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+            return new ScriptedChatModel.Response(200, content.get());
         });
-        stub.start();
-        var model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:8b", new AiProviderCapacity(), new AiDiagnostics());
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
         ChatSearchTestFacts.available(recommendations);
         quota = new AiDailyQuota(10_000, "10008888", true, Clock.systemUTC());
-        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
+        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class),
             quota, new ChatVehicleSearch(catalog, recommendations, CLOCK), timings = new ChatTimings());
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     /** The stub's reply for a label. A search label drafts the full dates the message writes, as the model would. */
     void modelSays(String label, String message) throws Exception {

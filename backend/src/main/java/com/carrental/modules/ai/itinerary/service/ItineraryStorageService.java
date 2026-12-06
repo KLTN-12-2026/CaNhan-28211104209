@@ -81,7 +81,7 @@ public class ItineraryStorageService {
             throw DomainException.bad("Danh sách địa điểm lưu không được để trống.");
         }
 
-        // Tái thẩm định toàn vẹn trực tiếp từ server facts và OSRM chặng (F02: Không gọi lại Qwen)
+        // Tái thẩm định toàn vẹn trực tiếp từ server facts và OSRM chặng (F02: không gọi lại mô hình ngôn ngữ)
         var verified = previewService.revalidateOrderedLocations(
             actor,
             request.tripDate(),

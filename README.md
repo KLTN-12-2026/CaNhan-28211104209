@@ -82,6 +82,8 @@ Mở `http://127.0.0.1:5173`. Script dùng API mode, proxy `/api/v1` sang backen
 
 ### Một lệnh, bật sẵn cọc QR DEMO và AI (máy local tự kiểm thử)
 
+Cần JDK **21** (script đọc `JAVA_HOME`, hoặc `KDRIVE_JAVA_HOME` nếu muốn dùng JDK khác) và Python **3**. `backend/.env.local` cần thêm `EMAIL_OTP_SECRET` (ít nhất 32 byte) và `MAIL_MODE` như trong [hướng dẫn database](database/README.md); thiếu hai biến này backend dừng khi khởi động.
+
 ```bash
 python scripts/operations/start-local-full.py
 ```
@@ -90,12 +92,12 @@ Trên Windows có thể bấm đúp `scripts/start-local-full.cmd`. Script đọ
 
 Trình tự chạy:
 
-1. Trợ lý mặc định dùng Gemini với khóa `GEMINI_API_KEY` trong `.env.local`; thiếu khóa thì script cảnh báo (không in khóa) và trợ lý trả 503, khách vẫn dùng biểu mẫu. Chỉ khi `AI_CHAT_PROVIDER=qwen` hoặc `AI_CRITERIA_PROVIDER=qwen`, script mới bật `QWEN_PARSER_ENABLED=true` và kiểm Ollama: cổng 11434 đã mở thì dùng lại, chưa thì tự chạy `ollama serve` và báo khi thiếu model `qwen3:4b`.
+1. Trợ lý mặc định dùng Gemini với khóa `GEMINI_API_KEY` trong `.env.local`; thiếu khóa thì script cảnh báo (không in khóa) và trợ lý trả 503, khách vẫn dùng biểu mẫu. `AI_CHAT_PROVIDER`/`AI_CRITERIA_PROVIDER` chỉ nhận `gemini` hoặc `none` (tắt); giá trị khác thì script dừng trước khi khởi động gì. Script không kiểm hay khởi động Ollama.
 2. Build lại JAR khi JAR thiếu hoặc cũ hơn source. Bước này bỏ qua test nên không thay `./mvnw verify`.
 3. Chạy backend bằng JDK 21, in provider và trạng thái của chat/đọc nhu cầu từ health, rồi chạy Vite ở chế độ API, chờ health cả hai.
 4. In địa chỉ `http://127.0.0.1:5173` và thư mục log `.runtime/local-full/<thời điểm>/`.
 
-Ctrl+C chỉ dừng các tiến trình do script khởi động; Ollama đã chạy từ trước vẫn giữ nguyên.
+Ctrl+C chỉ dừng các tiến trình do script khởi động.
 
 Script dừng với thông báo, không dừng dịch vụ khác, khi:
 
@@ -104,7 +106,7 @@ Script dừng với thông báo, không dừng dịch vụ khác, khi:
 - MySQL chưa mở (script không khởi động Docker);
 - cổng 8080/5173 đang bận.
 
-Script không in secrets. Đơn mới tạo trong lúc chạy sẽ lưu chính sách cọc QR DEMO; đơn cũ giữ chính sách đã lưu. VNPAY cần merchant thật. Vẽ tuyến/hành trình cần OSRM: bật container OSRM trước (script không khởi động Docker), rồi chạy với `--routing` để bật `AI_ROUTING_ENABLED=true`; thiếu OSRM ở 127.0.0.1:5000 thì script dừng với thông báo. Tùy chọn: `--routing`, `--no-ollama`, `--skip-build`, `--rebuild`, `--env-file`, `--backend-port`, `--frontend-port`.
+Script không in secrets. Đơn mới tạo trong lúc chạy sẽ lưu chính sách cọc QR DEMO; đơn cũ giữ chính sách đã lưu. VNPAY cần merchant thật. Vẽ tuyến/hành trình cần OSRM: bật container OSRM trước (script không khởi động Docker), rồi chạy với `--routing` để bật `AI_ROUTING_ENABLED=true`; thiếu OSRM ở 127.0.0.1:5000 thì script dừng với thông báo. Tùy chọn: `--routing`, `--skip-build`, `--rebuild`, `--env-file`, `--backend-port`, `--frontend-port`.
 
 ## Nhóm người sử dụng
 

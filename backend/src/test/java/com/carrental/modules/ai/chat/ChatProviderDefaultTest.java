@@ -11,8 +11,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.io.ClassPathResource;
 
 /**
- * G1 (RT-GEM-CHAT): production chat defaults to Gemini. Test suites pin qwen in test application.properties,
- * so this class checks the production default without that file.
+ * G1 (RT-GEM-CHAT): production chat defaults to Gemini. Test suites turn the model off (none) in test
+ * application.properties, so this class checks the production default without that file.
  */
 class ChatProviderDefaultTest {
     private ApplicationContextRunner runner() {
@@ -36,22 +36,24 @@ class ChatProviderDefaultTest {
     @Test void noProviderSettingSelectsGemini() {
         runner().withPropertyValues("GEMINI_API_KEY=fake-default-test-key").run(context -> {
             assertNull(context.getStartupFailure());
-            var selected = context.getBean("selectedChatModel", ChatModel.class);
+            var selected = context.getBean(ChatModel.class);
             assertInstanceOf(GeminiChatModel.class, selected);
             assertEquals("gemini-3.5-flash-lite", selected.model());
             assertTrue(((GeminiChatModel) selected).configured());
         });
     }
 
-    @Test void qwenIsStillSelectableAndGeminiIsThenNotCreated() {
-        runner().withPropertyValues("app.ai-chat-provider=qwen", "GEMINI_API_KEY=fake-default-test-key").run(context -> {
+    @Test void noneTurnsTheChatModelOff() {
+        runner().withPropertyValues("app.ai-chat-provider=none", "GEMINI_API_KEY=fake-default-test-key").run(context -> {
             assertNull(context.getStartupFailure());
-            assertTrue(context.getBeansOfType(GeminiChatModel.class).isEmpty(), "no Gemini bean when qwen is chosen");
+            assertTrue(context.getBeansOfType(ChatModel.class).isEmpty(), "no chat model when none is chosen");
         });
     }
 
-    @Test void unknownProviderStillFailsStartup() {
-        runner().withPropertyValues("app.ai-chat-provider=openai").run(context ->
-            assertNotNull(context.getStartupFailure()));
+    @Test void unknownProviderFailsStartup() {
+        // RM-QWEN (05/12/2026): the local Qwen provider was removed; qwen is now an unknown value like any other.
+        for (String provider : java.util.List.of("openai", "qwen"))
+            runner().withPropertyValues("app.ai-chat-provider=" + provider).run(context ->
+                assertNotNull(context.getStartupFailure(), provider));
     }
 }

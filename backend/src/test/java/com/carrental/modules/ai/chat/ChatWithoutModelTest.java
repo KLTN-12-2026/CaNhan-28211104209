@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /**
- * M2-F4: with the chat model switched off (no QwenChatModel bean, as with QWEN_PARSER_ENABLED=false) only the
+ * M2-F4: with the chat model switched off (no chat model bean, as with AI_CHAT_PROVIDER=none) only the
  * branches that need the model answer 503; the branches the backend answers itself still answer, without the allowance.
  */
 class ChatWithoutModelTest {
@@ -37,7 +37,7 @@ class ChatWithoutModelTest {
         recommendations = mock(RecommendationService.class);
         quota = new AiDailyQuota(6, "10008888", true, Clock.systemUTC());
         service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
-            new StaticListableBeanFactory().getBeanProvider(QwenChatModel.class), quota,
+            new StaticListableBeanFactory().getBeanProvider(ChatModel.class), quota,
             new ChatVehicleSearch(catalog, recommendations), new ChatTimings());
     }
 

@@ -11,10 +11,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class CriteriaExtractionServiceTest {
-    final QwenCriteriaParser parser=mock(QwenCriteriaParser.class);
+    final CriteriaParser parser=mock(CriteriaParser.class);
     final RentalBranchCatalog branches=mock(RentalBranchCatalog.class);
     final Actor user=new Actor("u","USER","Customer");
-    CriteriaExtractionService service(boolean enabled){var beans=new StaticListableBeanFactory();if(enabled)beans.addBean("qwen",parser);return new CriteriaExtractionService(beans.getBeanProvider(QwenCriteriaParser.class),branches);}
+    CriteriaExtractionService service(boolean enabled){var beans=new StaticListableBeanFactory();if(enabled)beans.addBean("reader",parser);return new CriteriaExtractionService(beans.getBeanProvider(CriteriaParser.class),branches);}
     CriteriaParser.Extraction extraction(String start,String end,String pickup,String destination){return new CriteriaParser.Extraction("RECOMMEND_VEHICLE",start,end,pickup,destination,4,3000000L,"AUTO",List.of(),List.of());}
     @Test void resolvesActiveNamesOnlyAndReturnsReviewableDraft(){
         when(parser.parse(anyString(),any(AiRequestDeadline.class),anyList())).thenReturn(extraction("2026-10-20","2026-10-24","Đà Nẵng","KDrive Hà Nội"));
@@ -126,7 +126,7 @@ class CriteriaExtractionServiceTest {
         assertEquals(403,assertThrows(DomainException.class,()->service(true).extract(new Actor("s","STAFF","Staff"),"xe")).status.value());
         var diagnostics=new AiDiagnostics();
         var disabledService=new CriteriaExtractionService(
-            new StaticListableBeanFactory().getBeanProvider(QwenCriteriaParser.class),branches,diagnostics,"qwen3:8b");
+            new StaticListableBeanFactory().getBeanProvider(CriteriaParser.class),branches,diagnostics,"gemini-3.5-flash-lite");
         assertEquals(503,assertThrows(DomainException.class,()->disabledService.extract(user,"xe")).status.value());
         assertEquals(AiDiagnostics.Cause.DISABLED,diagnostics.snapshot().get(0).cause());
         for(String text:List.of("email test@example.test","gọi0901234567","GPLX1234567890123"))assertEquals(400,assertThrows(DomainException.class,()->service(true).extract(user,text)).status.value());
@@ -294,8 +294,8 @@ class CriteriaExtractionServiceTest {
         assertTrue(CriteriaExtractionService.firmDatePair("Nhận 2027-02-10, trả 2027-02-14.","2027-02-10","2027-02-14"));
     }
     CriteriaExtractionService limited(boolean enabled,com.carrental.modules.ai.AiDailyQuota quota){
-        var beans=new StaticListableBeanFactory();if(enabled)beans.addBean("qwen",parser);
-        return new CriteriaExtractionService(beans.getBeanProvider(QwenCriteriaParser.class),branches,new AiDiagnostics(),"qwen3:8b",quota);
+        var beans=new StaticListableBeanFactory();if(enabled)beans.addBean("reader",parser);
+        return new CriteriaExtractionService(beans.getBeanProvider(CriteriaParser.class),branches,new AiDiagnostics(),"gemini-3.5-flash-lite",quota);
     }
     static com.carrental.modules.ai.AiDailyQuota quota(int limit){
         return new com.carrental.modules.ai.AiDailyQuota(limit,"10008888",true,java.time.Clock.fixed(java.time.Instant.parse("2026-11-11T03:00:00Z"),java.time.ZoneOffset.UTC));
@@ -322,7 +322,7 @@ class CriteriaExtractionServiceTest {
         assertEquals(503,assertThrows(DomainException.class,()->limited(false,allowance).extract(user,"xe")).status.value());
         when(parser.parse(anyString(),any(AiRequestDeadline.class),anyList()))
             .thenThrow(new DomainException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"Trợ lý đang bận."))
-            .thenThrow(new DomainException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Qwen lỗi."))
+            .thenThrow(new DomainException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"Provider lỗi."))
             .thenThrow(new IllegalStateException("timeout"))
             .thenReturn(new CriteriaParser.Extraction("OUT_OF_SCOPE",null,null,null,null,null,null,null,List.of(),List.of()));
         var service=limited(true,allowance);

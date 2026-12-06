@@ -40,7 +40,7 @@ Chỉ dùng câu/dữ liệu tổng hợp, không sao chép hồ sơ, email/số
 - Gán nhãn heldout được phép đọc câu để xây gold, nhưng không dùng các câu đó làm ví dụ prompt hoặc nhóm sửa lỗi. Rà rubric bằng ví dụ dev trước khi chốt heldout.
 - Chỉ chạy heldout cuối sau khi đóng băng source/model/prompt. Đã dùng kết quả heldout để tối ưu thì lần sau không còn độc lập; phải lập tập kiểm chứng mới được rà và freeze. Không chuyển ca khó sang dev để tăng điểm.
 - **Đóng băng bằng pin.**
-  - Tạo pin: `python scripts/ai/freeze_pin.py create --out .runtime/<lượt>/FREEZE-PIN.json --graph-manifest <graph-manifest.json>`. Pin ghi HEAD và SHA-256 từng file theo nhóm: source, prompt (4 class Qwen), cấu hình, catalog (knowledge, pilot, seed), dataset (thư mục này) và ngưỡng. Pin cũng ghi manifest kèm digest các layer của model Ollama và manifest graph OSRM.
+  - Tạo pin: `python scripts/ai/freeze_pin.py create --out .runtime/<lượt>/FREEZE-PIN.json [--model gemini-...] --graph-manifest <graph-manifest.json>`. Pin ghi HEAD và SHA-256 từng file theo nhóm: source, prompt (ChatPromptBuilder, ChatContract, adapter Gemini của chat và đọc nhu cầu, CriteriaExtractionContract), cấu hình, catalog (knowledge, pilot, seed), dataset (thư mục này) và ngưỡng. Pin cũng ghi model id Gemini (mô hình đám mây, không có digest trọng số) và manifest graph OSRM. Pin tạo trước RM-QWEN (05/12/2026) ghi model Ollama cục bộ; `check` báo DRIFT cho pin đó.
   - Lệnh `create` từ chối khi file trong nhóm chưa commit, hoặc khi pin đã tồn tại.
   - Trước và sau mỗi lần đo heldout chạy `python scripts/ai/freeze_pin.py check --pin …`: phải in `FROZEN`. `DRIFT` nghĩa là kết quả không còn thuộc bản đã đóng băng.
   - Commit chỉ đổi file ngoài nhóm (báo cáo, tài liệu) không làm lệch pin.

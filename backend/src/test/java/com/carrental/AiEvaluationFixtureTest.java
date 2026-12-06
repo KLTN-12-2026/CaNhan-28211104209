@@ -36,7 +36,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Test-only H2 fixture: real security/controller/services/persistence, loopback provider transports. */
 @SpringBootTest(properties={"app.seed-enabled=false", "app.ai-recommendation-enabled=true",
-    "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-criteria-provider=none",
     "app.jwt-secret=synthetic-evaluation-test-key-not-a-live-secret",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"})
 @AutoConfigureMockMvc(print=org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
@@ -63,20 +63,6 @@ class AiEvaluationFixtureTest {
     Path data=repo.resolve("scripts/ai/evaluation/scenarios-v1");
     JsonNode facts;
     Map<String,String> auth=new HashMap<>();
-    boolean liveQwen=Boolean.getBoolean("ai.eval.liveQwen");
-
-    JsonNode ollama(String path)throws Exception{
-        var client=java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-        var request=java.net.http.HttpRequest.newBuilder(URI.create("http://127.0.0.1:11434"+path)).timeout(Duration.ofSeconds(5)).GET().build();
-        var response=client.send(request,java.net.http.HttpResponse.BodyHandlers.ofString());assertEquals(200,response.statusCode());
-        return json.readTree(response.body());
-    }
-    Map<String,String> liveModel()throws Exception{
-        JsonNode chosen=null;for(JsonNode m:ollama("/api/tags").path("models"))if(m.path("name").asText().equals("qwen3:8b"))chosen=m;
-        assertNotNull(chosen,"Model must be installed, no download");
-        return Map.of("name","qwen3:8b","digest",chosen.path("digest").asText(),"runtimeVersion",ollama("/api/version").path("version").asText(),"mode","live");
-    }
-
     String hash(Path path)throws Exception{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));}
     List<JsonNode> cases(String suite)throws Exception{
         var rows=new ArrayList<JsonNode>();
@@ -179,10 +165,11 @@ class AiEvaluationFixtureTest {
             });
             server.start();
             URI base=URI.create("http://127.0.0.1:"+server.getAddress().getPort());
-            // G3 (RT-ITIN-P2-SEARCH): the itinerary calls no language model. The /api/chat stub stays only to prove that.
+            // G3 (RT-ITIN-P2-SEARCH): the itinerary calls no language model. The /api/chat stub stays only to prove that;
+            // RM-QWEN (05/12/2026): the held language-model permit is now the Gemini one.
             sharedCapacity=new AiProviderCapacity();
             var oc=OsrmRoutingClient.class.getDeclaredConstructor(ObjectMapper.class,URI.class,AiProviderCapacity.class);oc.setAccessible(true);osrm=oc.newInstance(json,base,sharedCapacity);
-            if(cause.equals("QWEN_CAPACITY"))held=sharedCapacity.acquire(Provider.QWEN);
+            if(cause.equals("QWEN_CAPACITY"))held=sharedCapacity.acquire(Provider.GEMINI);
             when(routing.route(anyList(),any(AiRequestDeadline.class))).thenAnswer(a->osrm.route(a.getArgument(0),a.getArgument(1)));
         }
         boolean proof(){
@@ -193,9 +180,9 @@ class AiEvaluationFixtureTest {
             assertEquals(1,routeCalls.get());
             var capacity=sharedCapacity;
             if(held==null) {
-                try(var permit=capacity.acquire(Provider.QWEN)) { assertNotNull(permit); }
+                try(var permit=capacity.acquire(Provider.GEMINI)) { assertNotNull(permit); }
             } else {
-                assertThrows(AiProviderCapacity.CapacityExceededException.class,()->capacity.acquire(Provider.QWEN));
+                assertThrows(AiProviderCapacity.CapacityExceededException.class,()->capacity.acquire(Provider.GEMINI));
             }
             return true;
         }
@@ -206,8 +193,6 @@ class AiEvaluationFixtureTest {
     }
 
     @Test void captureRealApiResponsesWithIsolatedSyntheticFacts()throws Exception{
-        if(liveQwen)assertEquals("1",System.getenv("KDRIVE_EVAL_LIVE"),"Explicit live run required");
-        Map<String,String> model=liveQwen?liveModel():null;
         String destination=System.getProperty("ai.eval.output");Path output=null;
         if(destination!=null){output=Path.of(destination).toAbsolutePath().normalize();assertTrue(output.startsWith(repo.resolve(".runtime")));assertFalse(Files.exists(output),"Refuse existing capture directory");Files.createDirectories(output);}
         facts=json.readTree(data.resolve("facts.json").toFile());initialize();
@@ -242,8 +227,7 @@ class AiEvaluationFixtureTest {
             for(String p:List.of("backend/pom.xml","backend/src/test/java/com/carrental/AiEvaluationFixtureTest.java"))sources.put(p,hash(repo.resolve(p)));
             var git=new ProcessBuilder("git","rev-parse","HEAD").directory(repo.toFile()).start();String revision=new String(git.getInputStream().readAllBytes(),StandardCharsets.UTF_8).strip();assertEquals(0,git.waitFor());
             Map<String,Object> capture=new LinkedHashMap<>();capture.put("schemaVersion","kdrive-ai-capture-v1");capture.put("captureKind","spring-h2-synthetic");capture.put("datasetHashes",hashes);capture.put("sourceRevision",revision);capture.put("sourceHashes",sources);
-            if(liveQwen){assertEquals(model,liveModel(),"Model identity drift");capture.put("captureKind","live");}
-            capture.put("observationsPath","observations.jsonl");capture.put("observationsSha256",hash(output.resolve("observations.jsonl")));capture.put("model",liveQwen?model:"synthetic");capture.put("graph","synthetic");capture.put("clockInstant",NOW.toString());
+            capture.put("observationsPath","observations.jsonl");capture.put("observationsSha256",hash(output.resolve("observations.jsonl")));capture.put("model","synthetic");capture.put("graph","synthetic");capture.put("clockInstant",NOW.toString());
             Files.writeString(output.resolve("capture.json"),json.writerWithDefaultPrettyPrinter().writeValueAsString(capture),StandardCharsets.UTF_8,StandardOpenOption.CREATE_NEW);
         }
     }

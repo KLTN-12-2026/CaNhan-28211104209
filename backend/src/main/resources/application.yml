@@ -58,7 +58,7 @@ app:
   seed-enabled: ${SEED_ENABLED:false}
   seed-password: ${SEED_PASSWORD:}
   ai-recommendation-enabled: ${AI_RECOMMENDATION_ENABLED:false}
-  # G1 (RT-GEM-CHAT): Gemini is the default chat model (free tier); AI_CHAT_PROVIDER=qwen selects local Qwen instead.
+  # G1 (RT-GEM-CHAT): Gemini is the default chat model (free tier); AI_CHAT_PROVIDER=none turns the chat model off.
   ai-chat-provider: ${AI_CHAT_PROVIDER:gemini}
   # Read here (not only by @Value) so launchers that pass application.yml variables also pass the key.
   gemini-api-key: ${GEMINI_API_KEY:}
@@ -66,22 +66,12 @@ app:
   # One budget shared by every Gemini call, under the free tier of flash-lite (500/day, 15/minute).
   gemini-daily-limit: ${GEMINI_DAILY_LIMIT:450}
   gemini-per-minute-limit: ${GEMINI_PER_MINUTE_LIMIT:12}
-  # G2 (RT-GEM-PARSER): the criteria reader of the recommendation form; AI_CRITERIA_PROVIDER=qwen selects local Qwen.
+  # G2 (RT-GEM-PARSER): the criteria reader of the recommendation form; AI_CRITERIA_PROVIDER=none turns it off.
   ai-criteria-provider: ${AI_CRITERIA_PROVIDER:gemini}
   # G4 (RT-ITIN-P2-EXPLAIN): Gemini words a VALIDATED itinerary; template = backend wording only, no Gemini call.
   ai-itinerary-explanation: ${AI_ITINERARY_EXPLANATION:gemini}
   gemini-itinerary-model: ${GEMINI_ITINERARY_MODEL:gemini-3.5-flash-lite}
-  qwen-parser-enabled: ${QWEN_PARSER_ENABLED:false}
   ai-routing-enabled: ${AI_ROUTING_ENABLED:false}
-  qwen-model: ${QWEN_MODEL:qwen3:4b}
-  # P1-M1.3: how long Ollama keeps the model loaded after the last call; layers on the GPU (empty = Ollama decides).
-  qwen-keep-alive: ${QWEN_KEEP_ALIVE:30m}
-  qwen-num-gpu: ${QWEN_NUM_GPU:}
-  # G3: rank the chat's candidate entries by meaning too (local embedding model via Ollama); off by default.
-  ai-hybrid-retrieval: ${AI_HYBRID_RETRIEVAL:false}
-  ai-embedding-model: ${AI_EMBEDDING_MODEL:qwen3-embedding:0.6b-q8_0}
-  # Layers of the embedding model on the GPU; 0 keeps it on the CPU so it does not push the chat model out.
-  ai-embedding-num-gpu: ${AI_EMBEDDING_NUM_GPU:0}
   ai-daily-limit: ${AI_DAILY_LIMIT:10}
   ai-hotline: ${AI_HOTLINE:10008888}
   ai-hotline-sample: ${AI_HOTLINE_SAMPLE:true}

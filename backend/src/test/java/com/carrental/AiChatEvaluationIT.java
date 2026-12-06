@@ -25,13 +25,12 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /**
  * C5.2 live chat evaluation (never part of the default suite; needs KDRIVE_EVAL_LIVE=1). Reads chat-v1 cases whose
- * dates run_chat_evaluation.py has already resolved, asks every turn exactly once over HTTP against the real local
- * Qwen, and records what came back. Scoring happens in Python; this test only refuses to run unsafely.
+ * dates run_chat_evaluation.py has already resolved, asks every turn exactly once over HTTP against the chosen chat
+ * model (Gemini; run_chat_live.py sets it), and records what came back. Scoring happens in Python; this test only refuses to run unsafely.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-eval-secret-at-least-32-bytes-long",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=true", "app.qwen-model=${ai.eval.model:qwen3:4b}",
-    "app.ai-criteria-provider=qwen", "app.ai-routing-enabled=false",
+    "app.ai-recommendation-enabled=true", "app.ai-criteria-provider=none", "app.ai-routing-enabled=false",
     "app.seed-enabled=true", "app.seed-password=AiChatEvalOnly123!",
     // The evaluation measures answers, not the daily allowance.
     "app.ai-daily-limit=100000",
@@ -103,12 +102,10 @@ class AiChatEvaluationIT {
         }
     }
 
-    /** RT-G2: the chat model that answered, by the provider flag (qwen keeps the earlier label). */
+    /** RT-G2: the chat model that answered. RM-QWEN (05/12/2026): Gemini is the only chat provider. */
     String modelLabel() {
-        String provider = env.getProperty("app.ai-chat-provider", "qwen");
-        if ("gemini".equals(provider)) return env.getProperty("app.gemini-chat-model");
-        assertEquals("qwen", provider, "app.ai-chat-provider is qwen or gemini");
-        return System.getProperty("ai.eval.model", "qwen3:4b");
+        assertEquals("gemini", env.getProperty("app.ai-chat-provider"), "app.ai-chat-provider is gemini");
+        return env.getProperty("app.gemini-chat-model");
     }
 
     com.carrental.modules.ai.chat.ChatTimings.Timing latestTiming() {
@@ -134,7 +131,7 @@ class AiChatEvaluationIT {
         return mode;
     }
 
-    @Test void askEveryCaseOnceAgainstLocalQwen() throws Exception {
+    @Test void askEveryCaseOnceAgainstTheChatModel() throws Exception {
         assertEquals("1", System.getenv("KDRIVE_EVAL_LIVE"), "Explicit live run required");
         Path in = Path.of(Objects.requireNonNull(System.getProperty("ai.chat.cases"))).toAbsolutePath().normalize();
         Path out = Path.of(Objects.requireNonNull(System.getProperty("ai.chat.output"))).toAbsolutePath().normalize();
@@ -149,7 +146,7 @@ class AiChatEvaluationIT {
         report.put("startedAt", Instant.now().toString());
         report.put("split", cases.path("split").asText());
         report.put("model", modelLabel());
-        report.put("provider", env.getProperty("app.ai-chat-provider", "qwen"));
+        report.put("provider", env.getProperty("app.ai-chat-provider"));
         report.put("criteriaCarry", "last-returned");
         report.put("branchNames", branchNames(System.getProperty("ai.chat.branchNames", "fixture")));
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));

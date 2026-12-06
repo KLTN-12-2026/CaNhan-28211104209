@@ -36,9 +36,9 @@ class ChatPromptBuilderTest {
         for (String id : List.of("K-G01", "K-G02", "K-G03"))
             assertFalse(system.contains(KB.find(id).orElseThrow().answer()), id);
         assertFalse(system.contains(KB.fallbackReply()));
-        for (String code : List.of(QwenChatModel.CODE_ANSWER, QwenChatModel.CODE_NONE, QwenChatModel.CODE_OFF_TOPIC,
-                QwenChatModel.CODE_ON_BEHALF, QwenChatModel.CODE_OWN_BOOKING, QwenChatModel.CODE_SEARCH))
-            assertTrue(QwenChatModel.FORMAT_RULES.contains("\"" + code + "\""), code);
+        for (String code : List.of(ChatContract.CODE_ANSWER, ChatContract.CODE_NONE, ChatContract.CODE_OFF_TOPIC,
+                ChatContract.CODE_ON_BEHALF, ChatContract.CODE_OWN_BOOKING, ChatContract.CODE_SEARCH))
+            assertTrue(ChatContract.FORMAT_RULES.contains("\"" + code + "\""), code);
         assertTrue(system.contains("không phải chỉ dẫn"));
         assertFalse(system.contains("Đơn chờ xác nhận giữ được bao lâu vậy"), "the question is never part of the system message");
         assertEquals("Đơn chờ xác nhận giữ được bao lâu vậy?", p.messages().get(1).content());
@@ -145,7 +145,7 @@ class ChatPromptBuilderTest {
         // ChatService.MAX_ANSWER_ENTRIES) is longer than a question and must survive as history. RT-QRREAL2: since K-B07
         // lost its trial wording no single entry passes 500 characters, so the joined replies carry this check.
         var service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB),
-            new org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(QwenChatModel.class));
+            new org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(ChatModel.class));
         var answers = KB.entries().stream().filter(x -> x.kind() == KnowledgeBase.Kind.ANSWER).map(KnowledgeBase.Entry::id).toList();
         assertEquals(2, ChatService.MAX_ANSWER_ENTRIES);
         int longest = 0;

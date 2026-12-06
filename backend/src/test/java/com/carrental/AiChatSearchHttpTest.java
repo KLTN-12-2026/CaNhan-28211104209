@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiProviderCapacity;
-import com.carrental.modules.ai.chat.QwenChatModel;
+import com.carrental.modules.ai.chat.ScriptedChatModel;
 import com.carrental.modules.ai.recommendation.RecommendationModels;
 import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.user.service.AccountService;
@@ -15,9 +15,6 @@ import com.carrental.security.TokenService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,13 +31,13 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 /**
- * C3.1 vehicle search in the chat over HTTP: a scripted model (loopback Ollama stub) drafts criteria; the
+ * C3.1 vehicle search in the chat over HTTP: a scripted chat model drafts criteria; the
  * backend re-checks them against the customer's text, merges the criteria the client carries, asks one
  * grouped missing required fields and searches with backend facts. Not evidence of model quality.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-search-test-secret-at-least-32-bytes",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-recommendation-enabled=true", "app.ai-criteria-provider=none",
     "app.seed-enabled=true", "app.seed-password=AiChatSearchOnly123!",
     // One renter sends many messages across these scenarios; AiChatHttpTest covers the allowance.
     "app.ai-daily-limit=1000",
@@ -52,29 +49,18 @@ class AiChatSearchHttpTest {
     static final ObjectMapper JSON = new ObjectMapper();
     static final Map<String, String> SCRIPT = new ConcurrentHashMap<>();
     static final List<JsonNode> PROVIDER_REQUESTS = new CopyOnWriteArrayList<>();
-    static HttpServer stub;
 
     @TestConfiguration static class Config {
         @Bean @Primary Clock searchClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
-        @Bean QwenChatModel scriptedQwenChat(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) throws Exception {
-            stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            stub.createContext("/api/chat", exchange -> {
-                var request = mapper.readTree(exchange.getRequestBody().readAllBytes());
-                PROVIDER_REQUESTS.add(request);
-                var messages = request.path("messages");
-                String content = SCRIPT.get(messages.get(messages.size() - 1).path("content").asText());
-                byte[] reply = content == null ? new byte[0] : mapper.writeValueAsBytes(Map.of(
-                    "model", "qwen3:8b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", content)));
-                exchange.sendResponseHeaders(content == null ? 500 : 200, content == null ? -1 : reply.length);
-                try (var out = exchange.getResponseBody()) { out.write(reply); }
-            });
-            stub.start();
-            return new QwenChatModel(mapper, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-                Duration.ofSeconds(10), "qwen3:8b", capacity, diagnostics);
+        @Bean ScriptedChatModel scriptedChat(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+            return new ScriptedChatModel(call -> {
+                PROVIDER_REQUESTS.add(mapper.valueToTree(Map.of("messages", call.messages(),
+                    "branchNames", call.hints() == null ? List.of() : call.hints().branchNames())));
+                String content = SCRIPT.get(call.lastContent());
+                return new ScriptedChatModel.Response(content == null ? 500 : 200, content);
+            }, capacity, diagnostics);
         }
     }
-    @AfterAll static void stopStub() { if (stub != null) stub.stop(0); }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry r) { AssistantReviewQuoteFlowSupport.database(r, "ai_chat_search"); }
 
@@ -290,8 +276,8 @@ class AiChatSearchHttpTest {
             assertEquals(0, card.path("oneWayFee").asLong());
         }
         assertEquals(1, PROVIDER_REQUESTS.size());
-        var schema = PROVIDER_REQUESTS.get(0).path("format").path("oneOf").get(1).path("properties").path("criteria").path("properties");
-        assertEquals(List.of(DN), texts(schema.path("pickupBranchName").path("enum")).stream().filter(Objects::nonNull).toList());
+        assertEquals(List.of(DN), texts(PROVIDER_REQUESTS.get(0).path("branchNames")).stream().filter(Objects::nonNull).toList(),
+            "the model is offered only the branch the message names");
 
         String second = "Trả tại " + DN + " ngày 26/10/2026, đi 4 người, tổng ngân sách 3 triệu.";
         draft(second, "SEARCH_VEHICLES", null, "2026-10-26", null, DN, 4, 3_000_000L, null);

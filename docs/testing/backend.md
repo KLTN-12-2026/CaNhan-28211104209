@@ -78,7 +78,7 @@ Runner không khởi động/dừng MySQL, không tự xóa schema hay volume. N
 
 ## AI và định tuyến
 
-Các test parser bằng stub không chứng minh kết nối Qwen/Gemini thật. `LocationRouteHttpServerTest` có ca yêu cầu OSRM đang chạy và ca yêu cầu OSRM dừng; hai trạng thái phải kiểm riêng trên dịch vụ test được quản lý. Không dừng OSRM đang phục vụ ứng dụng của người dùng chỉ để tạo ca âm.
+Các test chat và đọc nhu cầu bằng stub không chứng minh kết nối Gemini thật. `LocationRouteHttpServerTest` có ca yêu cầu OSRM đang chạy và ca yêu cầu OSRM dừng; hai trạng thái phải kiểm riêng trên dịch vụ test được quản lý. Không dừng OSRM đang phục vụ ứng dụng của người dùng chỉ để tạo ca âm.
 
 Bản backend có thể build khi dịch vụ tùy chọn chưa bật. Điều đó không chứng minh chất lượng gợi ý, chất lượng hành trình, thanh toán sandbox của nhà cung cấp, hoặc trải nghiệm frontend.
 

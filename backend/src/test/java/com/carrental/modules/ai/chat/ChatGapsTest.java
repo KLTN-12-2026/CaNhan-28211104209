@@ -4,16 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.exception.DomainException;
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
 import com.carrental.security.Actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -23,7 +18,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -38,7 +32,6 @@ class ChatGapsTest {
     /** 2026-11-15T16:59Z is 23:59 on 15/11 in Vietnam; the clock can be moved forward. */
     final MovableClock clock = new MovableClock(Instant.parse("2026-11-15T16:59:00Z"));
     ChatGaps gaps;
-    HttpServer stub;
     ChatService service;
 
     static final class MovableClock extends Clock {
@@ -51,26 +44,15 @@ class ChatGapsTest {
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
-            exchange.getRequestBody().readAllBytes();
-            byte[] body = JSON.writeValueAsBytes(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get())));
-            exchange.sendResponseHeaders(200, body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+        var model = new ScriptedChatModel(call -> {
+            return new ScriptedChatModel.Response(200, content.get());
         });
-        stub.start();
-        var model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:8b", new AiProviderCapacity(), new AiDiagnostics());
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         gaps = new ChatGaps(clock);
-        service = new ChatService(KB, RETRIEVER, new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
+        service = new ChatService(KB, RETRIEVER, new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class),
             new AiDailyQuota(6, "10008888", true, Clock.systemUTC()), null, new ChatTimings(), gaps);
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     void modelSays(String intent, String reply, String... citations) throws Exception {
         content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "citations", List.of(citations))));

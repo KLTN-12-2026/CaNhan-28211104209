@@ -5,8 +5,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.carrental.modules.ai.AiDailyQuota;
-import com.carrental.modules.ai.AiDiagnostics;
-import com.carrental.modules.ai.AiProviderCapacity;
 import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
@@ -15,12 +13,7 @@ import com.carrental.modules.ai.recommendation.RecommendationService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import com.carrental.security.Actor;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -28,7 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -51,37 +43,26 @@ class ChatRelativeDateTest {
     final AtomicInteger modelCalls = new AtomicInteger();
     final Actor renter = new Actor("u1", "USER", "Renter");
     final List<RentalBranchCatalog.Item> active = List.of(new RentalBranchCatalog.Item("dn", "KDrive Đà Nẵng"));
-    HttpServer stub;
     RecommendationService recommendations;
     AiDailyQuota quota;
     ChatService service;
 
     @BeforeEach
     void start() throws Exception {
-        stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stub.createContext("/api/chat", exchange -> {
+        var model = new ScriptedChatModel(call -> {
             modelCalls.incrementAndGet();
-            lastRequest.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            byte[] body = JSON.writeValueAsString(Map.of("model", "qwen3:4b", "done", true, "done_reason", "stop",
-                "message", Map.of("role", "assistant", "content", content.get()))).getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, body.length);
-            try (var out = exchange.getResponseBody()) { out.write(body); }
+            lastRequest.set(call.system() + "\n" + call.lastContent());
+            return new ScriptedChatModel.Response(200, content.get());
         });
-        stub.start();
-        var model = new QwenChatModel(JSON, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-            Duration.ofSeconds(10), "qwen3:4b", new AiProviderCapacity(), new AiDiagnostics());
         var beans = new StaticListableBeanFactory();
-        beans.addBean("qwenChat", model);
+        beans.addBean("chatModel", model);
         var catalog = mock(RentalBranchCatalog.class);
         when(catalog.active()).thenReturn(active);
         recommendations = mock(RecommendationService.class);
         quota = new AiDailyQuota(6, "10008888", true, CLOCK);
-        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(QwenChatModel.class),
+        service = new ChatService(KB, new KnowledgeRetriever(KB), new ChatPromptBuilder(KB), beans.getBeanProvider(ChatModel.class),
             quota, new ChatVehicleSearch(catalog, recommendations, CLOCK), new ChatTimings());
     }
-
-    @AfterEach
-    void stop() { stub.stop(0); }
 
     void modelSays(String intent, String reply) throws Exception {
         content.set(JSON.writeValueAsString(Map.of("intent", intent, "reply", reply, "citations", List.of())));

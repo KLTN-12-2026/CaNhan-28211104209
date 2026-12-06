@@ -1,23 +1,23 @@
 """P3-M3.1 freeze pin: records exactly what an AI measurement ran on, and checks that nothing pinned has moved.
 
 `create` writes a JSON pin with the git HEAD, the SHA-256 of every file in each pinned group (source, prompts,
-config, catalog, dataset, thresholds), the local Ollama model manifest with its layer digests, and optionally the
-OSRM graph manifest. It refuses an existing pin and a working tree whose tracked pinned files are modified, so a pin
+config, catalog, dataset, thresholds), the chat model id, and optionally the OSRM graph manifest. It refuses an existing pin and a working tree whose tracked pinned files are modified, so a pin
 always describes a commit. `check` recomputes the same groups and lists every file that was added, removed or
 changed; it exits 1 on any drift. A later commit that only touches files outside the groups (reports, docs) still
 passes, which is what lets the frozen evaluation be run and reported without re-freezing.
 
-The model is pinned by its manifest and layer digests, not by re-hashing the multi-GB weight blob. Nothing here is
-a certificate: the pin states inputs, the evaluation evidence states results.
+RM-QWEN (05/12/2026): the local Qwen/Ollama model was removed. The chat model is a Gemini cloud model, pinned by its
+model id only (the provider publishes no weight digest). A pin made before RM-QWEN names a local Ollama model; checking
+it reports that as drift. Nothing here is a certificate: the pin states inputs, the evaluation evidence states results.
 
 Usage:
-  python scripts/ai/freeze_pin.py create --out .runtime/<run>/FREEZE-PIN.json [--graph-manifest <json>]
+  python scripts/ai/freeze_pin.py create --out .runtime/<run>/FREEZE-PIN.json [--model gemini-...] [--graph-manifest <json>]
   python scripts/ai/freeze_pin.py check --pin .runtime/<run>/FREEZE-PIN.json
 """
 import argparse
 import hashlib
 import json
-import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -28,9 +28,10 @@ REPO = Path(__file__).resolve().parents[2]
 AI = 'backend/src/main/java/com/carrental/modules/ai'
 GROUPS = {
     'source': ['backend/src/main', 'backend/pom.xml', 'frontend/src', 'frontend/package.json', 'frontend/package-lock.json'],
-    'prompts': [AI + '/chat/ChatPromptBuilder.java', AI + '/chat/QwenChatModel.java',
-                AI + '/parser/QwenCriteriaParser.java', AI + '/parser/CriteriaExtractionContract.java'],
-    # G2 moved the criteria prompts into CriteriaExtractionContract; G3 removed the Qwen itinerary planner.
+    'prompts': [AI + '/chat/ChatPromptBuilder.java', AI + '/chat/ChatContract.java', AI + '/chat/GeminiChatModel.java',
+                AI + '/parser/GeminiCriteriaParser.java', AI + '/parser/CriteriaExtractionContract.java'],
+    # G2 moved the criteria prompts into CriteriaExtractionContract; G3 removed the Qwen itinerary planner;
+    # RM-QWEN moved the chat contract into ChatContract and left Gemini as the only adapter.
     'config': ['backend/src/main/resources/application.yml'],
     'catalog': ['backend/src/main/resources/ai/kdrive-knowledge.json', 'scripts/ai/locations-pilot.json',
                 'backend/src/main/java/com/carrental/config/DemoSeed.java'],
@@ -38,7 +39,8 @@ GROUPS = {
     'thresholds': ['scripts/ai/evaluation/latency-thresholds.json'],
 }
 SKIP_PARTS = {'__pycache__', 'node_modules', 'target', 'dist'}
-DEFAULT_MODEL = 'qwen3:4b'
+DEFAULT_MODEL = 'gemini-3.5-flash-lite'
+MODEL_ID = re.compile(r'gemini-[a-z0-9.-]{1,80}')
 
 
 def sha256(path):
@@ -49,21 +51,23 @@ def sha256(path):
     return h.hexdigest()
 
 
-def files_of(root, entry):
+def files_of(root, entry, strict=True):
     path = root / entry
     if path.is_file():
         return [path]
     if not path.is_dir():
+        if not strict:
+            return []  # check: a pinned path that is gone shows as removed files
         raise SystemExit('pinned path missing: ' + entry)
     return sorted(p for p in path.rglob('*') if p.is_file() and not SKIP_PARTS & set(p.relative_to(root).parts))
 
 
-def hash_groups(root, groups):
+def hash_groups(root, groups, strict=True):
     out = {}
     for name, entries in groups.items():
         files = {}
         for entry in entries:
-            for f in files_of(root, entry):
+            for f in files_of(root, entry, strict):
                 files[f.relative_to(root).as_posix()] = sha256(f)
         listing = ''.join(k + '\0' + v + '\n' for k, v in sorted(files.items()))
         out[name] = {'entries': entries, 'fileCount': len(files),
@@ -82,24 +86,10 @@ def dirty_pinned(root, groups):
     return [line[3:] for line in changed.splitlines() if line.strip()]
 
 
-def models_dir(value):
-    if value:
-        return Path(value)
-    env = os.environ.get('OLLAMA_MODELS')
-    return Path(env) if env else Path.home() / '.ollama' / 'models'
-
-
-def model_pin(models, name):
-    repo, _, tag = name.partition(':')
-    manifest = models / 'manifests' / 'registry.ollama.ai' / 'library' / repo / (tag or 'latest')
-    if not manifest.is_file():
-        raise SystemExit('model manifest missing for ' + name + ' under ' + str(models))
-    data = json.loads(manifest.read_text(encoding='utf-8'))
-    layers = {layer['mediaType'].rsplit('.', 1)[-1]: {'digest': layer['digest'], 'size': layer['size']}
-              for layer in data.get('layers', [])}
-    if 'model' not in layers or not layers['model']['digest'].startswith('sha256:'):
-        raise SystemExit('model manifest has no weight layer: ' + name)
-    return {'name': name, 'manifestSha256': sha256(manifest), 'layers': dict(sorted(layers.items()))}
+def model_pin(name):
+    if not isinstance(name, str) or not MODEL_ID.fullmatch(name):
+        raise SystemExit('model must be a Gemini model id (gemini-...), got ' + repr(name))
+    return {'name': name, 'provider': 'gemini'}
 
 
 def graph_pin(path):
@@ -111,8 +101,8 @@ def graph_pin(path):
     return {'manifest': p.as_posix(), 'manifestSha256': sha256(p)}
 
 
-def build(root, groups, models, model_name, graph):
-    return {'groups': hash_groups(root, groups), 'model': model_pin(models, model_name), 'graph': graph_pin(graph)}
+def build(root, groups, model_name, graph, strict=True):
+    return {'groups': hash_groups(root, groups, strict), 'model': model_pin(model_name), 'graph': graph_pin(graph)}
 
 
 def create(args, root=REPO, groups=GROUPS):
@@ -122,10 +112,10 @@ def create(args, root=REPO, groups=GROUPS):
     dirty = dirty_pinned(root, groups)
     if dirty:
         raise SystemExit('pinned files modified, commit first: ' + ', '.join(dirty))
-    body = build(root, groups, models_dir(args.ollama_models), args.model, args.graph_manifest)
+    body = build(root, groups, args.model, args.graph_manifest)
     pin = {'schemaVersion': SCHEMA, 'createdAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
            'head': git(root, 'rev-parse', 'HEAD').strip(),
-           'inputs': {'model': args.model, 'ollamaModels': str(models_dir(args.ollama_models)), 'graphManifest': args.graph_manifest},
+           'inputs': {'model': args.model, 'graphManifest': args.graph_manifest},
            **body}
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(pin, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
@@ -140,8 +130,10 @@ def drift(pin, now):
         found += [f'{name}: changed {p}' for p in sorted(old.keys() & new.keys()) if old[p] != new[p]]
         found += [f'{name}: removed {p}' for p in sorted(old.keys() - new.keys())]
         found += [f'{name}: added {p}' for p in sorted(new.keys() - old.keys())]
-    if pin['model'] != now['model']:
-        found.append('model: manifest or layers changed for ' + pin['model']['name'])
+    if now['model'] is None:
+        found.append('model: local Ollama model ' + pin['model']['name'] + ' is no longer supported (RM-QWEN)')
+    elif pin['model'] != now['model']:
+        found.append('model: changed from ' + pin['model']['name'] + ' to ' + now['model']['name'])
     if pin['graph'] != now['graph']:
         found.append('graph: manifest changed')
     return found
@@ -153,8 +145,12 @@ def check(args, root=REPO):
         raise SystemExit('unknown pin schema')
     inputs = pin['inputs']
     groups = {name: g['entries'] for name, g in pin['groups'].items()}
-    now = build(root, groups, Path(inputs['ollamaModels']), inputs['model'], inputs['graphManifest'])
-    found = drift(pin, now)
+    if 'ollamaModels' in inputs:
+        # A pin made before RM-QWEN: its local model no longer exists in the project, so it cannot stay frozen.
+        now = {'groups': hash_groups(root, groups, strict=False), 'model': None, 'graph': graph_pin(inputs['graphManifest'])}
+        found = drift(pin, now)
+    else:
+        found = drift(pin, build(root, groups, inputs['model'], inputs['graphManifest'], strict=False))
     head = git(root, 'rev-parse', 'HEAD').strip()
     print('pin head', pin['head'], '| current head', head)
     for line in found:
@@ -169,7 +165,6 @@ def main(argv=None):
     c = sub.add_parser('create')
     c.add_argument('--out', required=True)
     c.add_argument('--model', default=DEFAULT_MODEL)
-    c.add_argument('--ollama-models')
     c.add_argument('--graph-manifest')
     k = sub.add_parser('check')
     k.add_argument('--pin', required=True)

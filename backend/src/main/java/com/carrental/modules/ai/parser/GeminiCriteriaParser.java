@@ -15,8 +15,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
- * G2 (RT-GEM-PARSER): default criteria reader. Same prompt, schema and content checks as the Qwen parser
- * ({@link CriteriaExtractionContract}); Gemini transport, the shared Gemini budget and no provider fallback.
+ * G2 (RT-GEM-PARSER): criteria reader. Prompt, schema and content checks are
+ * {@link CriteriaExtractionContract}; Gemini transport, the shared Gemini budget and no provider fallback.
  * A missing key does not stop startup: every call answers 503 until GEMINI_API_KEY is set.
  */
 @Component

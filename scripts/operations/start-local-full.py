@@ -14,8 +14,8 @@ What it does:
   127.0.0.1:5000 (it never starts the OSRM container);
 - defaults chat and criteria providers to Gemini; warns without exposing secrets when
   GEMINI_API_KEY is missing or blank (assistant 503 / form fallback);
-- defaults QWEN_PARSER_ENABLED to true only when either effective provider is Qwen;
-  checks/reuses/starts Ollama only for enabled Qwen and without --no-ollama;
+- refuses a chat or criteria provider other than gemini or none before starting anything (RM-QWEN,
+  05/12/2026: the local Qwen/Ollama provider was removed, so the launcher never checks or starts Ollama);
 - rebuilds the backend JAR only when it is missing or older than backend sources;
 - starts the JAR (JDK 21) and Vite in API mode, waits for health, and on Ctrl+C stops only
   the processes it started; reports chat/criteria providers and readiness from health.
@@ -40,11 +40,18 @@ BACKEND = REPO / 'backend'
 FRONTEND = REPO / 'frontend'
 JAR = BACKEND / 'target/kdrive-0.1.0-SNAPSHOT.jar'
 APPLICATION_YML = BACKEND / 'src/main/resources/application.yml'
-JAVA_HOME = Path(os.environ.get('KDRIVE_JAVA_HOME', 'E:/Tools/Java/jdk-21.0.12.1+1'))
-OLLAMA_EXE = Path(os.environ.get('KDRIVE_OLLAMA_EXE',
-                                 'C:/Users/LENOVO/AppData/Local/Programs/Ollama/ollama.exe'))
-OLLAMA_MODELS = os.environ.get('KDRIVE_OLLAMA_MODELS', 'E:/AI_Cache/ollama')
-OLLAMA_PORT = 11434
+DEFAULT_JAVA_HOME = 'E:/Tools/Java/jdk-21.0.12.1+1'
+
+
+def java_home(environ):
+    """KDRIVE_JAVA_HOME, then the standard JAVA_HOME, then this machine's JDK 21 (KHOA-LAUNCHER, 05/12/2026)."""
+    for key in ('KDRIVE_JAVA_HOME', 'JAVA_HOME'):
+        value = (environ.get(key) or '').strip()
+        if value:
+            return Path(value)
+    return Path(DEFAULT_JAVA_HOME)
+
+
 REQUIRED = ('DB_URL', 'DB_USER', 'DB_PASSWORD', 'JWT_SECRET', 'EMAIL_OTP_SECRET')
 OSRM_PORT = 5000
 # TS1-QRIMG: an owner's bank QR picture for illustration on the DEMO deposit page, kept outside Git.
@@ -53,7 +60,6 @@ QR_IMAGE_NAMES = ('qr-coc.png', 'qr-coc.jpg', 'qr-coc.jpeg')
 FEATURE_DEFAULTS = {
     'DEPOSIT_ENABLED': 'true',
     'DEPOSIT_METHOD': 'DEMO_QR_MANUAL',
-    'QWEN_PARSER_ENABLED': 'true',
     'AI_RECOMMENDATION_ENABLED': 'true',
     'MAIL_MODE': 'dev-log',
     'RENTAL_BALANCE_ENABLED': 'true',
@@ -102,8 +108,6 @@ def build_env(shell_env, file_values, feature_defaults=FEATURE_DEFAULTS):
             sources[key] = 'shell'
         elif key in file_values:
             sources[key] = 'env file'
-        elif key == 'QWEN_PARSER_ENABLED' and 'qwen' not in effective_providers(env):
-            continue
         else:
             env[key] = value
             sources[key] = 'script default'
@@ -116,10 +120,14 @@ def effective_providers(env):
                  for key in ('AI_CHAT_PROVIDER', 'AI_CRITERIA_PROVIDER'))
 
 
-def needs_ollama(env, no_ollama=False):
-    return ('qwen' in effective_providers(env)
-            and env.get('QWEN_PARSER_ENABLED', '').lower() == 'true'
-            and not no_ollama)
+PROVIDERS = ('gemini', 'none')
+
+
+def check_providers(env):
+    """The backend accepts only gemini or none; refuse anything else before any process starts."""
+    for key, value in zip(('AI_CHAT_PROVIDER', 'AI_CRITERIA_PROVIDER'), effective_providers(env)):
+        if value not in PROVIDERS:
+            raise StartError(f'{key} must be gemini or none (the local Qwen provider was removed)')
 
 
 def warn_missing_gemini_key(env):
@@ -222,11 +230,6 @@ def wait_for(url, predicate, timeout, label, alive=lambda: True):
     raise StartError(f'{label} was not ready after {timeout}s; read its log')
 
 
-def model_present(tags, model):
-    names = {item.get('name') for item in tags.get('models', [])}
-    return model in names or (':' not in model and f'{model}:latest' in names)
-
-
 def frontend_env(env, backend_port, file_keys=()):
     """Vite gets API mode and the proxy target, but none of the backend's secrets."""
     secret = set(REQUIRED) | {'SEED_PASSWORD', 'VNPAY_HASH_SECRET', 'GEMINI_API_KEY', 'MAIL_USERNAME', 'MAIL_PASSWORD'} | set(file_keys)
@@ -282,31 +285,11 @@ class Launcher:
         self.log_files.clear()
 
 
-def ensure_ollama(launcher, model, wait_seconds):
-    url = f'http://127.0.0.1:{OLLAMA_PORT}/api/tags'
-    if port_open(OLLAMA_PORT):
-        print('Ollama is already running on 11434; reusing it (it will not be stopped).')
-    else:
-        if not OLLAMA_EXE.exists():
-            raise StartError('Ollama is not running and ollama.exe was not found; install it or '
-                             'set KDRIVE_OLLAMA_EXE, or pass --no-ollama')
-        env = dict(os.environ, OLLAMA_HOST=f'127.0.0.1:{OLLAMA_PORT}', OLLAMA_MODELS=OLLAMA_MODELS,
-                   OLLAMA_NO_CLOUD='true', OLLAMA_NOPRUNE='true', OLLAMA_MAX_LOADED_MODELS='1')
-        process = launcher.spawn('ollama', [str(OLLAMA_EXE), 'serve'], REPO, env)
-        print(f'Started Ollama (PID {process.pid}).')
-    wait_for(url, lambda tags: 'models' in tags, wait_seconds, 'Ollama')
-    if not model_present(get_json(url), model):
-        print(f'WARNING: model {model} is not installed in Ollama; chat will answer 503 until '
-              f'`ollama pull {model}` is done.')
-    else:
-        print(f'Ollama has model {model}. The first question may be slow while it loads.')
-
-
 def build_backend(env):
     mvnw = BACKEND / ('mvnw.cmd' if os.name == 'nt' else 'mvnw')
     print('Backend JAR is missing or older than sources; building (tests skipped) ...')
     result = subprocess.run([str(mvnw), '-q', 'package', '-DskipTests'], cwd=BACKEND,
-                            env=dict(env, JAVA_HOME=str(JAVA_HOME)))
+                            env=dict(env, JAVA_HOME=str(java_home(os.environ))))
     if result.returncode != 0 or not JAR.exists():
         raise StartError('Backend build failed; fix it with ./mvnw verify before starting')
 
@@ -322,7 +305,6 @@ def parse_args(argv=None):
     parser.add_argument('--env-file', default=str(BACKEND / '.env.local'))
     parser.add_argument('--backend-port', type=int, default=8080)
     parser.add_argument('--frontend-port', type=int, default=5173)
-    parser.add_argument('--no-ollama', action='store_true', help='do not check or start Ollama')
     parser.add_argument('--skip-build', action='store_true', help='use the existing JAR as is')
     parser.add_argument('--rebuild', action='store_true', help='always rebuild the JAR')
     parser.add_argument('--routing', action='store_true',
@@ -352,9 +334,10 @@ def main(argv=None):
     require_free((args.backend_port, args.frontend_port))
     env = routing_env(env, args.routing, args.routing and port_open(OSRM_PORT))
     env, qr_source = qr_image_env(env)
-    java = JAVA_HOME / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
+    jdk = java_home(os.environ)
+    java = jdk / 'bin' / ('java.exe' if os.name == 'nt' else 'java')
     if not java.exists():
-        raise StartError(f'JDK 21 not found at {JAVA_HOME}; set KDRIVE_JAVA_HOME')
+        raise StartError(f'JDK 21 not found at {jdk}; set JAVA_HOME (or KDRIVE_JAVA_HOME) to a JDK 21')
     npm = find_npm()
     if not npm:
         raise StartError('npm was not found on PATH')
@@ -365,6 +348,7 @@ def main(argv=None):
             print(f'  {key}={env[key]}  ({sources[key]})')
     print(f"  AI_ROUTING_ENABLED={env.get('AI_ROUTING_ENABLED', 'false')}  ({'--routing' if args.routing else 'default'})")
     print(f"  DEPOSIT_QR_IMAGE={'set' if env.get('DEPOSIT_QR_IMAGE') else 'not set'}  ({qr_source})")
+    check_providers(env)
     warn_missing_gemini_key(env)
 
     if args.rebuild or (not args.skip_build and jar_is_stale()):
@@ -377,13 +361,8 @@ def main(argv=None):
     launcher = Launcher(logs)
     interrupted = False
     try:
-        if needs_ollama(env, args.no_ollama):
-            ensure_ollama(launcher, env.get('QWEN_MODEL') or 'qwen3:4b', args.timeout)
-        else:
-            chat, criteria = effective_providers(env)
-            print(f'Ollama is not needed (chat={chat}, criteria={criteria}).')
         backend = launcher.spawn('backend', [str(java), '-jar', str(JAR), '--server.address=127.0.0.1'],
-                                 BACKEND, dict(env, JAVA_HOME=str(JAVA_HOME)))
+                                 BACKEND, dict(env, JAVA_HOME=str(java_home(os.environ))))
         print(f'Starting backend (PID {backend.pid}) on 127.0.0.1:{args.backend_port} ...')
         health_url = f'http://127.0.0.1:{args.backend_port}/api/v1/health'
         wait_for(health_url, lambda body: body.get('status') == 'UP', args.timeout, 'Backend',

@@ -5,20 +5,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.carrental.modules.ai.AiDiagnostics;
 import com.carrental.modules.ai.AiProviderCapacity;
-import com.carrental.modules.ai.chat.QwenChatModel;
+import com.carrental.modules.ai.chat.ScriptedChatModel;
 import com.carrental.modules.user.service.AccountService;
 import com.carrental.modules.user.service.LicenseService;
 import com.carrental.security.Actor;
 import com.carrental.security.TokenService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.net.URI;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -37,7 +33,7 @@ import org.springframework.test.context.DynamicPropertySource;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
     "app.jwt-secret=ai-chat-minimal-search-secret-at-least-32-bytes",
-    "app.ai-recommendation-enabled=true", "app.qwen-parser-enabled=false", "app.ai-criteria-provider=qwen",
+    "app.ai-recommendation-enabled=true", "app.ai-criteria-provider=none",
     "app.seed-enabled=true", "app.seed-password=AiChatMinimalOnly123!",
     "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type=TIMESTAMP"
 })
@@ -45,30 +41,24 @@ import org.springframework.test.context.DynamicPropertySource;
 class AiChatMinimalSearchHttpTest {
     static final ObjectMapper JSON = new ObjectMapper();
     static final List<JsonNode> PROVIDER_REQUESTS = new CopyOnWriteArrayList<>();
-    static HttpServer stub;
 
     @TestConfiguration static class Config {
         @Bean @Primary Clock minimalClock() { return Clock.fixed(Instant.parse("2026-10-20T08:00:00Z"), ZoneOffset.UTC); }
-        @Bean QwenChatModel scriptedQwenChat(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) throws Exception {
-            stub = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            stub.createContext("/api/chat", exchange -> {
-                PROVIDER_REQUESTS.add(mapper.readTree(exchange.getRequestBody().readAllBytes()));
+        @Bean ScriptedChatModel scriptedChat(ObjectMapper mapper, AiProviderCapacity capacity, AiDiagnostics diagnostics) {
+            return new ScriptedChatModel(call -> {
+                PROVIDER_REQUESTS.add(mapper.valueToTree(Map.of("messages", call.messages(),
+                    "branchNames", call.hints() == null ? List.of() : call.hints().branchNames())));
                 var criteria = new LinkedHashMap<String, Object>();
                 for (String k : List.of("pickupDate", "returnDate", "pickupBranchName", "returnBranchName", "passengers", "budgetVndTotal", "transmission"))
                     criteria.put(k, null);
                 criteria.put("unresolvedFields", List.of());
-                byte[] reply = mapper.writeValueAsBytes(Map.of("model", "qwen3:8b", "done", true, "done_reason", "stop",
-                    "message", Map.of("role", "assistant", "content", mapper.writeValueAsString(
-                        Map.of("intent", "ASK_MISSING", "reply", "Bạn nhận xe ngày nào?", "criteria", criteria)))));
-                exchange.sendResponseHeaders(200, reply.length);
-                try (var out = exchange.getResponseBody()) { out.write(reply); }
-            });
-            stub.start();
-            return new QwenChatModel(mapper, URI.create("http://127.0.0.1:" + stub.getAddress().getPort() + "/api/chat"),
-                Duration.ofSeconds(10), "qwen3:8b", capacity, diagnostics);
+                try {
+                    return ScriptedChatModel.Response.ok(mapper.writeValueAsString(
+                        Map.of("intent", "ASK_MISSING", "reply", "Bạn nhận xe ngày nào?", "criteria", criteria)));
+                } catch (Exception error) { throw new IllegalStateException(error); }
+            }, capacity, diagnostics);
         }
     }
-    @AfterAll static void stopStub() { if (stub != null) stub.stop(0); }
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry r) { AssistantReviewQuoteFlowSupport.database(r, "ai_chat_minimal"); }
 

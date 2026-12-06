@@ -7,9 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
 
 /**
- * G2 (RT-GEM-PARSER): the provider-neutral half of criteria extraction, moved unchanged from the Qwen parser so
- * Qwen and Gemini ask the same question and accept the same answers. Each adapter keeps its own transport and
- * envelope checks; the content of the model's JSON is read here.
+ * G2 (RT-GEM-PARSER): the provider-neutral half of criteria extraction: the question asked and the answers accepted.
+ * The adapter ({@link GeminiCriteriaParser}) keeps its own transport and envelope checks; the content of the model's
+ * JSON is read here.
  */
 final class CriteriaExtractionContract {
     static final String SYSTEM_PROMPT = """
