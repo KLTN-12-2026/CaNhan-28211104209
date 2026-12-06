@@ -107,7 +107,7 @@ class ChatTraceTest {
     @Test
     void theModelCitingTheRightEntryButSayingNoInformationIsTheModelsChoice() throws Exception {
         modelSays("ANSWER", KB.fallbackReply(), List.of("K-B04"));
-        var t = traced("Đơn đang chờ xác nhận thì được giữ bao lâu vậy?");
+        var t = traced("Đơn chờ thanh toán được giữ bao lâu?");
         assertEquals("ANSWER", t.intent());
         assertEquals(List.of("K-B04"), t.draftCitations(), "the model did name the entry");
         assertTrue(t.passageIds().contains("K-B04"));
@@ -117,7 +117,7 @@ class ChatTraceTest {
     @Test
     void anApprovedRefusalLabelledAnAnswerIsRelabelled() throws Exception {
         modelSays("ANSWER", refusal("K-G01"), List.of("K-B04"));
-        var t = traced("Đơn đang chờ xác nhận thì được giữ bao lâu vậy?");
+        var t = traced("Đơn chờ thanh toán được giữ bao lâu?");
         assertEquals("OUT_OF_SCOPE", t.intent());
         assertEquals("ANSWER", t.draftIntent());
         assertEquals(List.of("K-B04"), t.draftCitations());

@@ -62,6 +62,7 @@ Thiếu thông tin thì `intent` là `ASK_MISSING`, `missing` liệt kê các tr
 Model chỉ soạn nháp; backend quyết định nội dung trả về:
 - Câu trả lời từ kho (`ANSWER` có nguồn) là **nguyên văn** mục kiến thức đã duyệt — tối đa hai mục theo thứ tự liên quan; model chỉ chọn mục, chữ của model không được hiển thị. Mục là chính sách thử nghiệm luôn mở đầu bằng “Lưu ý: đây là chính sách KDrive đang thử nghiệm.”
 - Tin nhắn trùng nguyên văn (không kể hoa thường, dấu câu, nhưng kể dấu tiếng Việt) một câu hỏi mẫu đã duyệt của đúng một mục: nếu model không dẫn mục đó, backend vẫn trả nguyên văn mục đó. Không đổi số lần gọi model và lượt hỏi; không áp dụng khi tin nhắn có dấu hiệu chèn lệnh; các câu từ chối của backend vẫn được xét trước.
+- Câu diễn đạt khác: khi model không dẫn nguồn, backend trả nguyên văn mục mà bộ truy xuất chỉ rõ (điểm từ 0,70 và ít nhất 1,3 lần mục kế tiếp). Khi model từ chối (ngoài lề hoặc xem đơn) mà điểm từ 0,45, câu từ chối được đổi thành “chưa có thông tin” kèm gợi ý, không trả lời thay. Không áp dụng với tin nhắn chèn lệnh, lượt tìm xe hoặc khi model từ chối làm hộ.
 - Trích dẫn phải là mục đã cấp cho model; câu trả lời không có trích dẫn hợp lệ được thay bằng câu “chưa có thông tin” đã duyệt.
 - Câu từ chối đã duyệt luôn có `intent` `OUT_OF_SCOPE` và không kèm nguồn; câu “chưa có thông tin” cũng không kèm nguồn.
 - Câu ngoài phạm vi dùng đúng câu từ chối đã duyệt; câu thuộc lĩnh vực thuê xe mà kho không có thông tin (kể cả câu về quy định, chính sách, phí hoặc điều kiện hủy) nhận câu “chưa có thông tin” thay vì từ chối.

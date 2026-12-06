@@ -81,7 +81,11 @@ public class ChatService {
         /** P4-M4.4-F3: the model refused or had no information, but the backend reads a vehicle search; searched. */
         SEARCH_BY_BACKEND,
         /** M3: the message is an approved question word for word and the model did not cite its entry; that entry's text. */
-        APPROVED_QUESTION
+        APPROVED_QUESTION,
+        /** M4: the model gave no source, but retrieval points clearly at one entry; that entry's approved text. */
+        CLEAR_MATCH,
+        /** M4: the model refused a question that retrieval relates to an entry; "no information" with suggestions. */
+        REFUSAL_NOT_KEPT
     }
 
     /** L2: an approved entry offered as a button; choosing it returns that entry word for word. */
@@ -151,6 +155,11 @@ public class ChatService {
     /** L2: a question this short (content syllables) whose two best entries are this close is asked to choose. */
     static final int AMBIGUOUS_MAX_SYLLABLES = 2;
     static final double AMBIGUOUS_RATIO = 0.8;
+    /** M4: the best entry answers without the model's citation from this score on, when it is this far ahead of the next. */
+    static final double CLEAR_MIN = 0.70;
+    /** M4: from this score on, the model's off-topic or own-booking refusal becomes "no information" with suggestions. */
+    static final double RELATED_MIN = 0.45;
+    static final double CLEAR_LEAD = 1.3;
     static final String GUIDE_REPLY = "Mình là Trợ lý KDrive. Bạn muốn hỏi về điều gì? Bạn có thể chọn một câu dưới đây, "
         + "hỏi về giấy tờ, đặt cọc, hủy đơn, nhận/trả xe, hoặc nhờ mình tìm xe theo ngày, chi nhánh và số người.";
     static final String CLARIFY_REPLY = "Câu hỏi của bạn có thể thuộc nhiều nội dung. Bạn chọn một câu dưới đây, "
@@ -510,6 +519,22 @@ public class ChatService {
                     found.criteria(), found.missing(), found.cards());
             }
         }
+        String clear = injection || onBehalf || !checked.citations().isEmpty()
+            || !Set.of("ANSWER", "OUT_OF_SCOPE").contains(drafted.intent()) ? null : clearMatch(message);
+        if (clear != null) {
+            // M4 (25/11/2026): the smaller model often refuses or drops the source of a rephrased approved question. A
+            // vehicle search and the model's on-behalf refusal are kept as they are.
+            guards.add(Guard.CLEAR_MATCH);
+            return done("ANSWER", approvedText(List.of(clear)), List.of(clear), guards);
+        }
+        if (!injection && "OUT_OF_SCOPE".equals(checked.intent()) && Set.of("ANSWER", "OUT_OF_SCOPE").contains(drafted.intent())
+                && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(refusal("K-G03")))
+                && !retriever.nearest(message, 1, RELATED_MIN).isEmpty()) {
+            // Not close enough to answer ("Đổi xe giữa chuyến" is not "đổi điểm trả giữa chuyến"), so the entry is only
+            // offered as a button; the backend's own refusals ran before the model and did not match.
+            guards.add(Guard.REFUSAL_NOT_KEPT);
+            return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+        }
         if (actor != null && search != null && !injection && Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(drafted.intent())
                 && !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent()) && inDomain(message)
                 && !search.searchRequested(message, session, active)) {
@@ -539,6 +564,15 @@ public class ChatService {
         var found = run(actor, message, criteria, session, active, clock);
         return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), checked.guards(),
             found.criteria(), found.missing(), found.cards());
+    }
+
+    /** M4: the one entry the message clearly asks about, or null. */
+    private String clearMatch(String message) {
+        var near = retriever.nearest(message, 2, CLEAR_MIN);
+        if (near.isEmpty()) return null;
+        // With no minimum the runner-up is listed from half the best score on, which is enough to judge the lead.
+        var all = retriever.nearest(message, 2, 0);
+        return all.size() > 1 && all.get(0).score() < CLEAR_LEAD * all.get(1).score() ? null : near.get(0).entry().id();
     }
 
     Answer check(QwenChatModel.Reply drafted, ChatPromptBuilder.Prompt prompt, String message, boolean injection, List<Guard> guards) {
