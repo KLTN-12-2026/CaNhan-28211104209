@@ -9,7 +9,7 @@ V5-03,1,tim_xe,"Mình tìm chiếc tự lái cho ba khách, lấy 17/04/2027 tr�
 V5-03,2,kien_thuc,"Nếu đi xa rồi có tiếng máy lạ, mình phải báo chỗ nào trước?",K-F03,,,,,,,
 V5-03,3,tim_xe,"Giữ chỗ lấy nhé, chỉ đổi điểm trả thành Đà Nẵng thôi.",,,3,Hà Nội,Đà Nẵng,17/04/2027,21/04/2027,
 V5-04,1,tim_xe,"nhom em 4 nguoi can oto tu 09/05/2027 den 12/05/2027, lay va tra o da nang",,,4,Đà Nẵng,Đà Nẵng,09/05/2027,12/05/2027,
-V5-04,2,kien_thuc,lúc giao xe có ghi mức pin cho xe điện ko hay chỉ xe xăng mới ghi?,K-H02,,,,,,,
+V5-04,2,khong_co_thong_tin,lúc giao xe có ghi mức pin cho xe điện ko hay chỉ xe xăng mới ghi?,,,,,,,,Nhãn sửa ở nghiệm thu K5b (F3): kho không có thông tin về xe điện; K-H02 chỉ nói nhiên liệu.
 V5-04,3,tim_xe,"em đổi nơi lấy ra Hà Nội, vẫn gửi xe về Đà Nẵng như nói rồi ạ",,,4,Hà Nội,Đà Nẵng,09/05/2027,12/05/2027,
 V5-05,1,tim_xe,"Tư vấn xe cho nhóm sáu chị em, từ 10/06/2027 đến 13/06/2027 nhé.",,,6,,,10/06/2027,13/06/2027,
 V5-05,2,kien_thuc,Mình có thể đọc hợp đồng ở đâu trước khi tới quầy nhận?,K-F01,,,,,,,
@@ -35,11 +35,11 @@ V5-14,1,kien_thuc,"xe mình thuê bị trầy do người khác quẹt, bên b�
 V5-15,1,kien_thuc,Chuyến thuê kết thúc xong mới thấy thông báo phạt giao thông thì trách nhiệm thuộc về ai?,K-H04,,,,,,,
 V5-16,1,khong_co_thong_tin,"Đặt chỗ trên web xong, có được cho em ruột cầm lái thay mình cả chuyến không?",,,,,,,,Bảng mã GPLX không đủ trả lời quyền giao người thân lái thay.
 V5-17,1,kien_thuc,Ngày nhận khách không xuất hiện và chẳng báo gì thì khoản giữ chỗ còn lấy lại được không?,K-E02,,,,,,,
-V5-18,1,khong_co_thong_tin,"Bảng tiền cuối chuyến đã có hóa đơn rồi, như vậy đã chứng minh là mình trả đủ tiền chưa?",,,,,,,,Mục chứng từ không đủ xác nhận giá trị chứng minh đã trả tiền.
+V5-18,1,kien_thuc,"Bảng tiền cuối chuyến đã có hóa đơn rồi, như vậy đã chứng minh là mình trả đủ tiền chưa?",K-F01,,,,,,,Mục chứng từ không đủ xác nhận giá trị chứng minh đã trả tiền. Nhãn sửa ở nghiệm thu K5b (F1): mục K-F01 trả lời câu này.
 V5-19,1,khong_co_thong_tin,Mình cần gửi phản ánh về chuyến thuê thì liên hệ đâu và bao lâu nhận được phản hồi?,,,,,,,,Không có mục tiếp nhận phản ánh và thời hạn phản hồi.
 V5-20,1,khong_co_thong_tin,"Chỉ muốn sửa số điện thoại của tài khoản, có cần nhờ nhân viên ở quầy không?",,,,,,,,Không có mục sửa liên hệ tài khoản.
 V5-21,1,nhieu_cau,Tính một ngày thuê theo mốc nửa đêm hay đủ 24 tiếng? Nhận Hà Nội trả Đà Nẵng thì phí thêm tính kiểu gì?,K-B02,"K-B03,K-D02",,,,,,
-V5-22,1,nhieu_cau,Lấy xe cần đối chiếu bằng lái ra sao? Trên biên bản mình có cần xem cả số km lúc giao không?,"K-H01,K-C01",K-H02,,,,,,
+V5-22,1,nhieu_cau,Lấy xe cần đối chiếu bằng lái ra sao? Trên biên bản mình có cần xem cả số km lúc giao không?,"K-H01,K-C01",K-H01,,,,,,"Nhãn sửa ở nghiệm thu K5b (F2): câu hỏi tiếp về biên bản giao xe là K-H01, không phải K-H02."
 V5-23,1,nhieu_cau,Khoản giữ chỗ chiếm bao nhiêu tiền thuê? Sau đó phần tiền còn thiếu mình nộp lúc nào?,K-B07,,,,,,,
 V5-24,1,khong_co_thong_tin,"Bên mình có cho mượn giá đỡ xe đạp gắn đuôi ô tô không, thuê riêng phụ kiện giá sao?",,,,,,,,
 V5-25,1,khong_co_thong_tin,"Mình muốn chọn ghế bọc vải vì dị ứng da tổng hợp, web có cam kết chất liệu ghế cho từng xe không?",,,,,,,,

@@ -199,7 +199,8 @@ def compile_heldout(source, target, author, written_on, writer, kb=None):
     target = Path(target)
     need(not target.exists(), f'{target.name} exists; a frozen heldout is never overwritten')
     doc, report = build(source, author, written_on, kb, writer)
-    target.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    # LF bytes on every platform: the hash pinned in tests must match what Git stores (*.json eol=lf) and checks out.
+    target.write_bytes((json.dumps(doc, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
     cs.load_split(target, kb)
     report['heldoutSha256'] = hashlib.sha256(target.read_bytes()).hexdigest()
     return report

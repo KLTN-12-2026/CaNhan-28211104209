@@ -79,6 +79,7 @@ class CompileHeldoutV5Tests(unittest.TestCase):
         self.assertIn('a person outside the project', doc['source'])
         self.assertEqual(('outside', 'OUTSIDE_WRITTEN'), (report['writer'], report['status']))
         self.assertNotIn(SECRET, json.dumps(report), 'the report holds counts and hashes only')
+        self.assertNotIn(b'\r', self.out.read_bytes(), 'LF on every platform, as Git stores it')
         conv = next(c for c in doc['cases'] if c['id'] == 'C-05')
         self.assertEqual('conversation', conv['category'])
         self.assertEqual({'passengers': 4, 'pickupBranchId': 'hn', 'pickupDate': '2026-12-20', 'returnDate': '2026-12-23'},

@@ -534,6 +534,27 @@ class ChatV4HeldoutTests(unittest.TestCase):
         self.assertEqual(V4_INPUT_SHA256, sha256_file(V4_INPUT))
 
 
+
+V5 = Path(__file__).resolve().parent / 'chat-v5'
+V5_HELDOUT = V5 / 'heldout.json'
+V5_INPUT = V5 / 'heldout-input.csv'
+# Frozen chat-v5 set (K5c, 21/11/2026): 34 cases (10 conversations) written by an AI agent limited to the writer pack
+# (K5b, AI_AGENT_WRITTEN), labels F1-F3 fixed at acceptance, compiled by compile_heldout_v5.py. The implementer has read
+# it at acceptance, so it is a limited evaluation, not an independent heldout. Default suite: both files by hash only.
+# LF form, as Git stores and checks it out (the first compile wrote CRLF, sha ec6e40ba...; K5c normalized it).
+V5_HELDOUT_SHA256 = '339595275139a55144bc25c7a985b3f3be53103641338eee10cbaca0ed478bbc'
+V5_INPUT_SHA256 = '80249748c04501b6a7d3265e39d8f9f0be72bac396924ebd3b28e9634ce419bb'
+
+
+class ChatV5HeldoutTests(unittest.TestCase):
+    """K5c: the agent-written chat-v5 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V5_HELDOUT_SHA256, sha256_file(V5_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V5_INPUT_SHA256, sha256_file(V5_INPUT))
+
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
 AUDIT_SCRIPT = r'''
 import json, os, sys, unittest
@@ -587,6 +608,12 @@ class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
 
     def test_default_discovery_opens_the_v4_source_form_only_for_its_hash(self):
         self.audit(V4_INPUT)
+
+    def test_default_discovery_opens_the_v5_heldout_only_for_its_hash(self):
+        self.audit(V5_HELDOUT)
+
+    def test_default_discovery_opens_the_v5_source_form_only_for_its_hash(self):
+        self.audit(V5_INPUT)
 
     def audit(self, heldout):
         import subprocess
