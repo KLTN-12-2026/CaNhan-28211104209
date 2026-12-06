@@ -144,7 +144,7 @@ class ChatClarifyTest {
         // Negative case for P1-M1.6: mentioning one's booking in a policy question is not a lookup.
         modelAnswers(KB.find("K-E02").orElseThrow().answer(), "K-E02");
         queued.add(content.get());
-        queued.add(JSON.writeValueAsString(Map.of("kq", "co"))); // the N2 confirmation
+        queued.add(JSON.writeValueAsString(Map.of("y_chinh", "phí hủy", "kq", "co"))); // the N2 confirmation
         var a = service.answer(renter, "Đơn của tôi đã xác nhận rồi thì hủy có mất phí không?", List.of(), null, deadline());
         assertEquals("ANSWER", a.intent());
         assertFalse(a.guards().contains(ChatService.Guard.OWN_BOOKING_REFUSED));

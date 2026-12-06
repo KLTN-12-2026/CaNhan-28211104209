@@ -325,6 +325,84 @@ class GeminiChatModelTest {
         assertEquals(count, requests.size());
     }
 
+    /** RT-P1-CONFIRM3: a valid "khong" is REJECTED; a provider that gives no usable verdict is UNAVAILABLE with the cause. */
+    @Test void confirmationTellsAValidNoFromAProviderFailure() throws Exception {
+        var deadline = AiRequestDeadline.start();
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
+        assertEquals(Confirmation.CONFIRMED, model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", deadline));
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"khong\"}");
+        assertEquals(Confirmation.REJECTED, model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
+        status.set(500);
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.PROVIDER_HTTP),
+            model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        status.set(429);
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.QUOTA),
+            model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        status.set(200);
+        statuses.add(503); statuses.add(503);
+        var overloaded = model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start());
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.PROVIDER_HTTP), overloaded, "503 after the one retry");
+        assertEquals("UNAVAILABLE:PROVIDER_HTTP", overloaded.label());
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co thể\"}");
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID),
+            model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()), "a verdict of the wrong shape is no verdict");
+        raw.set("{\"candidates\":[]}");
+        // Same cause the diagnostics already record for an envelope of the wrong shape (invalid() is SCHEMA_INVALID).
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID),
+            model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        // Personal data is never sent: a deliberate refusal, not a provider failure.
+        int count = requests.size();
+        assertEquals(Confirmation.REJECTED, model.confirmation("Gọi 0901234567 nhé", "Cọc 30%.", AiRequestDeadline.start()));
+        assertEquals(count, requests.size());
+        // The boolean view is unchanged: only CONFIRMED is true.
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"khong\"}");
+        assertFalse(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+    }
+
+    @Test void anInterruptedSecondLookIsUnavailableAndKeepsTheInterruptFlag() throws Exception {
+        // Interrupted while waiting to retry a 503: no verdict, and the interrupt is not swallowed.
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
+        statuses.add(503);
+        int before = requests.size();
+        var caller = Thread.currentThread();
+        // Interrupt only once the 503 has been answered and the caller is parked in the retry pause.
+        var interrupter = new Thread(() -> {
+            long until = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while (System.nanoTime() < until && !(requests.size() > before
+                    && caller.getState() == Thread.State.TIMED_WAITING
+                    && java.util.Arrays.stream(caller.getStackTrace()).anyMatch(f -> f.getMethodName().equals("sleep")))) {
+                Thread.onSpinWait();
+            }
+            caller.interrupt();
+        });
+        interrupter.start();
+        boolean interrupted;
+        try {
+            assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.INTERRUPTED),
+                model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        } finally {
+            interrupted = Thread.interrupted(); // clear before join so join cannot throw
+            interrupter.join();
+        }
+        assertTrue(interrupted, "the interrupt is not swallowed");
+        assertEquals(before + 1, requests.size(), "interrupted in the pause: no second request");
+    }
+
+    @Test void confirmationWithoutAKeyOrPastTheDailyLimitIsUnavailable() throws Exception {
+        var keyless = new GeminiChatModel(JSON, "", MODEL, endpoint, Duration.ofSeconds(2),
+            new GeminiDailyLimit(Clock.systemUTC(), 200, 1000), capacity, diagnostics);
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.DISABLED),
+            keyless.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        assertEquals(0, requests.size());
+        var limited = create(1, Clock.systemUTC(), Duration.ofSeconds(2));
+        reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");
+        assertEquals(Confirmation.CONFIRMED, limited.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.DAILY_LIMIT),
+            limited.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
+        assertEquals(1, requests.size(), "the refused call is not sent");
+    }
+
     @Test void request201IsNotSentAndFailuresAndConfirmsCount() throws Exception {
         for (int i = 0; i < 198; i++) ask();
         reply("{\"y_chinh\":\"cọc\",\"kq\":\"co\"}");

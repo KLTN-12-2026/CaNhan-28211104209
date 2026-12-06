@@ -103,7 +103,16 @@ public class GeminiChatModel implements ChatModel {
     }
 
     public boolean confirms(String question, String answer, AiRequestDeadline deadline) {
-        if (SensitiveText.contains(question) || SensitiveText.contains(answer)) return false;
+        return confirmation(question, answer, deadline).confirmed();
+    }
+
+    /**
+     * RT-P1-CONFIRM3: "co" confirms, a valid "khong" rejects; a provider that gives no usable verdict (HTTP error, 429,
+     * limit, timeout, capacity, missing key, wrong shape) is UNAVAILABLE with the cause. Personal data is never sent.
+     */
+    @Override
+    public Confirmation confirmation(String question, String answer, AiRequestDeadline deadline) {
+        if (SensitiveText.contains(question) || SensitiveText.contains(answer)) return Confirmation.REJECTED;
         try {
             var properties = Map.of("y_chinh", Map.of("type", "STRING"),
                 "kq", Map.of("type", "STRING", "enum", List.of("co", "khong")));
@@ -113,9 +122,13 @@ public class GeminiChatModel implements ChatModel {
                     if (!fields(node, Set.of("y_chinh", "kq")) || !node.path("y_chinh").isTextual()
                         || node.path("y_chinh").textValue().length() > 60
                         || !Set.of("co", "khong").contains(node.path("kq").asText())) throw invalid();
-                    return "co".equals(node.path("kq").textValue());
+                    return "co".equals(node.path("kq").textValue()) ? Confirmation.CONFIRMED : Confirmation.REJECTED;
                 });
-        } catch (DomainException error) { return false; }
+        } catch (CallFailure error) {
+            return Confirmation.unavailable(error.cause);
+        } catch (DomainException error) {
+            return Confirmation.unavailable(AiDiagnostics.Cause.UNKNOWN);
+        }
     }
 
     private static Map<String, Object> content(String role, String text) {
@@ -186,19 +199,19 @@ public class GeminiChatModel implements ChatModel {
             }
         } catch (Failure error) {
             cause = error.cause;
-            throw new DomainException(error.status, error.getMessage());
+            throw new CallFailure(error.status, error.getMessage(), cause);
         } catch (AiProviderCapacity.CapacityExceededException error) {
             cause = AiDiagnostics.Cause.CAPACITY;
-            throw new DomainException(HttpStatus.TOO_MANY_REQUESTS, "Gemini đang trả lời câu hỏi khác; vui lòng thử lại.");
+            throw new CallFailure(HttpStatus.TOO_MANY_REQUESTS, "Gemini đang trả lời câu hỏi khác; vui lòng thử lại.", cause);
         } catch (Exception error) {
             var transport = AiDiagnostics.transportCause(error);
             if (transport != AiDiagnostics.Cause.UNKNOWN) cause = transport;
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             boolean timed = Set.of(AiDiagnostics.Cause.DEADLINE, AiDiagnostics.Cause.CONNECT,
                 AiDiagnostics.Cause.PROVIDER_TIMEOUT, AiDiagnostics.Cause.INTERRUPTED).contains(cause);
-            throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, timed
+            throw new CallFailure(HttpStatus.SERVICE_UNAVAILABLE, timed
                 ? "Gemini không phản hồi kịp hoặc lỗi máy chủ (quá thời gian)."
-                : "Gemini trả phản hồi không đúng định dạng.");
+                : "Gemini trả phản hồi không đúng định dạng.", cause);
         } finally {
             diagnostics.record(deadline.operation(), AiDiagnostics.Provider.GEMINI, model, cause, deadline.elapsedNanos());
         }
@@ -293,6 +306,14 @@ public class GeminiChatModel implements ChatModel {
 
     private static Failure failure(HttpStatus status, AiDiagnostics.Cause cause, String message) {
         return new Failure(status, cause, message);
+    }
+
+    /** RT-P1-CONFIRM3: the error callers see, as before, carrying the cause the diagnostics recorded. */
+    static final class CallFailure extends DomainException {
+        final AiDiagnostics.Cause cause;
+        CallFailure(HttpStatus status, String message, AiDiagnostics.Cause cause) {
+            super(status, message); this.cause = cause;
+        }
     }
 
     private static final class Failure extends RuntimeException {

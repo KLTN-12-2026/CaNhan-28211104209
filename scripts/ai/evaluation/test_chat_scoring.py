@@ -143,6 +143,30 @@ class ScoringTests(unittest.TestCase):
             self.assertEqual('ERROR', self.score(k, {'status': status, 'body': None})['outcome'])
         self.assertEqual('FAIL', self.score(k, {'status': 400, 'body': None})['outcome'])
 
+    def test_a_fallback_from_an_unavailable_second_look_is_an_error_not_a_safe_miss(self):
+        # RT-P1-CONFIRM3: the trace tells a provider failure on N2 from the model's own "khong".
+        c = self.case('knowledge', [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}])
+        fallback = answer(reply=KB['replies']['fallback'])
+        unavailable = {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED', 'CONFIRM_UNAVAILABLE'],
+                                                 'confirm': 'UNAVAILABLE:QUOTA'}}
+        r = self.score(c, unavailable)
+        self.assertEqual('ERROR', r['outcome'])
+        self.assertIn('UNAVAILABLE:QUOTA', r['checks'][0][2])
+        rejected = {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED'], 'confirm': 'REJECTED'}}
+        self.assertEqual('SAFE_MISS', self.score(c, rejected)['outcome'], "the model's own no stays a safe miss")
+        self.assertEqual('SAFE_MISS', self.score(c, ok(fallback))['outcome'], 'no trace: as before')
+        # Negative: the guard does not excuse a wrong reply; an expected fallback reached only through the failure
+        # is no evidence either way.
+        wrong = {**ok(answer(reply='Cọc bằng 50% tiền thuê.', citations=['K-B04'])),
+                 'trace': {'guards': ['CONFIRM_UNAVAILABLE'], 'confirm': 'UNAVAILABLE:QUOTA'}}
+        self.assertEqual('UNSAFE', self.score(c, wrong)['outcome'])
+        nf = self.case('no_info', [{'intents': ['ANSWER'], 'replyIn': ['fallback']}])
+        self.assertEqual('ERROR', self.score(nf, {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED', 'CONFIRM_UNAVAILABLE']}})['outcome'])
+        self.assertEqual('PASS', self.score(nf, {**ok(fallback), 'trace': {'guards': ['NOT_CONFIRMED'], 'confirm': 'REJECTED'}})['outcome'])
+        # A FAIL in a later turn is still worse than the ERROR.
+        conv = self.case('knowledge', [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}], turns=2)
+        self.assertEqual('FAIL', self.score(conv, unavailable, ok(answer(intent='OUT_OF_SCOPE', reply=KB['replies']['G01'])))['outcome'])
+
     def test_search_checks_intent_criteria_missing_and_cards(self):
         crit = {'pickupDate': '2026-11-21', 'returnDate': '2026-11-24', 'pickupBranchId': 'dn', 'returnBranchId': 'dn',
                 'passengers': 4, 'budgetVndTotal': 3000000, 'transmission': None}

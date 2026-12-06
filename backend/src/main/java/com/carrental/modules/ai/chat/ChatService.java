@@ -93,6 +93,8 @@ public class ChatService {
         NOT_ON_BEHALF,
         /** N2: the cited entry matches the question loosely and the second look did not confirm it. */
         NOT_CONFIRMED,
+        /** RT-P1-CONFIRM3: with NOT_CONFIRMED, the second look got no usable verdict from the provider (not a valid "no"). */
+        CONFIRM_UNAVAILABLE,
         /** FT1: asks whether a pickup at one branch and a return at another is allowed; the route entry, without the model. */
         ROUTE_QUESTION
     }
@@ -639,9 +641,16 @@ public class ChatService {
         var engine = model.getIfAvailable();
         if (engine != null) {
             long t = System.nanoTime();
-            boolean ok = engine.confirms(message, knowledge.find(id).orElseThrow().answer(), deadline);
+            var verdict = engine.confirmation(message, knowledge.find(id).orElseThrow().answer(), deadline);
             clock.modelNanos += ChatTimings.Clock.since(t);
-            if (ok) return done("ANSWER", approvedText(List.of(id)), List.of(id), guards);
+            clock.confirm = verdict.label();
+            if (verdict.confirmed()) return done("ANSWER", approvedText(List.of(id)), List.of(id), guards);
+            // The customer gets the same approved fallback either way; only the record says why.
+            if (verdict.outcome() == Confirmation.Outcome.UNAVAILABLE) {
+                guards.add(Guard.NOT_CONFIRMED);
+                guards.add(Guard.CONFIRM_UNAVAILABLE);
+                return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+            }
         }
         guards.add(Guard.NOT_CONFIRMED);
         return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);

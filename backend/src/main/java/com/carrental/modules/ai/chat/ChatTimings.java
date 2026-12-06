@@ -21,11 +21,12 @@ public class ChatTimings {
 
     /**
      * One question. {@code intent} is null when the request ended in an error ({@code status} then says which);
-     * {@code modelMs}, {@code usage} and {@code searchMs} are null when that stage did not run.
+     * {@code modelMs}, {@code usage} and {@code searchMs} are null when that stage did not run. {@code confirm} is the
+     * second look's {@link Confirmation#label()} (RT-P1-CONFIRM3), null when it did not run.
      */
     public record Timing(String intent, int status, boolean modelCalled, boolean answeredWithoutModel, long retrieveMs,
                          Long branchesMs, int branchReads, Long modelMs, QwenChatModel.Usage usage, Long searchMs,
-                         long totalMs) {}
+                         long totalMs, String confirm) {}
 
     /**
      * R1 (AI-LIVE-DIAG): which layer decided one answer, for the evaluation runner only. Off unless
@@ -34,7 +35,7 @@ public class ChatTimings {
      * question, the reply or who asked. An ID the model gave that is not shaped like one is {@value #INVALID_ID}.
      */
     public record Trace(String intent, List<String> guards, String draftIntent, List<String> draftCitations,
-                        List<String> passageIds, String asked) {}
+                        List<String> passageIds, String asked, String confirm) {}
 
     static final String INVALID_ID = "INVALID";
     private static final Pattern KNOWLEDGE_ID = Pattern.compile("K-[A-Z]\\d{2}");
@@ -76,11 +77,11 @@ public class ChatTimings {
         var u = t.usage();
         LOGGER.info("ai_chat_timing intent={} status={} model_called={} without_model={} retrieve_ms={} branches_ms={} "
                 + "branch_reads={} model_ms={} ollama_total_ms={} ollama_load_ms={} prompt_tokens={} prompt_ms={} "
-                + "output_tokens={} output_ms={} search_ms={} total_ms={}",
+                + "output_tokens={} output_ms={} search_ms={} total_ms={} confirm={}",
             t.intent(), t.status(), t.modelCalled(), t.answeredWithoutModel(), t.retrieveMs(), t.branchesMs(),
             t.branchReads(), t.modelMs(), u == null ? null : u.totalMs(), u == null ? null : u.loadMs(),
             u == null ? null : u.promptTokens(), u == null ? null : u.promptMs(), u == null ? null : u.outputTokens(),
-            u == null ? null : u.outputMs(), t.searchMs(), t.totalMs());
+            u == null ? null : u.outputMs(), t.searchMs(), t.totalMs(), t.confirm());
     }
 
     /** Oldest first. */
@@ -104,6 +105,8 @@ public class ChatTimings {
         List<String> draftCitations = List.of();
         List<String> passageIds = List.of();
         boolean firstPartAsked;
+        /** RT-P1-CONFIRM3: the second look's label, when it ran. */
+        String confirm;
 
         static long since(long start) { return System.nanoTime() - start; }
 
@@ -114,14 +117,14 @@ public class ChatTimings {
 
         Trace trace(String intent, List<? extends Enum<?>> guards) {
             return new Trace(intent, guards.stream().map(Enum::name).toList(), draftIntent, draftCitations, passageIds,
-                firstPartAsked ? "part1" : "full");
+                firstPartAsked ? "part1" : "full", confirm);
         }
 
         private static String id(String s) { return s != null && KNOWLEDGE_ID.matcher(s).matches() ? s : INVALID_ID; }
 
         Timing finish(String intent, int status) {
             return new Timing(intent, status, modelCalled, answeredWithoutModel, ms(retrieveNanos), ms(branchesNanos),
-                branchReads, ms(modelNanos), usage, ms(searchNanos), ms(since(started)));
+                branchReads, ms(modelNanos), usage, ms(searchNanos), ms(since(started)), confirm);
         }
 
         private static Long ms(Long nanos) { return nanos == null ? null : Math.max(0, nanos) / 1_000_000; }

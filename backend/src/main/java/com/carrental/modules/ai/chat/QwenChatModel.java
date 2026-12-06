@@ -266,9 +266,18 @@ public class QwenChatModel implements ChatModel {
 
     /**
      * N2: a short second look at an entry that only loosely matches the question. True only when the model says the
-     * answer tells the customer what they asked; any failure counts as "not confirmed".
+     * answer tells the customer what they asked.
      */
     public boolean confirms(String question, String answer, AiRequestDeadline deadline) {
+        return confirmation(question, answer, deadline).confirmed();
+    }
+
+    /**
+     * RT-P1-CONFIRM3: "co" confirms and "khong" rejects; a non-200 reply, a content that is not {@code {"kq":"co"|"khong"}},
+     * capacity, the request budget or a transport failure is UNAVAILABLE with the cause.
+     */
+    @Override
+    public Confirmation confirmation(String question, String answer, AiRequestDeadline deadline) {
         try (var permit = capacity.acquire(Provider.QWEN)) {
             deadline.requireRemaining();
             var body = Map.of("model", model, "think", false, "stream", false, "keep_alive", runtime.keepAlive(),
@@ -279,13 +288,28 @@ public class QwenChatModel implements ChatModel {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
             var response = LocalHttp.send(client, request, timeout, 32768, deadline);
-            if (response.status() != 200) return false;
-            return "co".equals(json.readTree(json.readTree(response.body()).path("message").path("content").asText()).path("kq").asText());
+            if (response.status() != 200) return Confirmation.unavailable(AiDiagnostics.Cause.PROVIDER_HTTP);
+            JsonNode node;
+            try {
+                node = json.readTree(json.readTree(response.body()).path("message").path("content").asText());
+            } catch (Exception error) {
+                return Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID);
+            }
+            // The declared CONFIRM_SCHEMA, as Gemini checks it: exactly y_chinh (text, at most 60) and kq.
+            if (node == null || !node.isObject() || node.size() != 2 || !node.path("y_chinh").isTextual()
+                    || node.path("y_chinh").textValue().length() > 60)
+                return Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID);
+            String verdict = node.path("kq").isTextual() ? node.path("kq").textValue() : "";
+            if ("co".equals(verdict)) return Confirmation.CONFIRMED;
+            if ("khong".equals(verdict)) return Confirmation.REJECTED;
+            return Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            return false;
+            return Confirmation.unavailable(AiDiagnostics.Cause.INTERRUPTED);
+        } catch (AiProviderCapacity.CapacityExceededException error) {
+            return Confirmation.unavailable(AiDiagnostics.Cause.CAPACITY);
         } catch (Exception error) {
-            return false;
+            return Confirmation.unavailable(AiDiagnostics.transportCause(error));
         }
     }
 

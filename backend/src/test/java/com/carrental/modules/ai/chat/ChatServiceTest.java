@@ -36,7 +36,7 @@ class ChatServiceTest {
     final AtomicReference<String> content = new AtomicReference<>();
     final AtomicReference<String> envelope = new AtomicReference<>();
     /** N2: the stub's answer to the confirmation call; confirmation calls are not in {@link #requests}. */
-    final AtomicReference<String> confirm = new AtomicReference<>("{\"kq\":\"co\"}");
+    final AtomicReference<String> confirm = new AtomicReference<>("{\"y_chinh\":\"x\",\"kq\":\"co\"}");
     final AtomicInteger confirmCalls = new AtomicInteger();
     final AtomicInteger status = new AtomicInteger(200);
     HttpServer stub;
@@ -370,7 +370,7 @@ class ChatServiceTest {
         model("ANSWER", QwenChatModel.CODE_ANSWER, "K-B03");
         assertEquals(List.of("K-B03"), ask(loose).citations());
         assertEquals(1, confirmCalls.get());
-        for (String no : List.of("{\"kq\":\"khong\"}", "not json", "{}")) {
+        for (String no : List.of("{\"y_chinh\":\"x\",\"kq\":\"khong\"}", "not json", "{}")) {
             confirm.set(no);
             var a = ask(loose);
             assertEquals(List.of(), a.citations(), no);
