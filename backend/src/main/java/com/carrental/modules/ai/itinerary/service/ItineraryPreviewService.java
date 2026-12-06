@@ -103,8 +103,13 @@ public class ItineraryPreviewService {
 
         List<EffectiveInterval> startIntervals = effectiveIntervals(startLocation.metadata(), request.tripDate());
         if (startIntervals.isEmpty()) {
+            // RT-ITIN-P1A: missing verified hours is a data gap (NEEDS_DATA), not proof that the place is closed.
+            if (startLocation.metadata().hoursOn(request.tripDate()).state() == State.UNKNOWN) {
+                return needsData(criteria, List.of("Địa điểm bắt đầu '" + startLocation.name()
+                    + "' chưa có giờ mở cửa được kiểm chứng cho ngày " + request.tripDate() + "; chưa thể kết luận địa điểm đóng cửa."));
+            }
             return noFeasiblePlan(criteria, List.of(startLocation.id()),
-                List.of("Địa điểm bắt đầu '" + startLocation.name() + "' đóng cửa hoặc chưa có lịch mở cửa vào ngày " + request.tripDate() + "."));
+                List.of("Địa điểm bắt đầu '" + startLocation.name() + "' đóng cửa vào ngày " + request.tripDate() + "."));
         }
 
         // Tập ứng viên hữu hạn, không phụ thuộc thứ tự/tên catalog: điểm đầu, rồi loại ưu tiên, rồi ID (G6.2)
@@ -114,7 +119,8 @@ public class ItineraryPreviewService {
 
         CandidateSet candidateSet = candidateSet(selection);
         if (selection.eligibleCount() < 2) {
-            return needsData(criteria, List.of("Không đủ địa điểm có thông tin mở cửa hợp lệ để lập hành trình tối thiểu 2 điểm."))
+            return needsData(criteria, List.of("Không đủ địa điểm có thông tin mở cửa hợp lệ để lập hành trình tối thiểu 2 điểm.",
+                    closedVersusUnknown(catalog, startLocation, request.tripDate())))
                 .withPlanContext(null, candidateSet);
         }
 
@@ -639,6 +645,17 @@ public class ItineraryPreviewService {
                 "Dịch vụ định tuyến đang bận xử lý yêu cầu khác; vui lòng thử lại."
             );
         }
+    }
+
+    /** RT-ITIN-P1A: says how many other places have no verified hours that day versus how many are closed. */
+    private String closedVersusUnknown(List<PublicView> catalog, PublicView start, LocalDate date) {
+        int unknown = 0, closed = 0;
+        for (PublicView view : catalog) {
+            if (view.id().equals(start.id()) || !effectiveIntervals(view.metadata(), date).isEmpty()) continue;
+            if (view.metadata() == null || view.metadata().hoursOn(date).state() == State.UNKNOWN) unknown++;
+            else closed++;
+        }
+        return "Ngày " + date + ": " + unknown + " địa điểm khác chưa có giờ mở cửa được kiểm chứng, " + closed + " địa điểm đóng cửa.";
     }
 
     public List<EffectiveInterval> effectiveIntervals(VisitMetadata metadata, LocalDate date) {

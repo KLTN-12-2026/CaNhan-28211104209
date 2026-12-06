@@ -532,7 +532,7 @@ test("G6-R1: early-closed start is explained by its notice, never as an exhausti
     { id: "loc-2", name: "Test B", categoryId: "c1", categoryName: "Test", metadata: { durationMinutes: 30 } },
   ]));
   await act(async () => container.querySelector("form").dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
-  const closedNotice = "Địa điểm bắt đầu 'Test A' đóng cửa hoặc chưa có lịch mở cửa vào ngày 2026-10-25.";
+  const closedNotice = "Địa điểm bắt đầu 'Test A' đóng cửa vào ngày 2026-10-25.";
   await act(async () => resolve(take("/ai/itineraries/preview", "post"), {
     status: "NO_FEASIBLE_PLAN", planSource: null, candidateSet: null, fingerprint: null,
     orderedLocationIds: ["loc-1"], items: [], totals: null, notices: [closedNotice],
@@ -573,7 +573,11 @@ test("RT-TABS: verified USER switches panels without unmounting the plan form", 
     const form = plan.querySelector("form");
     assert.ok(form);
     assert.equal(form.querySelector('button[type="submit"]').textContent, "Xem trước kế hoạch");
-    assert.ok(plan.textContent.includes("Nguyên tắc tính toán thực tế:"));
+    assert.ok(plan.textContent.includes("Nguyên tắc tính toán:"));
+    // RT-ITIN-P1A: OSRM legs are estimates; the page must not claim exact or real-traffic timing.
+    assert.ok(plan.textContent.includes("ước tính lái xe của OSRM"));
+    assert.ok(plan.textContent.includes("chưa tính tắc đường"));
+    assert.doesNotMatch(container.textContent, /đo chính xác|thời gian thực tế/);
     const routeRegion = route.querySelector('section[aria-label="Gợi ý lộ trình"]');
     assert.ok(routeRegion);
     assert.equal(routeRegion.querySelector("h2").textContent, "Gợi ý lộ trình");
@@ -616,7 +620,7 @@ for (const user of [
       const form = container.querySelector("form");
       assert.ok(form);
       assert.equal(form.closest("[hidden]"), null);
-      assert.ok(container.textContent.includes("Nguyên tắc tính toán thực tế:"));
+      assert.ok(container.textContent.includes("Nguyên tắc tính toán:"));
       if (user?.emailVerified === false) {
         assert.equal(container.querySelector('a[href="/verify-email"]').textContent, "xác thực email");
         assert.ok(container.textContent.includes("trước khi dùng AI lập hoặc lưu hành trình."));

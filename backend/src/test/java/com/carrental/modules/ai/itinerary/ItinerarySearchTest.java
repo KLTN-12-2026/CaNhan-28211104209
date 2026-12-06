@@ -306,10 +306,51 @@ class ItinerarySearchTest {
         assertNull(response.planSource(), "no plan was attempted");
         assertNull(response.candidateSet(), "stopped before the candidate set was chosen");
         assertTrue(response.items().isEmpty());
-        assertTrue(response.notices().stream().anyMatch(n -> n.contains("đóng cửa")), response.notices().toString());
+        assertEquals(List.of("Địa điểm bắt đầu 'Điểm đầu đóng cửa' đóng cửa vào ngày 2027-02-10."), response.notices(),
+            "RT-ITIN-P1A: a recorded closed day is stated as closed, not 'closed or unknown'");
         assertTrue(response.notices().stream().noneMatch(n -> n.contains("Đã xét toàn bộ")), "no exhaustive-search notice");
         verifyNoInteractions(planner);
         assertTrue(facts.calls.isEmpty(), "no OSRM call");
+    }
+
+    static VisitMetadata weeklyAll(VisitMetadata.State state) {
+        var weekly = new EnumMap<DayOfWeek, VisitMetadata.Hours>(DayOfWeek.class);
+        for (var day : DayOfWeek.values()) weekly.put(day, new VisitMetadata.Hours(state, List.of()));
+        var ev = new VisitMetadata.Evidence("https://example.invalid/" + state, Instant.parse("2027-01-01T00:00:00Z"));
+        return new VisitMetadata("Asia/Ho_Chi_Minh", weekly, Map.of(), 30, ev, ev).validated(CLOCK);
+    }
+
+    /** RT-ITIN-P1A: a start with no verified hours that day is a data gap (NEEDS_DATA), never reported as closed. */
+    @Test void unknownStartHoursAreNeedsDataNotClosed() {
+        var facts = new Facts();
+        facts.add(new PublicView("s", "x", "x", "Điểm đầu chưa rõ giờ", new BigDecimal("16.1001"), new BigDecimal("108.2001"), weeklyAll(VisitMetadata.State.UNKNOWN)));
+        facts.add(open("a", "x", 2));
+        facts.add(open("b", "x", 3));
+        var planner = mock(QwenItinerarySequencePlanner.class);
+        var response = service(facts, mock(LocationService.class), planner)
+            .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "17:00", "s", null));
+        assertEquals(Status.NEEDS_DATA, response.status());
+        assertEquals(List.of("Địa điểm bắt đầu 'Điểm đầu chưa rõ giờ' chưa có giờ mở cửa được kiểm chứng cho ngày 2027-02-10; chưa thể kết luận địa điểm đóng cửa."),
+            response.notices());
+        assertNull(response.fingerprint());
+        assertNull(response.planSource());
+        verifyNoInteractions(planner);
+        assertTrue(facts.calls.isEmpty(), "no OSRM call");
+    }
+
+    /** RT-ITIN-P1A: when too few places are open, the notice counts unknown-hours places apart from closed ones. */
+    @Test void tooFewOpenPlacesCountsUnknownApartFromClosed() {
+        var facts = new Facts();
+        facts.add(open("s", "x", 1));
+        facts.add(new PublicView("u1", "x", "x", "Chưa rõ 1", new BigDecimal("16.1002"), new BigDecimal("108.2002"), weeklyAll(VisitMetadata.State.UNKNOWN)));
+        facts.add(new PublicView("u2", "x", "x", "Thiếu dữ liệu", new BigDecimal("16.1003"), new BigDecimal("108.2003"), null));
+        facts.add(new PublicView("c1", "x", "x", "Đóng", new BigDecimal("16.1004"), new BigDecimal("108.2004"), weeklyAll(VisitMetadata.State.CLOSED)));
+        var planner = mock(QwenItinerarySequencePlanner.class);
+        var response = service(facts, mock(LocationService.class), planner)
+            .preview(USER, new ItineraryPreviewRequest(LocalDate.parse("2027-02-10"), "08:00", "17:00", "s", null));
+        assertEquals(Status.NEEDS_DATA, response.status());
+        assertEquals("Ngày 2027-02-10: 2 địa điểm khác chưa có giờ mở cửa được kiểm chứng, 1 địa điểm đóng cửa.", response.notices().get(1));
+        verifyNoInteractions(planner);
     }
 
     /** G6.4b-F1 regression: displayed legs equal the pair legs used to choose, never a multi-waypoint variant. */

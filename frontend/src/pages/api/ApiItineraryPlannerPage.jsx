@@ -261,10 +261,10 @@ export default function ApiItineraryPlannerPage() {
   const planContent = (
     <>
       <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-800">
-        <p className="font-semibold">Nguyên tắc tính toán thực tế:</p>
+        <p className="font-semibold">Nguyên tắc tính toán:</p>
         <ul className="mt-1 list-disc pl-5 space-y-1">
           <li>Chỉ kết hợp 2–4 điểm tham quan có dữ liệu giờ mở cửa và thời lượng được kiểm chứng.</li>
-          <li>Thời gian di chuyển từng chặng được đo chính xác bằng mạng đường bộ OSRM (làm tròn lên phút).</li>
+          <li>Thời gian di chuyển từng chặng là ước tính lái xe của OSRM trên bản đồ đường bộ OpenStreetMap (làm tròn lên phút), chưa tính tắc đường hay giao thông lúc đi.</li>
           <li>Không bịa đặt giờ mở cửa, giá vé, hay tuyến đường giả định.</li>
           <li className="font-medium text-amber-900">
             Lưu ý: Lộ trình và thời gian được tính từ điểm xuất phát tới lần lượt các điểm tham quan. Không bao gồm chặng đón từ xa hoặc chặng quay về điểm ban đầu.
@@ -556,7 +556,7 @@ export default function ApiItineraryPlannerPage() {
   return (
     <Page
       title="Lập kế hoạch hành trình 1 ngày"
-      description="Gợi ý chuỗi thứ tự điểm đến bằng AI và tính toán từng chặng thời gian thực tế bằng OSRM."
+      description="Gợi ý chuỗi thứ tự điểm đến bằng AI và ước tính thời gian từng chặng bằng OSRM."
     >
       {user?.role === "USER" && !pendingEmailVerification ? (
         <Tabs
