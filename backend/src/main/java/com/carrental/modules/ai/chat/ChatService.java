@@ -384,9 +384,9 @@ public class ChatService {
                            List<RentalBranchCatalog.Item> read) {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
-        clock.retrieveNanos = ChatTimings.Clock.since(t);
         clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
         var candidates = retriever.candidates(message);
+        clock.retrieveNanos = ChatTimings.Clock.since(t); // G3: includes the embedding call when the combined ranking is on
         var prompt = builder.build(message, history, candidates); // 400 for blank, oversized or sensitive input
         var guards = new ArrayList<Guard>();
         if (choice != null) {
@@ -818,6 +818,12 @@ public class ChatService {
     private List<Option> followUps(List<String> parts, Set<String> suggested) {
         var out = new LinkedHashMap<String, Option>();
         for (String p : parts.subList(1, parts.size())) {
+            // G3: with the combined ranking on, its best entry gives the button (a button, never a source).
+            var byMeaning = retriever.followUp(p);
+            if (byMeaning.isPresent()) {
+                out.putIfAbsent(byMeaning.get().id(), option(byMeaning.get()));
+                continue;
+            }
             var found = retriever.retrieve(p);
             if (!found.isEmpty()) {
                 out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));

@@ -51,6 +51,11 @@ app:
   # P1-M1.3: how long Ollama keeps the model loaded after the last call; layers on the GPU (empty = Ollama decides).
   qwen-keep-alive: ${QWEN_KEEP_ALIVE:30m}
   qwen-num-gpu: ${QWEN_NUM_GPU:}
+  # G3: rank the chat's candidate entries by meaning too (local embedding model via Ollama); off by default.
+  ai-hybrid-retrieval: ${AI_HYBRID_RETRIEVAL:false}
+  ai-embedding-model: ${AI_EMBEDDING_MODEL:qwen3-embedding:0.6b-q8_0}
+  # Layers of the embedding model on the GPU; 0 keeps it on the CPU so it does not push the chat model out.
+  ai-embedding-num-gpu: ${AI_EMBEDDING_NUM_GPU:0}
   ai-daily-limit: ${AI_DAILY_LIMIT:6}
   ai-hotline: ${AI_HOTLINE:10008888}
   ai-hotline-sample: ${AI_HOTLINE_SAMPLE:true}
