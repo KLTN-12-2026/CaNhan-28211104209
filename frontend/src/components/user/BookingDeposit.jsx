@@ -32,12 +32,15 @@ function reportFailMessage(error) {
   return 'Không gửi được báo đã chuyển khoản. Tải lại đơn để xem trạng thái mới nhất.';
 }
 
-export default function BookingDeposit({ booking, role, assignedPickup, reload, now }) {
+export default function BookingDeposit({ booking, role, assignedPickup, reload, now, recorded: liftedRecorded, onRecorded: liftedOnRecorded }) {
   const request = useApiData(`/bookings/${encodeURIComponent(booking.id)}/deposit`);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [showQr, setShowQr] = useState(false);
   // TS1-RECEIPTOK: thông báo ghi nhận cọc của Staff, giữ lại sau khi đơn chuyển CONFIRMED và form ghi nhận bị ẩn.
-  const [recorded, setRecorded] = useState({ bookingId: null, text: '' });
+  // RT-FIX-RECEIPT: trang chi tiết gỡ khung này khi tải lại đơn, nên trang giữ thông báo (props); thiếu props thì giữ cục bộ.
+  const [localRecorded, setLocalRecorded] = useState({ bookingId: null, text: '' });
+  const recorded = liftedOnRecorded ? (liftedRecorded || { bookingId: null, text: '' }) : localRecorded;
+  const setRecorded = liftedOnRecorded || setLocalRecorded;
   // Kết quả QR gắn với booking.id lúc gửi; chỉ hiển thị khi khớp đơn đang xem.
   const [qr, setQr] = useState({ bookingId: null, status: 'idle', data: null, url: '', error: '' });
   const [copyStatus, setCopyStatus] = useState({ bookingId: null, text: '', failed: false });

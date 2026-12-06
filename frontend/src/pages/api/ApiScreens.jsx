@@ -1737,6 +1737,9 @@ export function ApiBookingDetailPage({ area = "user" }) {
     `/bookings/${encodeURIComponent(bookingId)}/contract`,
     request.data?.booking?.status === "CONFIRMED",
   );
+  // RT-FIX-RECEIPT: the deposit card is unmounted while the order reloads (RequestState), so the page keeps
+  // Staff's "deposit recorded" message; it is tied to the booking id it was recorded for.
+  const [depositRecorded, setDepositRecorded] = useState({ bookingId: null, text: "" });
   const [next, setNext] = useState("");
   const [reason, setReason] = useState("");
   const [cancellationKind, setCancellationKind] = useState('');
@@ -1912,7 +1915,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
               <TripRoutePanel key={`trip-${booking.id}`} bookingId={booking.id} />
             ) : null}
             <RentalBalance key={`rental-balance-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
-            {booking.deposit?.required ? <BookingDeposit key={`deposit-${booking.id}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} reload={request.reload} now={now} /> : (
+            {booking.deposit?.required ? <BookingDeposit key={`deposit-${booking.id}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} reload={request.reload} now={now} recorded={depositRecorded} onRecorded={setDepositRecorded} /> : (
               <NoShowForm key={`no-show-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} now={now} onDone={request.reload} standalone />
             )}
             <div className="grid gap-6 lg:grid-cols-[1fr_330px]">

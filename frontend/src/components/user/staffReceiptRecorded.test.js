@@ -103,6 +103,62 @@ test('TS1-RECEIPTOK the first button only asks; the second records, and success 
   assert.match(text, /Đã ghi nhận khoản DEMO 600\.000 ₫ · Tham chiếu DEMO-2320\. Đơn đã xác nhận\./);
 });
 
+// RT-FIX-RECEIPT (F1): the real order page shows a skeleton while it reloads, which unmounts the deposit card.
+// The page keeps the recorded message and hands it back to the remounted card.
+function ReloadingPage() {
+  const [state, setState] = useState({ booking: pending, loading: false });
+  const [recorded, setRecorded] = useState({ bookingId: null, text: '' });
+  const reload = () => {
+    setState(s => ({ ...s, loading: true }));
+    setTimeout(() => setState({ booking: server.order, loading: false }), 0);
+  };
+  return h(Router, null, state.loading ? h('p', null, 'Đang tải…') : h(Deposit, { key: 'deposit-' + state.booking.id,
+    booking: state.booking, role: 'STAFF', assignedPickup: true, reload, now: Date.parse('2026-10-24T03:20:00Z'),
+    recorded, onRecorded: setRecorded }));
+}
+async function mountReloading() {
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container); roots.push(root);
+  await act(async () => root.render(h(ReloadingPage)));
+  return container;
+}
+function recordingHandler() {
+  let payload;
+  return c => {
+    if (c.method === 'post') { payload = c.body; server.order = confirmed; return {}; }
+    if (c.url.endsWith('/deposit')) return { refunds: [], events: [], payments: payload ? [{ bookingId: pending.id, status: 'SUCCEEDED', id: 'p1',
+      amount: payload.amountVnd, providerTransaction: payload.transactionRef, idempotencyKey: payload.idempotencyKey,
+      transferTime: payload.transferTime, sourceAccount: payload.sourceAccount, transferNote: payload.transferNote }] : [] };
+    return { booking: server.order };
+  };
+}
+
+test('RT-FIX-RECEIPT success stays when the page unmounts the deposit card while the order reloads', async () => {
+  server = { order: pending };
+  handler = recordingHandler();
+  const view = await mountReloading();
+  await fillAndConfirm(view);
+  await act(async () => buttonIn(view, 'Xác nhận ghi nhận DEMO').click());
+  await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+  assert.equal(requests.filter(r => r.method === 'post').length, 1);
+  assert.equal(view.textContent.includes('Đang tải…'), false, 'the reload finished and the card was mounted again');
+  assert.equal(view.querySelector('[aria-label="Ghi nhận cọc QR DEMO"]'), null);
+  const result = view.querySelector('[aria-label="Kết quả ghi nhận cọc"]');
+  assert.ok(result, 'the success message survives the remount');
+  assert.match(result.textContent.replace(/\s/g, ' '), /Ghi nhận cọc thành công.*Đã ghi nhận khoản DEMO 600\.000 ₫ · Tham chiếu DEMO-2320\. Đơn đã xác nhận\./);
+});
+
+test('RT-FIX-RECEIPT a message kept for another order is not shown', async () => {
+  server = { order: confirmed };
+  handler = c => (c.url.endsWith('/deposit') ? { refunds: [], events: [], payments: [] } : { booking: confirmed });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container); roots.push(root);
+  await act(async () => root.render(h(Router, null, h(Deposit, { booking: confirmed, role: 'STAFF', assignedPickup: true, reload: () => {},
+    now: Date.parse('2026-10-24T03:20:00Z'), recorded: { bookingId: 'other-order', text: 'Đã ghi nhận khoản DEMO 1 ₫' }, onRecorded: () => {} }))));
+  assert.equal(container.querySelector('[aria-label="Kết quả ghi nhận cọc"]'), null);
+  assert.doesNotMatch(container.textContent, /Ghi nhận cọc thành công/);
+});
+
 test('TS1-RECEIPTOK a rejected receipt shows the reason and never a success message', async () => {
   server = { order: pending };
   handler = c => {
