@@ -185,6 +185,38 @@ public class ChatVehicleSearch {
         return answered ? drafted : null;
     }
 
+    /**
+     * CHAT-ROUTING L13: inside a search, a message that only revises the trip ("Đổi ngày nhận sang 02/12/2026 nhé")
+     * gives these criteria, read from the text alone, so the search goes on when the model refused it. Null when there
+     * is no search under way, the message is not a plain revision (a question, a negation, another topic, a stop) or
+     * it states nothing the backend can place: a single day or branch with no pickup or return word is not guessed.
+     */
+    public QwenChatModel.Criteria revisionInSearch(String message, Session session, List<RentalBranchCatalog.Item> active) {
+        if (session == null) return null;
+        var base = sanitize(session, ids(active));
+        if (!base.active() || !CriteriaResolver.plainAnswer(message) || CriteriaResolver.stopsSearch(message)) return null;
+        boolean pickup = CriteriaResolver.speaksOfPickup(message), back = CriteriaResolver.speaksOfReturn(message);
+        var dates = CriteriaResolver.fullDates(message);
+        String start = null, end = null;
+        if (dates.size() == 2) { start = dates.get(0); end = dates.get(1); }
+        else if (dates.size() == 1 && pickup != back) {
+            if (pickup) start = dates.get(0);
+            else end = dates.get(0);
+        }
+        var names = resolver.mentioned(message, active).names();
+        String pickupName = null, returnName = null;
+        if (names.size() == 1) {
+            if (pickup) pickupName = names.get(0);
+            if (back) returnName = names.get(0);
+        }
+        var drafted = new QwenChatModel.Criteria(start, end, pickupName, returnName,
+            CriteriaResolver.statedPassengers(message, false), CriteriaResolver.statedBudget(message, true), null, List.of());
+        var d = resolve(message, drafted, base, active);
+        boolean placed = d.pickupDate() != null || d.returnDate() != null || d.pickupBranchId() != null
+            || d.returnBranchId() != null || d.passengers() != null || d.budgetVndTotal() != null;
+        return placed ? drafted : null;
+    }
+
     private static List<String> ids(List<RentalBranchCatalog.Item> active) {
         return active.stream().map(RentalBranchCatalog.Item::id).toList();
     }

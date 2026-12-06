@@ -444,14 +444,23 @@ public class ChatService {
                           List<Guard> guards, Actor actor, ChatVehicleSearch.Session session,
                           List<RentalBranchCatalog.Item> active, ChatTimings.Clock clock) {
         var checked = check(drafted, prompt, message, injection, guards);
-        if (actor != null && search != null && !injection && checked.citations().isEmpty()
-                && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()))
-                && search.plainSearchRequest(message, active)) {
+        boolean unanswered = checked.citations().isEmpty()
+            && (checked.reply().equals(refusal("K-G01")) || checked.reply().equals(knowledge.fallbackReply()));
+        // L13 (live): the model also gives the on-behalf refusal to "Đổi ngày nhận sang 02/12/2026 nhé"; the backend's own
+        // on-behalf rule ran before the model and did not match, so for a plain revision that refusal does not stand.
+        boolean onBehalf = checked.citations().isEmpty() && checked.reply().equals(refusal("K-G02"));
+        if (actor != null && search != null && !injection && (unanswered || onBehalf)) {
             // P4-M4.4-F3: "tôi muốn nhận xe ngày 11 tháng 10 năm 2026" labelled off-topic by the model is a search.
-            guards.add(Guard.SEARCH_BY_BACKEND);
-            var found = run(actor, message, ChatVehicleSearch.withTextDates(drafted.criteria(), message), session, active, clock);
-            return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
-                found.criteria(), found.missing(), found.cards());
+            // CHAT-ROUTING L13: so is "Đổi ngày nhận sang 02/12/2026 nhé" inside a search, with the values read from the text.
+            var rescued = unanswered && search.plainSearchRequest(message, active)
+                ? ChatVehicleSearch.withTextDates(drafted.criteria(), message)
+                : search.revisionInSearch(message, session, active);
+            if (rescued != null) {
+                guards.add(Guard.SEARCH_BY_BACKEND);
+                var found = run(actor, message, rescued, session, active, clock);
+                return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
+                    found.criteria(), found.missing(), found.cards());
+            }
         }
         if (actor != null && search != null && !injection && Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(drafted.intent())
                 && !Set.of("SEARCH_VEHICLES", "ASK_MISSING").contains(checked.intent()) && inDomain(message)

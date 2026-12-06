@@ -264,6 +264,12 @@ public final class CriteriaResolver {
         };
     }
 
+    /** CHAT-ROUTING L13: the text speaks of the pickup end of the trip ("nhận", "lấy", "khởi hành"). */
+    public static boolean speaksOfPickup(String text) { return text != null && PICKUP_SIDE.matcher(StatedCriteria.words(text)).find(); }
+
+    /** L13: the text speaks of the return end of the trip ("trả", "kết thúc"). */
+    public static boolean speaksOfReturn(String text) { return text != null && RETURN_SIDE.matcher(StatedCriteria.words(text)).find(); }
+
     /** K4-L6: the customer asks how something is done ("giải thích cách hủy", "hủy thế nào"), see HOW_TO. */
     public static boolean asksHowTo(String text) { return HOW_TO.matcher(StatedCriteria.words(text)).find(); }
 
