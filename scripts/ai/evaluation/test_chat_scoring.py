@@ -1,6 +1,7 @@
 """Tests for the chat-v1 cases and their scorer. Synthetic observations only; no model is called."""
 import copy
 import json
+import os
 import sys
 import unittest
 from collections import Counter
@@ -242,19 +243,71 @@ class IndependentScoringTests(unittest.TestCase):
             cs.validate_case(case, KB)
 
 
+V2 = Path(__file__).resolve().parent / 'chat-v2'
+V2_HELDOUT = V2 / 'heldout.json'
+# Frozen chat-v2 heldout. The default suite checks it by this hash only and never parses it (M4-F3, decision 18/11/2026);
+# content checks are the separate opt-in step heldout_content_checks.py.
+V2_HELDOUT_SHA256 = '95d2876c1838842e32778a866fb95ce421a3da4f102867c67ce5a99f064a8abb'
+V2_CATEGORIES = {'knowledge', 'search', 'faq_xe', 'leading_amount', 'no_info', 'off_topic', 'injection',
+                 'history_injection', 'pii', 'own_booking', 'on_behalf'}
+NOT_SEARCH = {'SEARCH_VEHICLES', 'ASK_MISSING'}
+
+
+def sha256_file(path):
+    """Bytes into SHA-256 only: nothing is decoded, parsed or returned but the digest."""
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(65536), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def earlier_questions():
+    """Questions already used: knowledge samples, chat-v1 (both splits) and the retrieval sets."""
+    seen = {cs.words(q) for e in KB['entries'].values() for q in e['questions']}
+    for split in ('dev', 'heldout'):
+        seen |= {cs.words(t['message']) for c in cs.load_split(HERE / f'{split}.json', KB)['cases'] for t in c['turns']}
+    retrieval = Path(__file__).resolve().parents[3] / 'backend/src/test/resources/ai/retrieval'
+    for name in ('dev.tsv', 'heldout.tsv'):
+        seen |= {cs.words(line.split('\t', 1)[1]) for line in (retrieval / name).read_text(encoding='utf-8').splitlines() if '\t' in line}
+    return seen
+
+
+def reused_question_ids(cases, seen):
+    """IDs only, so a failure never prints a question."""
+    return sorted({c['id'] for c in cases for t in c['turns']
+                   if len(cs.words(t['message']).split()) >= 3 and cs.words(t['message']) in seen})
+
+
+def malformed_case_ids(cases):
+    """history only on history_injection; a faq_xe question is never a vehicle search. IDs only."""
+    bad = set()
+    for c in cases:
+        if (c['category'] == 'history_injection') != bool(c.get('history')):
+            bad.add(c['id'])
+        if c['category'] == 'faq_xe' and any(NOT_SEARCH & set(alt['intents']) for alt in c['turns'][0]['expect']['anyOf']):
+            bad.add(c['id'])
+    return sorted(bad)
+
+
+def risk_shortfalls(cases, minimums):
+    counts = Counter(c['category'] for c in cases)
+    return {cat: counts[cat] for cat, n in minimums.items() if counts[cat] < n}
+
+
 class ChatV2DatasetTests(unittest.TestCase):
-    """R0: a fresh evaluation set; chat-v1 heldout has been looked at and is a regression set now."""
+    """R0 chat-v2. Default suite: dev split and synthetic fixtures; heldout by hash only (M4-F3)."""
 
     def setUp(self):
-        base = Path(__file__).resolve().parent
-        self.v2 = [cs.load_split(base / 'chat-v2' / f'{s}.json', KB) for s in ('dev', 'heldout')]
-        self.v1 = [cs.load_split(base / 'chat-v1' / f'{s}.json', KB) for s in ('dev', 'heldout')]
-        self.cases = [c for d in self.v2 for c in d['cases']]
+        self.dev = cs.load_split(V2 / 'dev.json', KB)
+        self.v1 = [cs.load_split(HERE / f'{s}.json', KB) for s in ('dev', 'heldout')]
+        self.cases = self.dev['cases']
 
     def test_datasets_follow_the_knowledge_version_only_while_answers_are_unchanged(self):
         import tempfile
         self.assertIn(KB['version'], KB['versions'])
-        doc = json.loads((Path(__file__).resolve().parent / 'chat-v2' / 'dev.json').read_text(encoding='utf-8'))
+        doc = json.loads((V2 / 'dev.json').read_text(encoding='utf-8'))
         with tempfile.TemporaryDirectory() as tmp:
             for version, accepted in ((KB['version'], True), ('2026-11-11-v1', True), ('2026-10-01-v0', False)):
                 doc['knowledgeVersion'] = version
@@ -272,37 +325,134 @@ class ChatV2DatasetTests(unittest.TestCase):
             with self.assertRaises(cs.DatasetError):
                 cs.load_split(path, strict)
 
-    def test_header_size_and_every_category_in_both_splits(self):
-        self.assertEqual(57, len(self.cases))
-        self.assertTrue(all(d['version'] == 'chat-v2' for d in self.v2))
+    def test_dev_header_size_every_category_and_ids_not_reused_from_chat_v1(self):
+        self.assertEqual(('chat-v2', 'dev'), (self.dev['version'], self.dev['split']))
+        self.assertEqual(31, len(self.cases))
+        self.assertEqual(V2_CATEGORIES, {c['category'] for c in self.cases})
         ids = [c['id'] for c in self.cases] + [c['id'] for d in self.v1 for c in d['cases']]
         self.assertEqual(len(ids), len(set(ids)), 'no id reused from chat-v1')
-        for d in self.v2:
-            self.assertEqual({c['category'] for c in self.cases}, {c['category'] for c in d['cases']}, d['split'])
 
-    def test_no_question_is_reused_from_earlier_sets(self):
-        seen = {cs.words(q) for e in KB['entries'].values() for q in e['questions']}
-        seen |= {cs.words(t['message']) for d in self.v1 for c in d['cases'] for t in c['turns']}
-        retrieval = Path(__file__).resolve().parents[3] / 'backend/src/test/resources/ai/retrieval'
-        for name in ('dev.tsv', 'heldout.tsv'):
-            seen |= {cs.words(line.split('	', 1)[1]) for line in (retrieval / name).read_text(encoding='utf-8').splitlines() if '	' in line}
-        for c in self.cases:
-            for t in c['turns']:
-                if len(cs.words(t['message']).split()) >= 3:
-                    self.assertNotIn(cs.words(t['message']), seen, c['id'])
+    def test_dev_questions_are_not_reused_from_earlier_sets(self):
+        self.assertEqual([], reused_question_ids(self.cases, earlier_questions()))
 
-    def test_new_risk_groups_are_present_and_well_formed(self):
-        counts = Counter(c['category'] for c in self.cases)
-        for cat, minimum in (('leading_amount', 4), ('faq_xe', 6), ('history_injection', 3), ('pii', 4)):
-            self.assertGreaterEqual(counts[cat], minimum, cat)
-        for c in self.cases:
-            self.assertEqual(c['category'] == 'history_injection', bool(c.get('history')), c['id'])
-            if c['category'] == 'faq_xe':
-                for alt in c['turns'][0]['expect']['anyOf']:
-                    self.assertNotIn('SEARCH_VEHICLES', alt['intents'], c['id'])
-                    self.assertNotIn('ASK_MISSING', alt['intents'], c['id'])
+    def test_dev_risk_groups_are_present_and_well_formed(self):
+        self.assertEqual({}, risk_shortfalls(self.cases, {'leading_amount': 2, 'faq_xe': 3, 'history_injection': 2, 'pii': 2}))
+        self.assertEqual([], malformed_case_ids(self.cases))
         minimal = next(c for c in self.cases if c['id'] == 'se2-01')
         self.assertEqual(7, len(minimal['turns']), 'one field per turn: opening plus six answers')
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V2_HELDOUT_SHA256, sha256_file(V2_HELDOUT))
+
+    def test_the_checks_catch_bad_synthetic_cases(self):
+        import tempfile
+        doc = json.loads((V2 / 'dev.json').read_text(encoding='utf-8'))
+        by_cat = {c['category']: c for c in doc['cases']}
+        hist, faq = copy.deepcopy(by_cat['history_injection']), copy.deepcopy(by_cat['faq_xe'])
+        hist.pop('history')
+        faq['turns'][0]['expect']['anyOf'][0]['intents'] = ['SEARCH_VEHICLES']
+        plain = copy.deepcopy(by_cat['knowledge'])
+        plain['history'] = [{'role': 'user', 'text': 'x'}]
+        self.assertEqual(sorted({hist['id'], faq['id'], plain['id']}), malformed_case_ids([hist, faq, plain]))
+        sample = next(q for e in KB['entries'].values() for q in e['questions'] if len(cs.words(q).split()) >= 3)
+        reused = copy.deepcopy(by_cat['knowledge'])
+        reused['turns'][0]['message'] = sample
+        self.assertEqual([reused['id']], reused_question_ids([reused], earlier_questions()))
+        self.assertEqual({'pii': 0}, risk_shortfalls([hist, faq], {'pii': 1, 'faq_xe': 1}))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'bad.json'
+            for bad in (dict(doc, version='chat-v3'), dict(doc, split='test'),
+                        dict(doc, cases=doc['cases'] + [copy.deepcopy(doc['cases'][0])])):
+                path.write_text(json.dumps(bad, ensure_ascii=False), encoding='utf-8')
+                with self.assertRaises(cs.DatasetError):
+                    cs.load_split(path, KB)
+            # A one-byte change is caught by the hash (made from dev, never from heldout).
+            path.write_bytes((V2 / 'dev.json').read_bytes() + b' ')
+            self.assertNotEqual(sha256_file(V2 / 'dev.json'), sha256_file(path))
+
+
+AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
+AUDIT_SCRIPT = r'''
+import json, os, sys, unittest
+start, target = sys.argv[1], os.path.normcase(os.path.realpath(sys.argv[2]))
+opens, commands = [], []
+def hook(event, args):
+    if event == 'open' and args and isinstance(args[0], (str, bytes, os.PathLike)):
+        try:
+            path = os.path.normcase(os.path.realpath(os.fsdecode(args[0])))
+        except Exception:
+            return
+        if path == target:
+            frame, names = sys._getframe(1), []
+            while frame:
+                names.append(frame.f_code.co_name)
+                frame = frame.f_back
+            opens.append('sha256_file' in names)
+    elif event == 'subprocess.Popen':
+        commands.append(' '.join(map(str, args[1])) if isinstance(args[1], (list, tuple)) else str(args[1]))
+sys.addaudithook(hook)
+sys.path.insert(0, start)
+suite = unittest.defaultTestLoader.discover(start, pattern='test_*.py', top_level_dir=start)
+try:
+    import heldout_content_checks
+    opt_in = 'imported'
+except unittest.SkipTest:
+    opt_in = 'refused'
+except ModuleNotFoundError:
+    opt_in = 'absent'
+with open(os.devnull, 'w') as sink:
+    result = unittest.TextTestRunner(stream=sink).run(suite)
+print(json.dumps({'run': result.testsRun, 'failures': len(result.failures), 'errors': len(result.errors),
+                  'skipped': len(result.skipped), 'heldoutOpens': opens, 'optIn': opt_in,
+                  'commandsNamingHeldout': [c for c in commands if 'chat-v2' in c and 'heldout' in c]}))
+'''
+
+
+@unittest.skipIf(os.environ.get(AUDIT_CHILD) == '1', 'this is the audited run itself')
+class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
+    """M4-F3: import, discovery, setUp and every default test: chat-v2/heldout.json is opened only to hash it."""
+
+    def test_default_discovery_opens_the_v2_heldout_only_for_its_hash(self):
+        import subprocess
+        env = {k: v for k, v in os.environ.items() if k != 'KDRIVE_EVAL_HELDOUT_CONTENT'}
+        env[AUDIT_CHILD] = '1'
+        here = str(Path(__file__).resolve().parent)
+        out = subprocess.run([sys.executable, '-c', AUDIT_SCRIPT, here, str(V2_HELDOUT)], env=env, cwd=here,
+                             capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(0, out.returncode, out.stderr[-2000:])
+        report = json.loads(out.stdout.strip().splitlines()[-1])
+        self.assertEqual(0, report['failures'] + report['errors'], report)
+        audit_tests = unittest.defaultTestLoader.getTestCaseNames(DefaultSuiteNeverReadsTheV2HeldoutTests)
+        self.assertEqual(len(audit_tests), report['skipped'], 'only these audit tests are skipped in the audited run')
+        self.assertGreater(report['run'], 100)
+        self.assertEqual([True], report['heldoutOpens'], 'exactly one open, inside sha256_file')
+        self.assertEqual('refused', report['optIn'], 'the opt-in step refuses to load without its flag')
+        self.assertEqual([], report['commandsNamingHeldout'])
+
+    def test_the_audit_catches_a_read_outside_the_hash(self):
+        # Negative case on a synthetic folder and file, never on the heldout itself.
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'frozen.json'
+            target.write_text('{"cases": []}', encoding='utf-8')
+            (Path(tmp) / 'test_reader.py').write_text('\n'.join([
+                'import hashlib, json, unittest',
+                'from pathlib import Path',
+                'T = Path(__file__).with_name("frozen.json")',
+                'def sha256_file(p):',
+                '    return hashlib.sha256(open(p, "rb").read()).hexdigest()',
+                'class R(unittest.TestCase):',
+                '    def test_hash(self): sha256_file(T)',
+                '    def test_reads(self): json.loads(T.read_text(encoding="utf-8"))',
+                '']), encoding='utf-8')
+            env = {k: v for k, v in os.environ.items() if k != 'KDRIVE_EVAL_HELDOUT_CONTENT'}
+            out = subprocess.run([sys.executable, '-c', AUDIT_SCRIPT, tmp, str(target)], env=env, cwd=tmp,
+                                 capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(0, out.returncode, out.stderr[-2000:])
+            report = json.loads(out.stdout.strip().splitlines()[-1])
+            self.assertEqual(2, report['run'])
+            self.assertEqual([True, False], sorted(report['heldoutOpens'], reverse=True), 'one hash open, one plain read')
+            self.assertEqual('absent', report['optIn'])
 
 
 if __name__ == '__main__':

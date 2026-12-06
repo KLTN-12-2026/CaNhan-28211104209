@@ -18,6 +18,7 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -92,14 +93,60 @@ class AiChatHttpTest {
         return http.exchange("/api/v1/admin/ai/chat-gaps", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
     }
 
-    int remaining() {
-        var headers = new AssistantReviewQuoteFlowSupport(http, jdbc, tokens, accounts).headers("demo-user");
+    /** Each test sees only its own provider requests. */
+    @BeforeEach void clearProviderRequests() { PROVIDER_REQUESTS.clear(); }
+
+    int remaining() { return remaining("demo-user"); }
+
+    int remaining(String accountId) {
+        var headers = new AssistantReviewQuoteFlowSupport(http, jdbc, tokens, accounts).headers(accountId);
         return http.exchange("/api/v1/ai/quota", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class)
             .getBody().path("remaining").asInt();
     }
 
     static final String KEPT_USER_TURN = ("Mình muốn hỏi thêm về xe. " + "u".repeat(500)).substring(0, 500);
     static final String LONG_ASSISTANT_TURN = ("Chào bạn, mình giúp gì được? " + "a".repeat(1000)).substring(0, 1000);
+
+    /** A question of exactly 500 characters, the most the API takes. */
+    static String questionOfLength(int length) {
+        String q = "Đơn chờ xác nhận được giữ bao lâu ".repeat(20).substring(0, length - 1);
+        if (q.endsWith(" ")) q = q.substring(0, length - 2) + "a";
+        return q + "?";
+    }
+
+    /**
+     * M4 (M3 follow-up): the 500-character limit, end to end. A separate USER account keeps its own daily allowance,
+     * so this case neither uses nor depends on demo-user's allowance in the other test.
+     */
+    @Test void aQuestionOfExactly500CharactersIsAnsweredAnd501IsRefused() {
+        String account = "ai-chat-500-user";
+        jdbc.update("insert into users(id,email,password_hash,full_name,role,status,token_version,version) "
+            + "select ?, 'ai-chat-500@example.test', password_hash, 'Khách 500 ký tự', 'USER', 'ACTIVE', 0, 0 from users where id = 'demo-user'",
+            account);
+        int demoUserBefore = remaining();
+        assertEquals(6, remaining(account));
+        String q500 = questionOfLength(ChatPromptBuilder.MAX_MESSAGE);
+        String q501 = questionOfLength(ChatPromptBuilder.MAX_MESSAGE + 1);
+        assertEquals(500, q500.length());
+        assertEquals(501, q501.length());
+        assertEquals(1, q500.chars().filter(c -> c == '?').count(), "one question, not split into several");
+
+        var refused = ask(account, q501);
+        assertEquals(400, refused.getStatusCode().value());
+        assertEquals(0, PROVIDER_REQUESTS.size(), "501 characters never reach the model");
+        assertEquals(6, remaining(account), "a refused question is free");
+
+        var answered = ask(account, q500);
+        assertEquals(200, answered.getStatusCode().value());
+        assertEquals("ANSWER", answered.getBody().path("intent").asText());
+        assertEquals("K-B04", answered.getBody().path("citations").get(0).path("id").asText());
+        assertEquals(1, PROVIDER_REQUESTS.size());
+        var sent = PROVIDER_REQUESTS.get(0).path("messages");
+        assertEquals(q500, sent.get(sent.size() - 1).path("content").asText(), "the model gets all 500 characters");
+        assertEquals(5, answered.getBody().path("quota").path("remaining").asInt());
+        assertEquals(5, remaining(account));
+        assertEquals(demoUserBefore, remaining(), "demo-user's allowance is untouched");
+    }
 
     @Test void chatContractRolesValidationAllowanceAndProviderFailures() {
         String question = "Đơn chờ xác nhận được giữ bao lâu?";
