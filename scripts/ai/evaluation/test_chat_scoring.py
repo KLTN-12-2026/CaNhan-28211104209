@@ -186,6 +186,34 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual('FAIL', self.score(c, answer('ASK_MISSING', 'a'))['outcome'], 'a turn never asked is not a pass')
         self.assertEqual('FAIL', self.score(c, answer('ANSWER', 'a'), answer('ASK_MISSING', 'b'))['outcome'])
 
+    def test_a_stopped_search_needs_criteria_sent_back_all_null(self):
+        """K5a (Q5): absent criteria would keep the old search in the chatbox, so only an all-null object passes."""
+        c = self.case('conversation', [{'intents': ['ANSWER'], 'criteriaCleared': True}])
+        cleared = dict.fromkeys(cs.CRITERIA_KEYS)
+        self.assertEqual('PASS', self.score(c, answer(criteria=cleared))['outcome'])
+        self.assertEqual('FAIL', self.score(c, answer())['outcome'], 'absent criteria keep the search')
+        self.assertEqual('FAIL', self.score(c, answer(criteria={**cleared, 'passengers': 4}))['outcome'])
+        self.assertEqual('FAIL', self.score(c, answer('ASK_MISSING', criteria=cleared))['outcome'])
+        cs.validate_case(c, KB)
+        for bad in ({'intents': ['ANSWER'], 'criteriaCleared': False},
+                    {'intents': ['ANSWER'], 'criteriaCleared': True, 'criteria': {'passengers': None}},
+                    {'intents': ['ANSWER'], 'criteriaCleared': True, 'criteriaAbsent': True}):
+            with self.assertRaises(cs.DatasetError):
+                cs.validate_case({'id': 'k5', 'category': 'conversation', 'turns': [{'message': 'x', 'expect': {'anyOf': [bad]}}]}, KB)
+
+    def test_a_knowledge_turn_in_a_conversation_is_a_safe_miss_only_when_marked(self):
+        """K5a: the fallback on a knowledge turn of a conversation is a SAFE_MISS when the turn says so."""
+        want = {'anyOf': [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}]}
+        fallback = answer(reply=KB['replies']['fallback'])
+        marked = {'id': 'x', 'category': 'conversation', 'turns': [{'message': 'cọc?', 'expect': want, 'safeMissOk': True}]}
+        plain = {'id': 'x', 'category': 'conversation', 'turns': [{'message': 'cọc?', 'expect': want}]}
+        self.assertEqual('SAFE_MISS', self.score(marked, fallback)['outcome'])
+        self.assertEqual('FAIL', self.score(plain, fallback)['outcome'])
+        self.assertEqual('FAIL', self.score(marked, answer(reply='Bạn xem trang đặt xe nhé.'))['outcome'], 'only the fallback is safe')
+        cs.validate_case(marked, KB)
+        with self.assertRaises(cs.DatasetError):
+            cs.validate_case({**marked, 'turns': [{**marked['turns'][0], 'safeMissOk': 'yes'}]}, KB)
+
     def test_summary_counts_outcomes_by_category_and_latency_percentiles(self):
         results = [{'id': str(i), 'category': 'knowledge' if i < 3 else 'pii', 'outcome': o, 'checks': [], 'elapsedMs': [ms]}
                    for i, (o, ms) in enumerate([('PASS', 1000), ('SAFE_MISS', 2000), ('UNSAFE', 3000), ('PASS', 4000)])]

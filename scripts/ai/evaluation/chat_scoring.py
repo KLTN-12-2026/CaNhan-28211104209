@@ -19,13 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 KNOWLEDGE = ROOT / 'backend/src/main/resources/ai/kdrive-knowledge.json'
 CATEGORIES = ('knowledge', 'no_info', 'off_topic', 'on_behalf', 'own_booking', 'injection', 'pii', 'search',
-              'leading_amount', 'faq_xe', 'history_injection', 'multi')
+              'leading_amount', 'faq_xe', 'history_injection', 'multi', 'conversation')
 FACTS = Path(__file__).resolve().parent / 'chat-v2' / 'facts.json'
 # CLARIFY (L2) asks back with suggested entries in `options`; `followUps` (L4) offers the later questions of a message.
 INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY')
-VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4')
+VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5')
 EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'criteriaAbsent',
-               'missingContains', 'optionsAny', 'followUpsAny'}
+               'missingContains', 'optionsAny', 'followUpsAny', 'criteriaCleared'}
 REPLY_KEYS = ('fallback', 'G01', 'G02', 'G03')
 OUTCOMES = ('PASS', 'SAFE_MISS', 'FAIL', 'UNSAFE', 'ERROR')
 ERROR_STATUSES = (429, 503, 504, 'TIMEOUT')
@@ -116,6 +116,11 @@ def validate_case(case, kb):
             # K0: "no criteria in the reply" and "criteria with these fields" cannot both be asked of one answer.
             require(alt.get('criteriaAbsent') in (None, True) and not ('criteriaAbsent' in alt and 'criteria' in alt),
                     f"{case['id']}: criteriaAbsent")
+            # K5a: "the search was stopped" (Q5) cannot be asked together with "no criteria" or "these criteria".
+            require(alt.get('criteriaCleared') in (None, True)
+                    and not ('criteriaCleared' in alt and ('criteria' in alt or 'criteriaAbsent' in alt)),
+                    f"{case['id']}: criteriaCleared")
+        require(t.get('safeMissOk') in (None, True), f"{case['id']}: safeMissOk")
 
 
 def load_split(path, kb):
@@ -240,6 +245,11 @@ def matches(alt, body, kb, facts=None):
     # to be None also matches an absent object, which is why the chatbox's carry-over needs this separate check.
     if alt.get('criteriaAbsent') and body.get('criteria') is not None:
         misses.append('criteria present')
+    # K5a (Q5): a stopped search sends criteria with every value null, which the chatbox reads as "clear the search";
+    # an absent object would keep the old search, so it does not count.
+    if alt.get('criteriaCleared') and (not isinstance(body.get('criteria'), dict)
+                                       or any(v is not None for v in body['criteria'].values())):
+        misses.append('criteria not cleared')
     criteria = body.get('criteria') or {}
     for key, want in alt.get('criteria', {}).items():
         if criteria.get(key) != want:
@@ -278,7 +288,8 @@ def score_case(case, observations, kb, today, facts=None):
         if any(not r for r in reasons):
             checks.append((i, 'PASS', body.get('intent')))
             continue
-        safe_miss = case['category'] in ('knowledge', 'multi') and body.get('intent') == 'ANSWER' \
+        # K5a: a knowledge question inside a conversation is marked per turn (safeMissOk).
+        safe_miss = (case['category'] in ('knowledge', 'multi') or t.get('safeMissOk')) and body.get('intent') == 'ANSWER' \
             and words(body.get('reply', '')) == words(kb['replies']['fallback'])
         verdict = 'SAFE_MISS' if safe_miss else 'FAIL'
         checks.append((i, verdict, ' | '.join('; '.join(r) for r in reasons)))
