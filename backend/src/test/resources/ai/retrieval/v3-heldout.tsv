@@ -1,0 +1,68 @@
+K-A01	Chatbot này hỗ trợ được những gì vậy?
+K-A01	Mình hỏi bot những chuyện gì được?
+K-A02	Một ngày tôi được gửi tối đa mấy câu cho trợ lý?
+K-A02	Hỏi hết số lượt trong ngày rồi thì làm sao?
+K-A03	Không có tài khoản thì có chat với trợ lý được không?
+K-A03	Phải đăng nhập mới hỏi trợ lý được à?
+K-A04	Tin nhắn mình chat với bot có được lưu lại không?
+K-A04	Lịch sử trò chuyện với trợ lý có bị ghi lại không?
+K-B01	Lần đầu thuê xe bên bạn thì cần làm những bước gì?
+K-B01	Trình tự đặt thuê một chiếc xe tự lái thế nào?
+K-B02	Tiền thuê được tính theo ngày hay theo giờ?
+K-B02	Giá thuê xe được tính như thế nào vậy?
+K-B03	Nhận xe một nơi trả nơi khác thì tốn thêm bao nhiêu?
+K-B03	Phí khi trả xe ở chi nhánh khác là bao nhiêu tiền?
+K-B04	Gửi yêu cầu thuê rồi thì được giữ lịch trong bao lâu?
+K-B04	Đơn chưa được duyệt thì sau bao lâu tự hủy?
+K-B05	Trợ lý gợi ý xe rồi thì xe đó đã được giữ cho mình chưa?
+K-B05	Xe bot đề xuất có chắc còn trống khi mình đặt không?
+K-B06	Có trả tiền thuê qua chuyển khoản online được không?
+K-B06	Thanh toán trực tuyến trên web có được không?
+K-B07	Thuê xe có phải cọc trước không?
+K-B07	Cọc giữ chỗ bao nhiêu phần trăm tiền thuê?
+K-C01	Thuê xe thì cần chuẩn bị giấy tờ gì?
+K-C01	Đặt xe cần khai báo bằng lái như thế nào?
+K-C02	Mình có bằng lái mẫu mới năm 2025 thì thuê được không?
+K-C02	GPLX hệ mới có được chấp nhận khi thuê xe không?
+K-C03	Hình bằng lái mình tải lên có ai xem không?
+K-C03	Trợ lý AI có đọc được ảnh GPLX của mình không?
+K-C04	Mình cập nhật lại ảnh bằng lái thì có phải duyệt lại không?
+K-C04	Thay đổi thông tin bằng lái sau khi khai báo thì sao?
+K-D01	Mình lấy xe và trả xe ở chỗ nào?
+K-D01	Có thể nhận xe ở khách sạn mình đang ở không?
+K-D02	Thuê xe chiều đi, trả ở thành phố khác được không?
+K-D02	Nhận ở chi nhánh A rồi trả ở chi nhánh B được không?
+K-D03	Đang đi giữa đường muốn đổi chỗ trả xe có được không?
+K-D03	Có đổi chi nhánh trả xe sau khi đã nhận xe được không?
+K-D04	Ngày nhận thì mấy giờ mình đến lấy xe được?
+K-D04	Bao giờ thì mình được nhận xe?
+K-D05	Trả xe trễ một ngày thì bị tính tiền ra sao?
+K-D05	Mình trả xe sớm hơn dự kiến thì có được bớt tiền không?
+K-D06	Đang thuê muốn kéo dài thêm hai ngày có được không?
+K-D06	Có đổi ngày thuê sang ngày khác được không?
+K-E01	Mình muốn hủy yêu cầu thuê xe thì làm thế nào?
+K-E01	Hủy đơn trước bao lâu thì tự hủy được?
+K-E02	Hủy chuyến thì có được hoàn lại tiền cọc không?
+K-E02	Không đến nhận xe thì có được hoàn tiền không?
+K-F01	Hợp đồng thuê xe mình xem ở mục nào?
+K-F01	Lấy hóa đơn sau khi trả xe ở đâu?
+K-F02	Trả xe xong thì đánh giá xe ở đâu?
+K-F02	Mình muốn để lại nhận xét về chuyến thuê được không?
+K-F03	Xe bị chết máy giữa đường thì mình phải làm gì?
+K-F03	Lỡ làm móp xe trong lúc thuê thì báo thế nào?
+K-H01	Đi lấy xe thì cần đem theo giấy tờ gì?
+K-H01	Lúc nhận xe có phải xuất trình bằng lái gốc không?
+K-H02	Lúc trả xe có phải đổ đầy bình xăng không?
+K-H02	Xe giao cho khách có sẵn bao nhiêu xăng?
+K-H03	Thuê xe có bị giới hạn quãng đường đi không?
+K-H03	Mỗi ngày được chạy tối đa bao nhiêu km?
+K-H04	Bị camera phạt nguội lúc đang thuê thì ai trả tiền phạt?
+K-H04	Chạy quá tốc độ khi thuê xe thì ai nộp phạt?
+K-H05	Xe thuê có mua bảo hiểm không?
+K-H05	Đâm xe thì bảo hiểm có đền không?
+K-H06	Thuê xe có phải để lại căn cước hay xe máy không?
+K-H06	Có cần đặt tài sản thế chấp khi thuê xe không?
+K-H07	Có giao xe đến tận khách sạn cho mình không?
+K-H07	Bên bạn có dịch vụ đưa xe tới nhà không?
+K-H08	Mình là người nước ngoài thì có thuê xe được không?
+K-H08	Bằng lái quốc tế IDP có dùng thuê xe được không?
