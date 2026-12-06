@@ -225,6 +225,7 @@ test("ApiItineraryPlannerPage: criteria change aborts pending preview and reject
   const firstStop = labels.indexOf("Điểm tham quan đầu tiên");
   assert.ok(station >= 0 && firstStop > station, `station before first stop: ${labels.join(" / ")}`);
   assert.equal(labels.includes("Điểm xuất phát"), false, "the old ambiguous label is gone");
+  assert.ok(labels.includes("Ngày xuất phát") && !labels.includes("Ngày hành trình"), "the date is the departure day");
   assert.match(dateInput.value, /^\d{4}-\d{2}-\d{2}$/, "Ngày khởi tạo phải theo format YYYY-MM-DD");
 
   // 2. Bấm submit Xem trước kế hoạch (Preview)

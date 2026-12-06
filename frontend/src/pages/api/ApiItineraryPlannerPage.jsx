@@ -308,7 +308,7 @@ export default function ApiItineraryPlannerPage() {
             <input readOnly value="Đà Nẵng – Hội An (Vùng kiểm chứng OSRM)" className="bg-slate-100" />
           </Field>
 
-          <Field label="Ngày hành trình" hint={`Định dạng hiển thị: ${formatDateVn(tripDate)}`}>
+          <Field label="Ngày xuất phát" hint={`Định dạng hiển thị: ${formatDateVn(tripDate)}`}>
             <input
               type="date"
               required
