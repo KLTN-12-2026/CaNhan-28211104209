@@ -28,6 +28,11 @@ spring:
 app:
   mail:
     mode: ${MAIL_MODE:}
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    from-name: ${MAIL_FROM_NAME:KDrive}
   email-otp-secret: ${EMAIL_OTP_SECRET:}
   return-settlement-demo: ${RETURN_SETTLEMENT_DEMO:true}
   return-policy-enabled: ${RETURN_POLICY_ENABLED:false}

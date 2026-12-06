@@ -105,6 +105,14 @@ def build_env(shell_env, file_values, feature_defaults=FEATURE_DEFAULTS):
     return env, sources
 
 
+def configure_mail(mode, env, file_values):
+    if mode == 'smtp':
+        for key in ('MAIL_USERNAME', 'MAIL_PASSWORD'):
+            if not file_values.get(key, '').strip() or not env.get(key, '').strip():
+                raise StartError(f'Missing SMTP setting: {key}')
+    env['MAIL_MODE'] = mode
+
+
 def qr_image_env(env, folder=QR_IMAGE_DIR):
     """DEPOSIT_QR_IMAGE from the shell or env file wins; otherwise the first picture found in the private folder."""
     if env.get('DEPOSIT_QR_IMAGE'):
@@ -188,7 +196,7 @@ def model_present(tags, model):
 
 def frontend_env(env, backend_port, file_keys=()):
     """Vite gets API mode and the proxy target, but none of the backend's secrets."""
-    secret = set(REQUIRED) | {'SEED_PASSWORD', 'VNPAY_HASH_SECRET', 'GEMINI_API_KEY'} | set(file_keys)
+    secret = set(REQUIRED) | {'SEED_PASSWORD', 'VNPAY_HASH_SECRET', 'GEMINI_API_KEY', 'MAIL_USERNAME', 'MAIL_PASSWORD'} | set(file_keys)
     result = {k: v for k, v in env.items() if k not in secret}
     result.update(VITE_DATA_MODE='api', VITE_API_BASE_URL='/api/v1',
                   VITE_PROXY_TARGET=f'http://127.0.0.1:{backend_port}')
@@ -277,6 +285,7 @@ def find_npm(which=shutil.which, windows=os.name == 'nt'):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--mail', choices=('smtp', 'dev-log'), default='dev-log')
     parser.add_argument('--env-file', default=str(BACKEND / '.env.local'))
     parser.add_argument('--backend-port', type=int, default=8080)
     parser.add_argument('--frontend-port', type=int, default=5173)
@@ -299,6 +308,8 @@ def main(argv=None):
     file_values = parse_env_file(env_file.read_text(encoding='utf-8-sig'),
                                  allowed_keys(APPLICATION_YML.read_text(encoding='utf-8')))
     env, sources = build_env(dict(os.environ), file_values)
+    configure_mail(args.mail, env, file_values)
+    sources['MAIL_MODE'] = '--mail'
     env['PORT'] = str(args.backend_port)
     env.setdefault('FRONTEND_ORIGIN', f'http://127.0.0.1:{args.frontend_port}')
     db_host, db_port = check_env(env)

@@ -17,6 +17,18 @@ GOOD = {'DB_URL': 'jdbc:mysql://127.0.0.1:33385/kdrive?useSSL=false', 'DB_USER':
 
 
 class EnvLoading(unittest.TestCase):
+    def test_smtp_requires_file_credentials_and_keeps_them_backend_only(self):
+        creds = {'MAIL_USERNAME': 'fixture', 'MAIL_PASSWORD': 'fixture-password'}
+        env = dict(creds)
+        for key in creds:
+            with self.assertRaisesRegex(launcher.StartError, key):
+                launcher.configure_mail('smtp', env, {k: v for k, v in creds.items() if k != key})
+        launcher.configure_mail(launcher.parse_args(['--mail', 'smtp']).mail, env, creds)
+        self.assertEqual('smtp', env['MAIL_MODE'])
+        self.assertTrue(creds.keys().isdisjoint(launcher.frontend_env(env, 8080)))
+        launcher.configure_mail(launcher.parse_args([]).mail, env, {})
+        self.assertEqual('dev-log', env['MAIL_MODE'])
+
     def test_application_yml_still_reads_every_feature_flag(self):
         keys = launcher.allowed_keys(launcher.APPLICATION_YML.read_text(encoding='utf-8'))
         for key in list(launcher.FEATURE_DEFAULTS) + list(launcher.REQUIRED):

@@ -17,7 +17,7 @@ import org.springframework.context.annotation.Import;
 
 class EmailVerificationConfigurationTest {
     @Configuration(proxyBeanMethods = false)
-    @Import({DevLogEmailOtpSender.class, EmailVerificationService.class})
+    @Import({EmailOtpConfiguration.class, EmailVerificationService.class})
     static class Config {
         @Bean AccountRepository accounts() { return mock(AccountRepository.class); }
         @Bean Clock clock() { return Clock.systemUTC(); }
@@ -35,13 +35,21 @@ class EmailVerificationConfigurationTest {
         });
     }
 
-    @Test void smtpFailsWithExplicitUnsupportedCause() {
-        context().withPropertyValues("app.mail.mode=smtp").run(ctx -> {
-            assertNotNull(ctx.getStartupFailure());
-            assertTrue(rootCause(ctx.getStartupFailure()).getMessage().contains("chưa hỗ trợ"));
-        });
+    @Test void smtpRequiresBothCredentials() {
+        for (String key : new String[]{"username", "password"}) {
+            context().withPropertyValues("app.mail.mode=smtp", "app.mail.username=", "app.mail.password=",
+                "app.mail." + key + "=fixture-value").run(ctx -> {
+                    String message = rootCause(ctx.getStartupFailure()).getMessage();
+                    assertTrue(message.contains("MAIL_USERNAME và MAIL_PASSWORD"));
+                    assertFalse(message.contains("fixture-value"));
+                });
+        }
     }
 
+    @Test void unknownModeFailsAtStartup() {
+        context().withPropertyValues("app.mail.mode=other").run(ctx ->
+            assertTrue(rootCause(ctx.getStartupFailure()).getMessage().contains("MAIL_MODE")));
+    }
     @Test void missingOrShortSecretFailsContextStartup() {
         for (String secret : new String[]{"", "x".repeat(31)}) {
             context().withPropertyValues("app.mail.mode=dev-log", "app.email-otp-secret=" + secret).run(ctx -> {
