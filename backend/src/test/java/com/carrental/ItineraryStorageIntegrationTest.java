@@ -178,6 +178,51 @@ public class ItineraryStorageIntegrationTest {
     }
 
     @Test
+    void branchPreviewHttpContractAndInvalidSelection() throws Exception {
+        String branchId = jdbc.queryForObject("select id from branches limit 1", String.class);
+        jdbc.update("update branches set status='ACTIVE', latitude=16.05, longitude=108.2 where id=?", branchId);
+        var request = new ItineraryPreviewRequest(LocalDate.now().plusDays(3), "08:00", "17:00", locAId,
+            null, branchId, true);
+        mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED"))
+            .andExpect(jsonPath("$.items[0].arrival").value("08:18"))
+            .andExpect(jsonPath("$.totals.totalTravelMinutes").value(18))
+            .andExpect(jsonPath("$.branchJourney.totalTravelMinutes").value(54))
+            .andExpect(jsonPath("$.branchJourney.totalDistanceKm").value(36))
+            .andExpect(jsonPath("$.branchJourney.inbound.branchId").value(branchId));
+        jdbc.update("update branches set status='INACTIVE' where id=?", branchId);
+        mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value("Chi nhánh xuất phát không hoạt động."));
+        var noBranch = new ItineraryPreviewRequest(LocalDate.now().plusDays(3), "08:00", "17:00", locAId,
+            null, null, true);
+        mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(noBranch)))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void branchPreviewCannotBeSavedAndWritesNothing() throws Exception {
+        var before = List.of(jdbc.queryForObject("select count(*) from itineraries", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_days", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_items", Long.class));
+        for (boolean stripBranch : List.of(false, true)) {
+            var request = new CreateItineraryRequest("Chuyến đi", stripBranch ? "preview-branch:checked" : "checked", LocalDate.now().plusDays(3),
+                "08:00", "17:00", locAId, null, List.of(locAId, locBId), stripBranch ? null : "branch-id", false);
+            mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Hành trình xuất phát từ chi nhánh hiện chỉ xem trước, chưa lưu được."));
+        }
+        assertEquals(before, List.of(jdbc.queryForObject("select count(*) from itineraries", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_days", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_items", Long.class)));
+        org.mockito.Mockito.verifyNoInteractions(osrmRoutingClient);
+    }
+
+    @Test
     void saveAndRetrieveItineraryFlow() throws Exception {
 
         String tripDate = LocalDate.now().plusDays(3).toString();

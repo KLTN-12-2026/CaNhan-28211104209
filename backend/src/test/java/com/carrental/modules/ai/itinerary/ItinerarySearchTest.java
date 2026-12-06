@@ -382,9 +382,17 @@ class ItinerarySearchTest {
     }
 
     @Test void searchNeedsNoLanguageModel() {
-        assertEquals(1, ItineraryPreviewService.class.getConstructors().length);
-        var parameters = List.of(ItineraryPreviewService.class.getConstructors()[0].getParameterTypes());
-        assertEquals(List.of(LocationService.class, OsrmRoutingClient.class, Clock.class), parameters,
-            "the order is computed from the catalog, OSRM and the clock only");
+        var constructors = ItineraryPreviewService.class.getConstructors();
+        assertEquals(2, constructors.length);
+        var dependencies = Arrays.stream(constructors).map(c -> List.of(c.getParameterTypes())).collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of(
+            List.of(LocationService.class, OsrmRoutingClient.class, Clock.class),
+            List.of(LocationService.class, OsrmRoutingClient.class, Clock.class,
+                com.carrental.modules.branch.service.BranchService.class)), dependencies,
+            "search uses only catalog, OSRM, clock and public branch facts, never a language model");
+        var injected = Arrays.stream(constructors)
+            .filter(c -> c.isAnnotationPresent(org.springframework.beans.factory.annotation.Autowired.class)).toList();
+        assertEquals(1, injected.size());
+        assertEquals(4, injected.getFirst().getParameterCount());
     }
 }

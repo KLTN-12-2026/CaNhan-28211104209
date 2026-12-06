@@ -352,7 +352,8 @@ public class GeminiItineraryExplainer {
                 int visitMinutes, int waitMinutes, Integer travelToNextMinutes, String distanceToNextKm) {}
 
     record Plan(String startTime, String endTime, List<Stop> stops, int visitMinutes, int waitMinutes, int travelMinutes,
-                String distanceKm, Set<String> times, Set<String> numbers, Set<String> names) {
+                String distanceKm, Set<String> times, Set<String> numbers, Set<String> names,
+                List<Map<String, Object>> branchLegs) {
         static Plan of(ItineraryPreviewResponse response) {
             var stops = new ArrayList<Stop>();
             var items = response.items();
@@ -396,11 +397,29 @@ public class GeminiItineraryExplainer {
                     while (m.find()) numbers.add(number(m.group()));
                 }
             }
+            var branchLegs = new ArrayList<Map<String, Object>>();
+            var journey = response.branchJourney();
+            if (journey != null) {
+                travel = journey.totalTravelMinutes();
+                meters = journey.totalDistanceKm() * 1000.0;
+                addTime(times, journey.finishTime());
+                for (var leg : Arrays.asList(journey.outbound(), journey.inbound())) {
+                    if (leg == null) continue;
+                    String distanceKm = km(leg.distanceKm() * 1000.0);
+                    numbers.add(Integer.toString(leg.travelMinutes()));
+                    numbers.add(number(distanceKm));
+                    names.add(leg.branchName().strip().toLowerCase(Locale.ROOT));
+                    Matcher m = NUMBER.matcher(leg.branchName());
+                    while (m.find()) numbers.add(number(m.group()));
+                    branchLegs.add(Map.of("direction", leg == journey.outbound() ? "OUTBOUND" : "INBOUND",
+                        "branchName", leg.branchName(), "travelMinutes", leg.travelMinutes(), "distanceKm", distanceKm));
+                }
+            }
             String distance = km(meters);
             for (int n : List.of(stops.size(), visit, wait, travel)) numbers.add(Integer.toString(n));
             numbers.add(number(distance));
             return new Plan(start, end, List.copyOf(stops), visit, wait, travel, distance, Set.copyOf(times),
-                Set.copyOf(numbers), Set.copyOf(names));
+                Set.copyOf(numbers), Set.copyOf(names), List.copyOf(branchLegs));
         }
 
         private static void addTime(Set<String> times, String value) {
@@ -440,6 +459,7 @@ public class GeminiItineraryExplainer {
             facts.put("window", window);
             facts.put("stops", list);
             facts.put("totals", totals);
+            if (!branchLegs.isEmpty()) facts.put("branchLegs", branchLegs);
             return facts;
         }
     }

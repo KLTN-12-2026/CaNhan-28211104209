@@ -47,6 +47,13 @@ import java.util.*;
  public record Coordinates(String branchId,String name,String status,java.math.BigDecimal latitude,java.math.BigDecimal longitude,long version){
   public boolean located(){return latitude!=null&&longitude!=null;}
  }
+ /** Read-only public routing facts; itinerary does not access branch persistence or mutable entities. */
+ public Coordinates activeCoordinates(String id){
+  var b=branches.findById(id).orElseThrow(()->DomainException.bad("Chi nhánh xuất phát không tồn tại."));
+  if(!"ACTIVE".equals(b.status))throw DomainException.bad("Chi nhánh xuất phát không hoạt động.");
+  if(b.latitude==null||b.longitude==null)throw DomainException.bad("Chi nhánh xuất phát chưa có tọa độ được xác nhận.");
+  return new Coordinates(b.id,b.name,b.status,b.latitude,b.longitude,b.version);
+ }
  public Coordinates coordinates(String id){var b=branches.findById(id).orElseThrow(DomainException::missing);return new Coordinates(b.id,b.name,b.status,b.latitude,b.longitude,b.version);}
  public List<Coordinates> allCoordinates(Actor actor){actor.require("ADMIN");return branches.findAll().stream().map(b->new Coordinates(b.id,b.name,b.status,b.latitude,b.longitude,b.version)).toList();}
  @Transactional public Coordinates locate(Actor actor,String id,java.math.BigDecimal latitude,java.math.BigDecimal longitude,long expectedVersion){

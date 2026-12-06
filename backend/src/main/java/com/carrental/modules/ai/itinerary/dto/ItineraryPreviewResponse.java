@@ -13,10 +13,27 @@ public record ItineraryPreviewResponse(
     String planSource,
     CandidateSet candidateSet,
     Explanation explanation,
-    List<Suggestion> suggestions
+    List<Suggestion> suggestions,
+    BranchJourney branchJourney
 ) {
     public ItineraryPreviewResponse {
         suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
+    }
+
+    public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
+            List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
+            CandidateSet candidateSet, Explanation explanation, List<Suggestion> suggestions) {
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet,
+            explanation, suggestions, null);
+    }
+
+    /** Existing totals remain stop-to-stop; journey totals include the optional branch legs. */
+    public record BranchLeg(String branchId, String branchName, int travelMinutes, double distanceKm) {}
+    public record BranchJourney(BranchLeg outbound, BranchLeg inbound, int totalTravelMinutes,
+                                double totalDistanceKm, String finishTime) {}
+    public ItineraryPreviewResponse withBranchJourney(BranchJourney journey) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions, journey);
     }
 
     /** Response with plan context and explanation, without suggestions. */
@@ -42,19 +59,19 @@ public record ItineraryPreviewResponse(
 
     public ItineraryPreviewResponse withPlanContext(String planSource, CandidateSet candidateSet) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions);
+            planSource, candidateSet, explanation, suggestions, branchJourney);
     }
 
     /** G4: the explanation never changes the schedule, its order or the fingerprint. */
     public ItineraryPreviewResponse withExplanation(Explanation explanation) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions);
+            planSource, candidateSet, explanation, suggestions, branchJourney);
     }
 
     /** RT-ITIN-NOPLAN: suggestions never change the plan, its order, notices or fingerprint. */
     public ItineraryPreviewResponse withSuggestions(List<Suggestion> suggestions) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions);
+            planSource, candidateSet, explanation, suggestions, branchJourney);
     }
 
     /**

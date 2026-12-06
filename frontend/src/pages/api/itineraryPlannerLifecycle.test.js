@@ -233,7 +233,7 @@ test("ApiItineraryPlannerPage: criteria change aborts pending preview and reject
   assert.ok(previewReq1, "Phải gửi request preview");
 
   // 3. Đổi input giờ bắt đầu trong khi request preview đang bay (Pending)
-  const timeInput = container.querySelectorAll("select")[1];
+  const timeInput = [...container.querySelectorAll("select")].filter((el) => el.dataset.testid !== "start-branch")[1];
   assert.ok(timeInput, "Phải có trường giờ");
 
   await act(async () => {

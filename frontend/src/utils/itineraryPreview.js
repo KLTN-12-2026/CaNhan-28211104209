@@ -151,3 +151,27 @@ export function explanationView(explanation, items) {
   if (!summary && notes.length === 0) return null;
   return { source: explanation.source, label, summary, notes };
 }
+
+/**
+ * P2-BRANCH (04/12/2026, owner: preview only): the legs from and back to the chosen branch, and the journey totals that
+ * include them. Null when the preview has no branch.
+ */
+export function branchJourneyView(journey) {
+  if (!journey || !journey.outbound) return null;
+  const leg = (l, label) => `${label}: ${l.branchName} · ~${l.travelMinutes} phút · ${Number(l.distanceKm).toFixed(1)} km`;
+  const lines = [leg(journey.outbound, 'Từ chi nhánh đến điểm đầu')];
+  if (journey.inbound) lines.push(leg(journey.inbound, 'Từ điểm cuối về chi nhánh'));
+  return {
+    lines,
+    totalTravelMinutes: journey.totalTravelMinutes,
+    totalDistanceKm: Number(journey.totalDistanceKm).toFixed(1),
+    finishTime: journey.finishTime,
+  };
+}
+
+export const BRANCH_PREVIEW_ONLY = 'Hành trình xuất phát từ chi nhánh hiện chỉ xem trước, chưa lưu được. Bỏ chọn chi nhánh để lưu hành trình.';
+
+/** The branch fields of a preview request: none without a branch; returning needs a branch. */
+export function branchFields(startBranchId, returnToBranch) {
+  return startBranchId ? { startBranchId, returnToBranch: Boolean(returnToBranch) } : { startBranchId: null, returnToBranch: false };
+}

@@ -281,6 +281,25 @@ class GeminiItineraryExplainerTest {
         assertEquals(2, calls.get(), "another time window is another question");
     }
 
+    @Test void branchFactsAndTotalsAreAllowedInExplanationAndPreserved() throws Exception {
+        var response = validated().withBranchJourney(new BranchJourney(
+            new BranchLeg("hidden-id", "Chi nhánh 7", 15, 2.5),
+            new BranchLeg("hidden-id", "Chi nhánh 7", 20, 3.5), 72, 25.9, "13:45"));
+        var plan = GeminiItineraryExplainer.Plan.of(response);
+        assertEquals(72, plan.travelMinutes());
+        assertEquals("25,9", plan.distanceKm());
+        var explanation = new Explanation("GEMINI",
+            "Khởi hành từ \"Chi nhánh 7\" mất 15 phút (2,5 km), quay về mất 20 phút (3,5 km). Tổng di chuyển 72 phút (25,9 km).",
+            GeminiItineraryExplainer.template(plan, GeminiItineraryExplainer.Fallback.DISABLED).stops(), null);
+        assertTrue(GeminiItineraryExplainer.faithful(plan, explanation));
+        assertFalse(json.writeValueAsString(plan.facts()).contains("hidden-id"));
+        assertEquals(2, plan.branchLegs().size());
+        var result = explainer(200, answer(explanation.summary(), GOOD_NOTES)).explain(response, deadline());
+        assertEquals("GEMINI", result.explanation().source());
+        assertEquals(response.branchJourney(), result.branchJourney());
+        assertTrue(requestBody.contains("branchLegs"));
+    }
+
     @Test void templateUsesOnlyThePlanFiguresAndPassesTheSameCheck() {
         var plan = GeminiItineraryExplainer.Plan.of(validated());
         var t = GeminiItineraryExplainer.template(plan, GeminiItineraryExplainer.Fallback.QUOTA);

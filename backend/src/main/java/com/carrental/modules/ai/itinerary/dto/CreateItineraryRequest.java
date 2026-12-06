@@ -15,5 +15,13 @@ public record CreateItineraryRequest(
     @NotBlank String endTime,
     @NotBlank String startLocationId,
     String preferredCategoryId,
-    @NotEmpty @Size(min = 2, max = 4) List<String> orderedLocationIds
-) {}
+    @NotEmpty @Size(min = 2, max = 4) List<String> orderedLocationIds,
+    String startBranchId,
+    boolean returnToBranch
+) {
+    public CreateItineraryRequest(String title, String fingerprint, LocalDate tripDate, String startTime,
+            String endTime, String startLocationId, String preferredCategoryId, List<String> orderedLocationIds) {
+        this(title, fingerprint, tripDate, startTime, endTime, startLocationId, preferredCategoryId,
+            orderedLocationIds, null, false);
+    }
+}

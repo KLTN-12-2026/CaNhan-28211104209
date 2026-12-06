@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { listActiveLocations, previewItinerary, saveItinerary } from "../../api/itineraries";
+import { listBranches } from "../../api/rental";
 import { Page, Field } from "../../components/common/PageKit";
 import EmptyState from "../../components/common/EmptyState";
 import Tabs from "../../components/common/Tabs";
 import TripRoutePanel from "../../components/ai/TripRoutePanel";
 import { useAuth } from "../../context/AuthContext";
-import { candidateSetLines, explanationView, noPlanHint, planSourceLabel, previewExplanation, previewHeading, suggestionButtons } from "../../utils/itineraryPreview";
+import { BRANCH_PREVIEW_ONLY, branchFields, branchJourneyView, candidateSetLines, explanationView, noPlanHint, planSourceLabel, previewExplanation, previewHeading, suggestionButtons } from "../../utils/itineraryPreview";
 
 function formatDateVn(isoDate) {
   if (!isoDate || typeof isoDate !== "string") return "";
@@ -51,6 +52,10 @@ export default function ApiItineraryPlannerPage() {
   const [endTime, setEndTime] = useState("17:00");
   const [startLocationId, setStartLocationId] = useState("");
   const [preferredCategoryId, setPreferredCategoryId] = useState("");
+  // P2-BRANCH: optional start branch, preview only (owner 04/12/2026).
+  const [branches, setBranches] = useState([]);
+  const [startBranchId, setStartBranchId] = useState("");
+  const [returnToBranch, setReturnToBranch] = useState(false);
 
   // Result & UI state
   const [previewResult, setPreviewResult] = useState(null);
@@ -150,6 +155,14 @@ export default function ApiItineraryPlannerPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    listBranches()
+      .then((data) => { if (active) setBranches((data || []).filter((b) => b.status === "ACTIVE")); })
+      .catch(() => { if (active) setBranches([]); });
+    return () => { active = false; };
+  }, []);
+
   async function handlePreview(e) {
     e.preventDefault();
     await runPreview({});
@@ -189,6 +202,7 @@ export default function ApiItineraryPlannerPage() {
         endTime,
         startLocationId,
         preferredCategoryId: preferredCategoryId || null,
+        ...branchFields(startBranchId, returnToBranch),
         ...overrides,
       };
       const res = await previewItinerary(payload, ctrl.signal);
@@ -217,7 +231,7 @@ export default function ApiItineraryPlannerPage() {
       navigate("/login");
       return;
     }
-    if (!previewResult || !previewResult.fingerprint || previewResult.status !== "VALIDATED") {
+    if (!previewResult || !previewResult.fingerprint || previewResult.status !== "VALIDATED" || previewResult.branchJourney) {
       return;
     }
 
@@ -281,7 +295,7 @@ export default function ApiItineraryPlannerPage() {
           <li>Thời gian di chuyển từng chặng là ước tính lái xe của OSRM trên bản đồ đường bộ OpenStreetMap (làm tròn lên phút), chưa tính tắc đường hay giao thông lúc đi.</li>
           <li>Không bịa đặt giờ mở cửa, giá vé, hay tuyến đường giả định.</li>
           <li className="font-medium text-amber-900">
-            Lưu ý: Lộ trình và thời gian được tính từ điểm xuất phát tới lần lượt các điểm tham quan. Không bao gồm chặng đón từ xa hoặc chặng quay về điểm ban đầu.
+            Lưu ý: Lộ trình và thời gian được tính từ điểm xuất phát tới lần lượt các điểm tham quan. Nếu chọn chi nhánh xuất phát, tổng hành trình gồm chặng từ chi nhánh (và chặng quay về nếu chọn); hành trình này chỉ xem trước, chưa lưu được.
           </li>
         </ul>
       </div>
@@ -347,6 +361,32 @@ export default function ApiItineraryPlannerPage() {
               </select>
             )}
           </Field>
+
+          <Field label="Chi nhánh xuất phát (không bắt buộc)">
+            <select
+              value={startBranchId}
+              data-testid="start-branch"
+              onChange={(e) => {
+                handleCriteriaChange(setStartBranchId, e.target.value);
+                if (!e.target.value) setReturnToBranch(false);
+              }}
+            >
+              <option value="">Không xuất phát từ chi nhánh</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          </Field>
+          {startBranchId && (
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={returnToBranch}
+                onChange={(e) => handleCriteriaChange(setReturnToBranch, e.target.checked)}
+              />
+              Quay về chi nhánh này sau điểm cuối
+            </label>
+          )}
 
           <Field label="Sở thích ưu tiên (không bắt buộc)">
             <select
@@ -416,6 +456,8 @@ export default function ApiItineraryPlannerPage() {
                       </div>
                     </div>
 
+                    <BranchJourneyBlock view={branchJourneyView(previewResult.branchJourney)} />
+
                     <ExplanationBlock view={explanationView(previewResult.explanation, previewResult.items)} />
 
                     <div className="space-y-4">
@@ -483,7 +525,9 @@ export default function ApiItineraryPlannerPage() {
                     </div>
 
                     <div className="border-t border-slate-100 pt-4">
-                      {saveSuccessId ? (
+                      {previewResult.branchJourney ? (
+                        <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900" data-testid="branch-preview-only">{BRANCH_PREVIEW_ONLY}</p>
+                      ) : saveSuccessId ? (
                         <div className="rounded-lg bg-emerald-50 p-4 text-emerald-800">
                           <p className="font-semibold">Hành trình đã được lưu thành công!</p>
                           <div className="mt-2 flex gap-3">
@@ -625,5 +669,19 @@ function ExplanationBlock({ view }) {
         </ol>
       )}
     </section>
+  );
+}
+
+function BranchJourneyBlock({ view }) {
+  if (!view) return null;
+  return (
+    <div className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900" data-testid="branch-journey">
+      <ul className="list-disc space-y-1 pl-5">
+        {view.lines.map((line) => <li key={line}>{line}</li>)}
+      </ul>
+      <p className="mt-2 font-medium">
+        Tổng hành trình gồm chặng chi nhánh: ~{view.totalTravelMinutes} phút lái xe · {view.totalDistanceKm} km · kết thúc {view.finishTime}
+      </p>
+    </div>
   );
 }

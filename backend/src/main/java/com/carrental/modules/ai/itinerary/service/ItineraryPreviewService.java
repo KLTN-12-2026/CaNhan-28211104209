@@ -7,6 +7,7 @@ import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse;
 import com.carrental.modules.ai.itinerary.dto.ItineraryPreviewResponse.*;
 import com.carrental.modules.ai.routing.OsrmRoutingClient;
 import com.carrental.security.Actor;
+import com.carrental.modules.branch.service.BranchService;
 import com.carrental.security.VerifiedEmailGuard;
 import com.carrental.modules.location.service.CatalogRevision;
 import com.carrental.modules.location.service.LocationService;
@@ -29,6 +30,29 @@ public class ItineraryPreviewService {
     private final LocationService locationService;
     private final OsrmRoutingClient osrmRoutingClient;
     private final Clock clock;
+    private final BranchService branchService;
+
+    private record Endpoint(String type, String id, OsrmRoutingClient.Point point) {
+        static Endpoint location(PublicView view) {
+            return new Endpoint("LOCATION", view.id(), new OsrmRoutingClient.Point(
+                view.latitude().doubleValue(), view.longitude().doubleValue()));
+        }
+    }
+    private record Pair(Endpoint from, Endpoint to) {}
+    /** One request's immutable branch selection and directed routing memo, also shared with suggestions. */
+    private static final class RouteContext {
+        final BranchService.Coordinates branch;
+        final boolean returnToBranch;
+        final Map<Pair, LegResult> memo = new HashMap<>();
+        RouteContext(BranchService.Coordinates branch, boolean returnToBranch) {
+            this.branch = branch;
+            this.returnToBranch = returnToBranch;
+        }
+        Endpoint branchEndpoint() {
+            return new Endpoint("BRANCH", branch.branchId(), new OsrmRoutingClient.Point(
+                branch.latitude().doubleValue(), branch.longitude().doubleValue()));
+        }
+    }
 
     public record EffectiveInterval(int startMinute, int endMinute) {}
 
@@ -45,10 +69,15 @@ public class ItineraryPreviewService {
     public ItineraryPreviewService(
             LocationService locationService,
             OsrmRoutingClient osrmRoutingClient,
-            Clock clock) {
+            Clock clock, BranchService branchService) {
         this.locationService = locationService;
         this.osrmRoutingClient = osrmRoutingClient;
         this.clock = clock;
+        this.branchService = branchService;
+    }
+
+    public ItineraryPreviewService(LocationService locations, OsrmRoutingClient routing, Clock clock) {
+        this(locations, routing, clock, null);
     }
 
     public ItineraryPreviewResponse preview(Actor actor, ItineraryPreviewRequest request) {
@@ -98,7 +127,8 @@ public class ItineraryPreviewService {
             request.preferredCategoryId()
         );
 
-        Map<String, LegResult> legs = new HashMap<>();
+        var branch = request.startBranchId() == null ? null : branchService.activeCoordinates(request.startBranchId());
+        RouteContext legs = new RouteContext(branch, request.returnToBranch());
         ItineraryPreviewResponse result = plan(criteria, catalog, startLocation, request.tripDate(), startTime, endTime,
             request.preferredCategoryId(), deadline, legs);
         // RT-ITIN-NOPLAN: suggestions only after the full search; an early stop (start closed that day) stays
@@ -113,7 +143,7 @@ public class ItineraryPreviewService {
     /** One plan for fixed criteria: the procedure used for the preview and, unchanged, for every suggestion. */
     private ItineraryPreviewResponse plan(CriteriaInfo criteria, List<PublicView> catalog, PublicView startLocation,
             LocalDate tripDate, LocalTime startTime, LocalTime endTime, String preferredCategoryId,
-            AiRequestDeadline deadline, Map<String, LegResult> legs) {
+            AiRequestDeadline deadline, RouteContext legs) {
         if (startLocation.metadata() == null || startLocation.metadata().durationMinutes() == null) {
             return needsData(criteria, List.of("Địa điểm bắt đầu thiếu thông tin lịch trình hoặc thời lượng tham quan được kiểm chứng."));
         }
@@ -161,8 +191,8 @@ public class ItineraryPreviewService {
     static final int MAX_STOPS = 4;
 
     private static final class SearchState {
-        final Map<String, LegResult> legs;
-        SearchState(Map<String, LegResult> legs) { this.legs = legs; }
+        final RouteContext legs;
+        SearchState(RouteContext legs) { this.legs = legs; }
         List<PublicView> best;
         int[] bestKey;
         int examined;
@@ -185,7 +215,7 @@ public class ItineraryPreviewService {
             LocalTime startTime,
             LocalTime endTime,
             AiRequestDeadline deadline,
-            Map<String, LegResult> legs) {
+            RouteContext legs) {
         var state = new SearchState(legs);
         var prefix = new ArrayList<PublicView>();
         prefix.add(candidates.get(0));
@@ -215,7 +245,7 @@ public class ItineraryPreviewService {
             chosen.totals,
             chosen.fingerprint,
             List.of()
-        );
+        ).withBranchJourney(chosen.branchJourney);
     }
 
     private void extendSearch(
@@ -238,10 +268,19 @@ public class ItineraryPreviewService {
             prefix.add(next);
             List<PublicView> chain = List.copyOf(prefix);
             state.examined++;
-            ScheduleComputationResult result = scheduleWith(criteria, chain, tripDate, startTime, endTime,
-                i -> memoLeg(state.legs, chain.get(i), chain.get(i + 1), deadline));
+            ScheduleComputationResult result = computePrefix(criteria, chain, tripDate, startTime, endTime, deadline, state.legs);
             if (result.errorResponse == null) {
-                consider(state, chain, result.totals, preferredCategoryId);
+                ScheduleComputationResult complete = finishAtBranch(result, criteria, chain, endTime, deadline, state.legs);
+                if (complete.errorResponse == null) {
+                    Totals ranking = complete.totals;
+                    if (complete.branchJourney != null) ranking = new Totals(ranking.totalDwellMinutes(),
+                        ranking.totalWaitMinutes(), complete.branchJourney.totalTravelMinutes(),
+                        complete.branchJourney.totalDistanceKm() * 1000, ranking.locationCount());
+                    consider(state, chain, ranking, preferredCategoryId);
+                } else if (complete.errorResponse.status() == Status.UNAVAILABLE) {
+                    state.unavailable = complete.errorResponse;
+                } else if (state.firstFailure == null) state.firstFailure = complete.errorResponse;
+                // A failed return leg cannot prune an otherwise feasible prefix: a later stop may return.
                 extendSearch(state, criteria, candidates, prefix, preferredCategoryId, tripDate, startTime, endTime, deadline);
             } else if (result.errorResponse.status() == Status.UNAVAILABLE) {
                 state.unavailable = result.errorResponse;
@@ -249,7 +288,8 @@ public class ItineraryPreviewService {
                 if (state.firstFailure == null) state.firstFailure = result.errorResponse;
                 if (chain.size() == 2 && result.failure != null) {
                     if (result.failedStop == 0) state.startFailure = result.failure;
-                    else state.pairFailures.computeIfAbsent(result.failure, f -> new ArrayList<>()).add(next.name());
+                    else if (result.failedStop > 0)
+                        state.pairFailures.computeIfAbsent(result.failure, f -> new ArrayList<>()).add(next.name());
                 }
             }
             // A failing prefix fails every extension: earlier stops never depend on later ones.
@@ -260,11 +300,13 @@ public class ItineraryPreviewService {
         }
     }
 
-    private LegResult memoLeg(Map<String, LegResult> legs, PublicView from, PublicView to, AiRequestDeadline deadline) {
-        return legs.computeIfAbsent(from.id() + "->" + to.id(), key -> {
-            var estimate = route(List.of(
-                new OsrmRoutingClient.Point(from.latitude().doubleValue(), from.longitude().doubleValue()),
-                new OsrmRoutingClient.Point(to.latitude().doubleValue(), to.longitude().doubleValue())), deadline);
+    private LegResult memoLeg(RouteContext legs, PublicView from, PublicView to, AiRequestDeadline deadline) {
+        return memoLeg(legs, Endpoint.location(from), Endpoint.location(to), deadline);
+    }
+
+    private LegResult memoLeg(RouteContext legs, Endpoint from, Endpoint to, AiRequestDeadline deadline) {
+        return legs.memo.computeIfAbsent(new Pair(from, to), key -> {
+            var estimate = route(List.of(from.point(), to.point()), deadline);
             if (estimate.status() != OsrmRoutingClient.Status.VERIFIED) {
                 return new LegResult(estimate.status(), null);
             }
@@ -341,7 +383,7 @@ public class ItineraryPreviewService {
      */
     private List<Suggestion> suggestions(CriteriaInfo base, List<PublicView> catalog, PublicView start,
             LocalDate tripDate, LocalTime startTime, LocalTime endTime, String preferredCategoryId,
-            AiRequestDeadline deadline, Map<String, LegResult> legs) {
+            AiRequestDeadline deadline, RouteContext legs) {
         var out = new ArrayList<Suggestion>();
         try {
             {
@@ -497,7 +539,7 @@ public class ItineraryPreviewService {
         );
 
         ScheduleComputationResult scheduleResult = computeSchedule(
-            criteria, orderedLocations, tripDate, startTime, endTime, deadline, new HashMap<>());
+            criteria, orderedLocations, tripDate, startTime, endTime, deadline, new RouteContext(null, false));
         if (scheduleResult.errorResponse != null) {
             throw DomainException.conflict("Lịch trình không còn khả thi dựa trên thông tin hiện hành: "
                 + String.join("; ", scheduleResult.errorResponse.notices()));
@@ -541,6 +583,7 @@ public class ItineraryPreviewService {
     }
 
     private static class ScheduleComputationResult {
+        BranchJourney branchJourney;
         final List<ScheduleItem> items;
         final Totals totals;
         final String fingerprint;
@@ -585,9 +628,79 @@ public class ItineraryPreviewService {
             LocalTime startTime,
             LocalTime endTime,
             AiRequestDeadline deadline,
-            Map<String, LegResult> legs) {
-        return scheduleWith(criteria, orderedLocations, tripDate, startTime, endTime,
-            i -> memoLeg(legs, orderedLocations.get(i), orderedLocations.get(i + 1), deadline));
+            RouteContext legs) {
+        var result = finishAtBranch(computePrefix(criteria, orderedLocations, tripDate, startTime, endTime, deadline, legs),
+            criteria, orderedLocations, endTime, deadline, legs);
+        if (result.errorResponse == null && result.branchJourney != null) {
+            var signed = new ScheduleComputationResult(result.items, result.totals,
+                "preview-branch:" + CatalogRevision.of(result.fingerprint, startTime.toString(),
+                    legs.branch.toString(), Boolean.toString(legs.returnToBranch), result.branchJourney.toString()));
+            signed.branchJourney = result.branchJourney;
+            return signed;
+        }
+        return result;
+    }
+
+    private ScheduleComputationResult computePrefix(CriteriaInfo criteria, List<PublicView> locations,
+            LocalDate date, LocalTime start, LocalTime end, AiRequestDeadline deadline, RouteContext routes) {
+        BranchLeg outbound = null;
+        LocalTime arrival = start;
+        if (routes.branch != null) {
+            LegResult leg = memoLeg(routes, routes.branchEndpoint(), Endpoint.location(locations.getFirst()), deadline);
+            var error = branchLegError(leg, criteria, locations);
+            if (error != null) return error;
+            outbound = branchLeg(routes.branch, leg.leg());
+            int minutes = parseMinutes(start.toString()) + outbound.travelMinutes();
+            if (minutes >= 1440 || minutes > parseMinutes(end.toString()))
+                return branchTooLate(criteria, locations);
+            arrival = LocalTime.of(minutes / 60, minutes % 60);
+        }
+        var result = scheduleWith(criteria, locations, date, arrival, end,
+            i -> memoLeg(routes, locations.get(i), locations.get(i + 1), deadline));
+        if (result.errorResponse == null && outbound != null) {
+            // Branch previews cannot be replayed as a location-only save even if branch fields are stripped.
+            result = new ScheduleComputationResult(result.items, result.totals, "preview-branch:" + result.fingerprint);
+            result.branchJourney = new BranchJourney(outbound, null,
+                result.totals.totalTravelMinutes() + outbound.travelMinutes(),
+                result.totals.totalDistanceMeters() / 1000.0 + outbound.distanceKm(), result.items.getLast().departure());
+        }
+        return result;
+    }
+
+    private ScheduleComputationResult finishAtBranch(ScheduleComputationResult prefix, CriteriaInfo criteria,
+            List<PublicView> locations, LocalTime end, AiRequestDeadline deadline, RouteContext routes) {
+        if (prefix.errorResponse != null || !routes.returnToBranch) return prefix;
+        var leg = memoLeg(routes, Endpoint.location(locations.getLast()), routes.branchEndpoint(), deadline);
+        var error = branchLegError(leg, criteria, locations);
+        if (error != null) return error;
+        BranchLeg inbound = branchLeg(routes.branch, leg.leg());
+        int finish = parseMinutes(prefix.items.getLast().departure()) + inbound.travelMinutes();
+        if (finish >= 1440 || finish > parseMinutes(end.toString())) return branchTooLate(criteria, locations);
+        var journey = prefix.branchJourney;
+        prefix.branchJourney = new BranchJourney(journey.outbound(), inbound,
+            journey.totalTravelMinutes() + inbound.travelMinutes(), journey.totalDistanceKm() + inbound.distanceKm(),
+            LocalTime.of(finish / 60, finish % 60).toString());
+        return prefix;
+    }
+
+    private static BranchLeg branchLeg(BranchService.Coordinates branch, OsrmRoutingClient.Leg leg) {
+        return new BranchLeg(branch.branchId(), branch.name(), (int) Math.ceil(leg.durationSeconds() / 60.0),
+            leg.distanceMeters() / 1000.0);
+    }
+
+    private ScheduleComputationResult branchLegError(LegResult leg, CriteriaInfo criteria, List<PublicView> locations) {
+        if (leg.status() == OsrmRoutingClient.Status.UNAVAILABLE)
+            return new ScheduleComputationResult(unavailable(criteria, ids(locations),
+                List.of("Dịch vụ định tuyến OSRM cho chặng chi nhánh hiện không khả dụng.")));
+        if (leg.status() != OsrmRoutingClient.Status.VERIFIED || leg.leg() == null)
+            return new ScheduleComputationResult(noFeasiblePlan(criteria, ids(locations),
+                List.of("Không tìm được tuyến đường lái xe cho chặng chi nhánh.")), Failure.NO_ROUTE, -1);
+        return null;
+    }
+
+    private ScheduleComputationResult branchTooLate(CriteriaInfo criteria, List<PublicView> locations) {
+        return new ScheduleComputationResult(noFeasiblePlan(criteria, ids(locations),
+            List.of("Chặng chi nhánh làm hành trình vượt quá giờ kết thúc trong ngày.")), Failure.PAST_END, -1);
     }
 
     /** RT-ITIN-NOPLAN: why one order is infeasible; enum order is the order of the reason summary. */
@@ -904,6 +1017,10 @@ public class ItineraryPreviewService {
 
     private void validateRequest(ItineraryPreviewRequest request) {
         if (request == null) throw DomainException.bad("Dữ liệu yêu cầu không được để trống.");
+        if (request.returnToBranch() && request.startBranchId() == null)
+            throw DomainException.bad("Cần chọn chi nhánh xuất phát khi yêu cầu quay về chi nhánh.");
+        if (request.startBranchId() != null && request.startBranchId().isBlank())
+            throw DomainException.bad("Chi nhánh xuất phát không hợp lệ.");
         if (request.tripDate() == null) throw DomainException.bad("Ngày hành trình không được để trống.");
         if (request.startTime() == null || !request.startTime().matches("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))
             throw DomainException.bad("Giờ bắt đầu phải theo định dạng HH:mm.");

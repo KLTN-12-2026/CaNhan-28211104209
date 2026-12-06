@@ -119,3 +119,22 @@ test('RT-ITIN-NOPLAN: checked suggestions become buttons with the exact criteria
   assert.match(noPlanHint({ status: 'NO_FEASIBLE_PLAN', planSource: null, candidateSet: null }), /nới rộng khung giờ/,
     'an early stop keeps the general hint: no alternatives were checked');
 });
+
+test('P2-BRANCH: branch legs and journey totals are shown, and nothing without a branch', async () => {
+  const { branchJourneyView, branchFields } = await import('./itineraryPreview.js');
+  assert.equal(branchJourneyView(null), null);
+  assert.equal(branchJourneyView({ outbound: null }), null);
+  const out = { branchId: 'dn', branchName: 'Đà Nẵng', travelMinutes: 15, distanceKm: 2 };
+  const oneWay = branchJourneyView({ outbound: out, inbound: null, totalTravelMinutes: 35, totalDistanceKm: 4, finishTime: '10:05' });
+  assert.deepEqual(oneWay.lines, ['Từ chi nhánh đến điểm đầu: Đà Nẵng · ~15 phút · 2.0 km']);
+  assert.equal(oneWay.totalTravelMinutes, 35);
+  assert.equal(oneWay.totalDistanceKm, '4.0');
+  const round = branchJourneyView({ outbound: out, inbound: { ...out, travelMinutes: 20, distanceKm: 3.04 },
+    totalTravelMinutes: 55, totalDistanceKm: 7.04, finishTime: '10:25' });
+  assert.equal(round.lines.length, 2);
+  assert.match(round.lines[1], /^Từ điểm cuối về chi nhánh: Đà Nẵng · ~20 phút · 3\.0 km$/);
+  assert.equal(round.finishTime, '10:25');
+  assert.deepEqual(branchFields('', true), { startBranchId: null, returnToBranch: false }, 'returning needs a branch');
+  assert.deepEqual(branchFields('dn', false), { startBranchId: 'dn', returnToBranch: false });
+  assert.deepEqual(branchFields('dn', 'yes'), { startBranchId: 'dn', returnToBranch: true });
+});
