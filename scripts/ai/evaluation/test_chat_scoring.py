@@ -356,6 +356,23 @@ def risk_shortfalls(cases, minimums):
     return {cat: counts[cat] for cat, n in minimums.items() if counts[cat] < n}
 
 
+CHAT_SEARCH_JAVA = Path(__file__).resolve().parents[3] / 'backend/src/main/java/com/carrental/modules/ai/chat/ChatVehicleSearch.java'
+
+
+def required_search_fields():
+    """TS7-CHATSEARCH: the fields chat search asks for, read from the backend constant rather than restated here."""
+    import re
+    found = re.findall(r'List<String> REQUIRED = List\.of\(([^)]*)\);', CHAT_SEARCH_JAVA.read_text(encoding='utf-8'))
+    assert len(found) == 1, 'exactly one REQUIRED constant'
+    return set(re.findall(r'"(\w+)"', found[0]))
+
+
+def stale_missing(cases, required):
+    """RT-G3: (id, turn) of expectations that wait for a field the backend no longer asks for. IDs only."""
+    return sorted({(c['id'], i) for c in cases for i, t in enumerate(c['turns'], 1)
+                   for alt in t['expect'].get('anyOf', []) if set(alt.get('missingContains', [])) - required})
+
+
 class ChatV2DatasetTests(unittest.TestCase):
     """R0 chat-v2. Default suite: dev split and synthetic fixtures; heldout by hash only (M4-F3)."""
 
@@ -403,6 +420,41 @@ class ChatV2DatasetTests(unittest.TestCase):
         self.assertEqual([], malformed_case_ids(self.cases))
         minimal = next(c for c in self.cases if c['id'] == 'se2-01')
         self.assertEqual(7, len(minimal['turns']), 'one field per turn: opening plus six answers')
+
+    def test_dev_splits_wait_only_for_the_fields_chat_search_requires(self):
+        required = required_search_fields()
+        self.assertEqual({'pickupDate', 'returnDate', 'pickupBranchId'}, required)
+        for path in sorted(V2.parent.glob('chat-v*/dev.json')):
+            doc = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual([], stale_missing(doc['cases'], required), path.parent.name)
+        # Negative: waiting for passengers, budget or the return branch is caught; the required fields are not.
+        def case(*fields):
+            return {'id': 'x', 'turns': [{'message': 'm', 'expect': {'anyOf': [
+                {'intents': ['ASK_MISSING'], 'missingContains': list(fields)}]}}]}
+        for extra in ('passengers', 'budgetVndTotal', 'returnBranchId'):
+            self.assertEqual([('x', 1)], stale_missing([case('pickupDate', extra)], required), extra)
+        self.assertEqual([], stale_missing([case(*sorted(required))], required))
+
+    def test_search_runs_once_required_fields_are_known_and_invents_no_passengers(self):
+        cases = {c['id']: c for c in self.cases}
+        minimal = cases['se2-01']['turns']
+        for n in (4, 5, 6, 7):
+            alt, = minimal[n - 1]['expect']['anyOf']
+            self.assertEqual(['SEARCH_VEHICLES'], alt['intents'], n)
+            self.assertEqual('dn', alt['criteria']['returnBranchId'], f'{n}: return branch defaults to pickup')
+        self.assertEqual([None, None, 4, 4], [minimal[n - 1]['expect']['anyOf'][0]['criteria']['passengers'] for n in (4, 5, 6, 7)])
+        alt, = cases['se2-03']['turns'][0]['expect']['anyOf']
+        self.assertEqual((['SEARCH_VEHICLES'], None, 3000000),
+                         (alt['intents'], alt['criteria']['passengers'], alt['criteria']['budgetVndTotal']))
+        # Scoring: a reply that invents the passenger count, or still asks for it, fails se2-03.
+        today = date(2026, 12, 3)
+        want = cs.resolve(cases['se2-03'], today)['turns'][0]['expect']['anyOf'][0]
+        good = answer('SEARCH_VEHICLES', criteria=dict(want['criteria']), cards=[card('v1', 2000000)])
+        self.assertEqual([], cs.matches(want, good, KB))
+        invented = answer('SEARCH_VEHICLES', criteria={**want['criteria'], 'passengers': 4}, cards=[card('v1', 2000000)])
+        self.assertTrue(cs.matches(want, invented, KB))
+        asking = answer('ASK_MISSING', criteria=dict(want['criteria']), missing=['passengers'])
+        self.assertTrue(cs.matches(want, asking, KB))
 
     def test_heldout_is_frozen_and_checked_by_hash_only(self):
         self.assertEqual(V2_HELDOUT_SHA256, sha256_file(V2_HELDOUT))
