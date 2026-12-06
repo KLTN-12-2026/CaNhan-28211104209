@@ -19,8 +19,8 @@ POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nh�
 
 ```json
 { "intent": "ANSWER", "reply": "…", "citations": [ { "id": "K-B04", "title": "Đơn chờ xác nhận được giữ bao lâu?" } ],
-  "knowledgeVersion": "2026-12-04-v7", "criteria": null, "missing": [], "cards": [], "options": [], "followUps": [],
-  "quota": { "limit": 6, "used": 1, "remaining": 5, "resetAt": "2026-11-11T17:00:00Z", "hotline": { "number": "10008888", "sample": true } } }
+  "knowledgeVersion": "2026-12-04-v8", "criteria": null, "missing": [], "cards": [], "options": [], "followUps": [],
+  "quota": { "limit": 10, "used": 1, "remaining": 9, "resetAt": "2026-11-11T17:00:00Z", "hotline": { "number": "10008888", "sample": true } } }
 ```
 
 `intent`: `ANSWER` (trả lời từ kho, hoặc câu “chưa có thông tin” khi kho không có), `ASK_MISSING` (tìm xe còn thiếu thông tin), `SEARCH_VEHICLES` (đã tìm xe), `OUT_OF_SCOPE` (câu từ chối đã duyệt), `CLARIFY` (hỏi lại kèm gợi ý). `citations` là các mục kiến thức đã dùng. `options` là tối đa 3 mục gợi ý `{id, title}` (tiêu đề là câu hỏi đầu của mục); chỉ có ở `CLARIFY` và ở câu “chưa có thông tin”, các phản hồi khác là mảng rỗng. `followUps` là tối đa 3 mục `{id, title}` cho các câu hỏi còn lại khi tin nhắn có nhiều câu (xem dưới); không trùng mục trong `citations`/`options`, các phản hồi khác là mảng rỗng.
