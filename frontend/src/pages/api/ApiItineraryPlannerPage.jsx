@@ -35,7 +35,9 @@ export default function ApiItineraryPlannerPage() {
   const navigate = useNavigate();
 
   const [locations, setLocations] = useState([]);
-  const namesById = Object.fromEntries(locations.map((loc) => [loc.id, loc.name]));
+  // Names come from every active location, not only the selectable ones: the backend explains the
+  // locations it left out (e.g. missing duration), and those are exactly the ones not selectable here.
+  const [namesById, setNamesById] = useState({});
   const [categories, setCategories] = useState([]);
   const [loadingLocations, setLoadingLocations] = useState(true);
 
@@ -122,7 +124,9 @@ export default function ApiItineraryPlannerPage() {
     listActiveLocations(ctrl.signal)
       .then((data) => {
         if (!active) return;
-        const valid = (data || []).filter((l) => l.metadata && l.metadata.durationMinutes > 0);
+        const all = data || [];
+        setNamesById(Object.fromEntries(all.filter((l) => l.id && l.name).map((l) => [l.id, l.name])));
+        const valid = all.filter((l) => l.metadata && l.metadata.durationMinutes > 0);
         setLocations(valid);
         if (valid.length > 0) {
           setStartLocationId(valid[0].id);
