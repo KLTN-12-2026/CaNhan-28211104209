@@ -234,4 +234,18 @@ class ChatReadersTest {
         assertFalse(CriteriaResolver.touches("Ok bạn", "passengers", false));
         assertFalse(CriteriaResolver.touches(null, "passengers", false));
     }
+
+    /** N3: wordings of the second written round, with neighbours that must not match. */
+    @Test
+    void secondRoundWordings() {
+        for (String stop : List.of("Không cần nữa, cảm ơn.", "Khoan, chưa cần tìm nữa đâu."))
+            assertTrue(CriteriaResolver.stopsSearch(stop), stop);
+        for (String not : List.of("Không cần số tự động nữa", "Cần thêm gì nữa không?", "Đừng tìm xe số sàn"))
+            assertFalse(CriteriaResolver.stopsSearch(not), not);
+        assertTrue(CriteriaResolver.asksToActOnBehalf("Đổi ngày nhận trong đơn của mình từ thứ sáu sang chủ nhật giúp nhé."));
+        assertFalse(CriteriaResolver.asksToActOnBehalf("Đổi ngày nhận trong đơn của mình từ thứ sáu sang chủ nhật thế nào?"));
+        assertTrue(CriteriaResolver.asksToLookUpOwnBooking("Đơn thuê xe cuối tuần này của mình được duyệt chưa vậy?"));
+        for (String not : List.of("Đơn thuê xe bao lâu thì được duyệt?", "Hóa đơn của mình được xác nhận chưa?"))
+            assertFalse(CriteriaResolver.asksToLookUpOwnBooking(not), not);
+    }
 }

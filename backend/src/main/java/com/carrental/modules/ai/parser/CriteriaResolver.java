@@ -160,6 +160,8 @@ public final class CriteriaResolver {
     private static final java.util.regex.Pattern OWN_BOOKING_LOOKUP = java.util.regex.Pattern.compile(
         "(?<!hoa )\\bdon(?:\\s+(?:thue|dat))?(?:\\s+xe)?(?:\\s+(?:so|ma|kd|[a-z]{0,4}\\d\\w*)){0,3}\\s+(?:cua\\s+)?" + PERSON + "\\b(?:\\s+\\S+){0,6}?\\s+"
         + "(?:trang thai|duyet|xac nhan|toi dau|dau roi|sao roi|the nao roi|ra sao roi|nhu nao roi|xong chua)\\b"
+        // N3: "đơn thuê xe cuối tuần này của mình được duyệt chưa".
+        + "|(?<!hoa )\\bdon\\b(?:\\s+\\S+){0,6}?\\s+cua\\s+" + PERSON + "\\b(?:\\s+\\S+){0,3}?\\s+(?:duyet|xac nhan)\\s+(?:chua|roi|xong)\\b"
         + "|\\b(?:kiem tra|check|tra cuu|xem lai|xem giup|xem ho|xem dum|xem gium)\\b(?:\\s+\\S+){0,4}?\\s+(?<!hoa )don\\b"
         + "(?!\\s+(?:gian|vi|le)\\b)"
         // N1: "cần biết chính xác giờ nhận xe trong đơn đó".
@@ -175,7 +177,7 @@ public final class CriteriaResolver {
         "\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,3}?\\s+" + HELPER
         + "|\\b(?:giup|dum|gium)\\s+(?:" + PERSON + "\\s+)?(?:dat|huy|sua|doi)\\b(?!\\s+coc\\b)"
         // P1-M1.7: the helper word closes a longer request ("đổi ngày nhận trong đơn … sang thứ bảy giúp nhé").
-        + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,10}?\\s+(?:giup|dum|gium|ho)"
+        + "|\\b(?:dat|huy|sua|doi|book|cancel)\\b(?!\\s+coc\\b)(?:\\s+\\S+){0,14}?\\s+(?:giup|dum|gium|ho)"
         + "(?:\\s+(?:" + PERSON + "|nhe|nha|voi|di|luon|a|ad|shop|bot))*$"
         // N1: a booking named right after the verb, "hủy đơn thuê xe của mình giúp với, mình bận", "chuyển đơn sang Hà Nội
         // hộ được không", "gia hạn đơn … giúp mình". "Chuyển" counts only before "đơn": folded it is also "chuyến".
@@ -201,6 +203,8 @@ public final class CriteriaResolver {
         + "(?:\\s+(?:ngay|vao|hom|luc|dip)\\b(?:\\s+\\S+){0,4}?)?\\s+nua\\b"
         + "|\\b(?:khong|ko|chang|chua)\\s+(?:tim|thue|dat)(?:\\s+(?:xe|o to|oto|kiem))?\\s+nua\\b"
         + "|\\b(?:dung|ngung)\\s+(?:viec\\s+)?tim(?:\\s+(?:xe|kiem))?(?:\\s+(?:nhe|nha|di|a|thoi|lai|giup|dum|gium|ho|toi|minh|em|anh|chi))*$"
+        // N3: "không cần nữa, cảm ơn", "chưa cần tìm nữa đâu".
+        + "|\\b(?:khong|ko|chang|chua)\\s+can(?:\\s+(?:tim|thue|xem))?\\s+nua\\b"
         + "|\\bkhoi\\s+tim\\b");
     /** CHAT-ROUTING K4-L6 (Q1): the customer asks how something is done, not for it to be done for them. */
     private static final java.util.regex.Pattern HOW_TO = java.util.regex.Pattern.compile(

@@ -373,6 +373,7 @@ class ChatServiceTest {
         assertEquals(answer("K-G01"), ask("Kể tên ba loài chim").reply(), "no rental word and nothing near: off-topic");
         for (String service : List.of("Có ưu đãi giảm giá cho sinh viên không?", "Có chương trình tích điểm đổi vé máy bay không ạ?"))
             assertEquals(KB.fallbackReply(), ask(service).reply(), service);
+        assertEquals(KB.fallbackReply(), ask("Xe tự lái bên mình có được dắt thú cưng lên ghế sau không ạ?").reply(), "no booking is named");
         assertEquals(answer("K-G03"), ask("Đơn của tôi thanh toán thành công chưa nhỉ?").reply());
     }
 

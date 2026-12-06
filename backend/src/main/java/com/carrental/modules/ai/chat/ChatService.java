@@ -506,6 +506,7 @@ public class ChatService {
         // N2: "no information" for "Kể tên ba loài chim" (no rental word, no entry near it, and not "Có … không?", which
         // may ask what the service offers) is off-topic; for "Đơn của tôi thanh toán chưa" it is the own-booking refusal.
         String code = none && CriteriaResolver.asksAboutOwnBooking(message) && !CriteriaResolver.asksHowTo(message)
+                && (" " + questionKey(message) + " ").contains(" đơn ")
             ? QwenChatModel.CODE_OWN_BOOKING
             : none && !inDomain(message) && prompt.passageIds().isEmpty() && !CriteriaResolver.asksAboutService(message)
                 && !questionKey(message).matches("có .* không.*") ? QwenChatModel.CODE_OFF_TOPIC : null;
