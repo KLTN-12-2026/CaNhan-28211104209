@@ -1,6 +1,6 @@
 # Hỏi đáp Trợ lý KDrive — API
 
-POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và dùng Qwen cục bộ, bật cùng cờ `QWEN_PARSER_ENABLED`. Các nhánh cần model phụ thuộc provider: khi cờ tắt hoặc chưa có model thì trả 503 và không trừ lượt. Backend vẫn tự trả lời, không cần model, trong các trường hợp: bấm gợi ý (`choice`), câu không có ý chính hoặc mơ hồ (`CLARIFY`), tin nhắn có dấu hiệu chèn lệnh mà không có mục liên quan (`OUT_OF_SCOPE`), nhờ đặt/hủy/sửa đơn hộ hoặc nhờ xem tình trạng đơn của chính mình (`OUT_OF_SCOPE`, xem [Đơn của khách](#đơn-của-khách-và-nhờ-làm-hộ)), câu trả lời đúng trường đang hỏi trong phiên tìm xe, và tin nhắn nhiều câu mà câu đầu thuộc một trong các trường hợp trên (xem các mục dưới). Tin nhắn bị từ chối 400 vẫn là 400.
+POST `/api/v1/ai/chat` chỉ dành cho USER đã đăng nhập (chưa đăng nhập 401, STAFF/ADMIN 403). Trợ lý chỉ trả lời về dịch vụ KDrive từ [kho kiến thức đã duyệt](ai-knowledge.md) và mặc định dùng [Gemini](gemini-chat.md) (`AI_CHAT_PROVIDER=gemini`); `AI_CHAT_PROVIDER=qwen` cùng `QWEN_PARSER_ENABLED=true` dùng Qwen cục bộ. Các nhánh cần model phụ thuộc provider: chưa có khóa Gemini, cờ Qwen tắt hoặc chưa có model thì trả 503 và không trừ lượt. Backend vẫn tự trả lời, không cần model, trong các trường hợp: bấm gợi ý (`choice`), câu không có ý chính hoặc mơ hồ (`CLARIFY`), tin nhắn có dấu hiệu chèn lệnh mà không có mục liên quan (`OUT_OF_SCOPE`), nhờ đặt/hủy/sửa đơn hộ hoặc nhờ xem tình trạng đơn của chính mình (`OUT_OF_SCOPE`, xem [Đơn của khách](#đơn-của-khách-và-nhờ-làm-hộ)), câu trả lời đúng trường đang hỏi trong phiên tìm xe, và tin nhắn nhiều câu mà câu đầu thuộc một trong các trường hợp trên (xem các mục dưới). Tin nhắn bị từ chối 400 vẫn là 400.
 
 ## Yêu cầu
 
@@ -93,7 +93,7 @@ Khi đủ ba trường bắt buộc, backend kiểm lịch thực theo tuyến r
 - Có xe trống nhưng không đủ chỗ cho số người.
 - Có xe trống đủ chỗ nhưng vượt ngân sách: nêu tiền thuê thấp nhất theo tổng chuyến hoặc theo ngày tương ứng.
 
-Backend kiểm thêm tối đa 3 ngày tiếp theo trên cùng tuyến, giữ độ dài chuyến, để gợi ý xe đủ chỗ kèm ngày và tiền thuê thật; giá phương án này có thể vượt ngân sách và được nêu rõ để khách cân nhắc. Với tuyến đóng, kiểm tuyến nhận/trả cùng chi nhánh nhận trong cùng ngày. Không có phương án thì nói rõ phạm vi đã kiểm, không bịa lịch trống. Các câu này do backend soạn kể cả khi model gắn nhãn sai cho yêu cầu tìm xe; không giữ chỗ, không tạo đơn. Giới hạn 6 lượt/ngày, hotline demo, quy tắc ngày và provider Qwen mặc định không đổi.
+Backend kiểm thêm tối đa 3 ngày tiếp theo trên cùng tuyến, giữ độ dài chuyến, để gợi ý xe đủ chỗ kèm ngày và tiền thuê thật; giá phương án này có thể vượt ngân sách và được nêu rõ để khách cân nhắc. Với tuyến đóng, kiểm tuyến nhận/trả cùng chi nhánh nhận trong cùng ngày. Không có phương án thì nói rõ phạm vi đã kiểm, không bịa lịch trống. Các câu này do backend soạn kể cả khi model gắn nhãn sai cho yêu cầu tìm xe; không giữ chỗ, không tạo đơn. Giới hạn 6 lượt/ngày, hotline demo và quy tắc ngày không đổi; provider mặc định nay là Gemini (G1, 03/12/2026).
 
 ## Kiểm soát ở backend
 

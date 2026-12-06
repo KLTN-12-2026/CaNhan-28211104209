@@ -16,6 +16,10 @@ Khi preview là VALIDATED, phản hồi có thêm `explanation` `{source, summar
 
 Bộ8 địa điểm chuẩn bị tại `scripts/ai/locations-pilot.json`:4 ứng viên có facts,4 UNKNOWN. Thời lượng là ước lượng của quản trị, nguồn mô tả căn cứ chứ không quy định thời gian tham quan. Importer mặc định dry-run; apply chỉ sau khi danh sách được duyệt, không overwrite facts khác và có thể tạo một phần nếu API lỗi. Chạy lại sẽ giữ bản ghi đã khớp. Không dùng catalog này để tự sửa/xóa dữ liệu hiện có.
 
+## Kiểm chứng
+
+Offline từ `backend/` (JDK 21): `./mvnw -o -B -ntp -Dtest=ItinerarySearchTest,ItineraryCandidateSelectorTest,ItineraryOracleTest,ItineraryPreviewServiceTest,GeminiItineraryExplainerTest test`. `GeminiItineraryExplainerTest` dùng HTTP loopback giả: câu đúng, bịa số/giờ, chèn lệnh, sai cấu trúc, 429/500/timeout, hết lượt và cache. Kiểm Gemini thật một lượt: `-Dtest=GeminiItineraryExplainerLiveIT` với `GEMINI_API_KEY` trong môi trường tiến trình. Proof trình duyệt (MySQL fixture + OSRM): profile `routing` của `scripts/coordination/c14-core/run-suite.py`; thêm `--gemini-key-env-file backend/.env.local` để khối Giải thích dùng Gemini thật (runner chỉ nạp dòng `GEMINI_API_KEY`), bỏ đi thì kiểm lời giải thích mẫu. Xem [browser-proofs.md](../testing/browser-proofs.md).
+
 ## Gợi ý lộ trình theo chuyến thuê
 
 Ngoài hành trình một ngày, khách có thể xem tuyến giữa chi nhánh nhận và trả cùng các điểm ghé dọc tuyến; chức năng này không gọi mô hình ngôn ngữ và không lưu itinerary. Xem [gợi ý lộ trình theo chuyến thuê](trip-route.md).

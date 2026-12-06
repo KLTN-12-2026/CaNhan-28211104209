@@ -6,16 +6,19 @@ One command for daily self-testing on this machine:
 What it does:
 - reads backend/.env.local (only keys used by application.yml); shell variables win over
   the file, the file wins over this script's feature defaults;
-- turns on DEPOSIT_ENABLED / DEPOSIT_METHOD=DEMO_QR_MANUAL / QWEN_PARSER_ENABLED /
+- turns on DEPOSIT_ENABLED / DEPOSIT_METHOD=DEMO_QR_MANUAL /
   AI_RECOMMENDATION_ENABLED, RENTAL_BALANCE_ENABLED / RETURN_POLICY_ENABLED and MAIL_MODE=dev-log
   unless the shell or the file says otherwise (new bookings only; old bookings keep their stored policy);
 - requires EMAIL_OTP_SECRET (at least 32 bytes) since email verification (EV1);
 - with --routing, turns on AI_ROUTING_ENABLED and requires OSRM already answering on
   127.0.0.1:5000 (it never starts the OSRM container);
-- reuses Ollama if 127.0.0.1:11434 already answers, otherwise starts `ollama serve`;
+- defaults chat and criteria providers to Gemini; warns without exposing secrets when
+  GEMINI_API_KEY is missing or blank (assistant 503 / form fallback);
+- defaults QWEN_PARSER_ENABLED to true only when either effective provider is Qwen;
+  checks/reuses/starts Ollama only for enabled Qwen and without --no-ollama;
 - rebuilds the backend JAR only when it is missing or older than backend sources;
 - starts the JAR (JDK 21) and Vite in API mode, waits for health, and on Ctrl+C stops only
-  the processes it started.
+  the processes it started; reports chat/criteria providers and readiness from health.
 It never starts, stops or resets Docker/MySQL, never changes application.yml and never
 prints secret values. Logs go to .runtime/local-full/<timestamp>/.
 """
@@ -99,10 +102,40 @@ def build_env(shell_env, file_values, feature_defaults=FEATURE_DEFAULTS):
             sources[key] = 'shell'
         elif key in file_values:
             sources[key] = 'env file'
+        elif key == 'QWEN_PARSER_ENABLED' and 'qwen' not in effective_providers(env):
+            continue
         else:
             env[key] = value
             sources[key] = 'script default'
     return env, sources
+
+
+def effective_providers(env):
+    """Chat and criteria providers after merging; unset providers default to Gemini."""
+    return tuple(env.get(key, 'gemini').strip().lower()
+                 for key in ('AI_CHAT_PROVIDER', 'AI_CRITERIA_PROVIDER'))
+
+
+def needs_ollama(env, no_ollama=False):
+    return ('qwen' in effective_providers(env)
+            and env.get('QWEN_PARSER_ENABLED', '').lower() == 'true'
+            and not no_ollama)
+
+
+def warn_missing_gemini_key(env):
+    if 'gemini' in effective_providers(env) and not env.get('GEMINI_API_KEY', '').strip():
+        print('WARNING: GEMINI_API_KEY is missing or blank; the assistant will answer '
+              '503 / form fallback.')
+
+
+def ai_summary(health):
+    ai = health.get('ai') or {}
+    parts = []
+    for name in ('chat', 'criteria'):
+        details = ai.get(name) or {}
+        parts.append(f'AI {name}: provider={details.get("provider", "?")}, '
+                     f'readiness={details.get("readiness", "?")}')
+    return '; '.join(parts)
 
 
 def configure_mail(mode, env, file_values):
@@ -328,9 +361,11 @@ def main(argv=None):
 
     print('Feature flags for this run:')
     for key in FEATURE_DEFAULTS:
-        print(f'  {key}={env[key]}  ({sources[key]})')
+        if key in sources:
+            print(f'  {key}={env[key]}  ({sources[key]})')
     print(f"  AI_ROUTING_ENABLED={env.get('AI_ROUTING_ENABLED', 'false')}  ({'--routing' if args.routing else 'default'})")
     print(f"  DEPOSIT_QR_IMAGE={'set' if env.get('DEPOSIT_QR_IMAGE') else 'not set'}  ({qr_source})")
+    warn_missing_gemini_key(env)
 
     if args.rebuild or (not args.skip_build and jar_is_stale()):
         build_backend(env)
@@ -342,16 +377,18 @@ def main(argv=None):
     launcher = Launcher(logs)
     interrupted = False
     try:
-        if not args.no_ollama and env.get('QWEN_PARSER_ENABLED', '').lower() == 'true':
+        if needs_ollama(env, args.no_ollama):
             ensure_ollama(launcher, env.get('QWEN_MODEL') or 'qwen3:4b', args.timeout)
+        else:
+            chat, criteria = effective_providers(env)
+            print(f'Ollama is not needed (chat={chat}, criteria={criteria}).')
         backend = launcher.spawn('backend', [str(java), '-jar', str(JAR), '--server.address=127.0.0.1'],
                                  BACKEND, dict(env, JAVA_HOME=str(JAVA_HOME)))
         print(f'Starting backend (PID {backend.pid}) on 127.0.0.1:{args.backend_port} ...')
         health_url = f'http://127.0.0.1:{args.backend_port}/api/v1/health'
         wait_for(health_url, lambda body: body.get('status') == 'UP', args.timeout, 'Backend',
                  lambda: backend.poll() is None)
-        qwen = get_json(health_url).get('ai', {}).get('qwen', {})
-        print(f'Backend UP; AI chat configured: {qwen.get("configuredEnabled")}.')
+        print(f'Backend UP; {ai_summary(get_json(health_url))}.')
 
         vite_env = frontend_env(env, args.backend_port, file_values)
         frontend = launcher.spawn('frontend', [npm, 'run', 'dev', '--', '--host', '127.0.0.1',

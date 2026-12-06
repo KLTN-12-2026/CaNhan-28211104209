@@ -18,7 +18,7 @@ Admin quản lý thông tin tham quan ở trang Địa điểm. USER đọc thô
 
 Thông tin cũ `metadata:null` nghĩa là chưa xác minh, không mặc định mở24giờ. Khi update, metadata bị bỏ qua/null giữ thông tin đã có để tương thích client cũ; muốn xóa facts, gửi lịch UNKNOWN, exceptions rỗng và duration/evidence null. Metadata tham gia revision; cập nhật từ expectedRevision cũ trả409.
 
-Nguồn và ngày kiểm chứng được hiển thị cho khách. Chúng không bảo đảm facts còn đúng ở ngày đi; không có chính sách tự coi dữ liệu mới/cũ là đủ điều kiện lập lịch. Cần kiểm tra nguồn trước chuyến đi; AI4 còn phải kiểm thời gian cụ thể và khả thi trước khi lưu itinerary. Không có thu thập xu hướng tuần hoặc tự cập nhật giờ mở cửa từ Qwen.
+Nguồn và ngày kiểm chứng được hiển thị cho khách. Chúng không bảo đảm facts còn đúng ở ngày đi; không có chính sách tự coi dữ liệu mới/cũ là đủ điều kiện lập lịch. Cần kiểm tra nguồn trước chuyến đi; AI4 còn phải kiểm thời gian cụ thể và khả thi trước khi lưu itinerary. Không có thu thập xu hướng tuần hoặc tự cập nhật giờ mở cửa từ mô hình ngôn ngữ (Gemini hay Qwen).
 
 ## Persistence
 

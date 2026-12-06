@@ -21,6 +21,21 @@ if [[ -n "$ENV_FILE" && "$ENV_FILE" != /* && ! "$ENV_FILE" =~ ^[A-Za-z]:[/\\] ]]
   ENV_FILE="$ROOT_DIR/$ENV_FILE"
 fi
 
+# Connection/auth settings plus the feature flags application.yml reads (deposit, rent, return, AI); any other key is ignored.
+APP_KEYS=(DB_URL DB_USER DB_PASSWORD JWT_SECRET MAIL_MODE EMAIL_OTP_SECRET PORT FRONTEND_ORIGIN TOKEN_MINUTES SEED_ENABLED SEED_PASSWORD
+  DEPOSIT_ENABLED DEPOSIT_METHOD VNPAY_TMN_CODE VNPAY_HASH_SECRET VNPAY_RETURN_URL
+  RENTAL_BALANCE_ENABLED RENTAL_BALANCE_DEMO RETURN_POLICY_ENABLED RETURN_SETTLEMENT_DEMO CONTRACT_ACCEPTANCE_ENABLED
+  LICENSE_PHOTO_DIRECTORY AI_RECOMMENDATION_ENABLED AI_ROUTING_ENABLED AI_DAILY_LIMIT AI_HOTLINE AI_HOTLINE_SAMPLE
+  QWEN_PARSER_ENABLED QWEN_MODEL QWEN_KEEP_ALIVE QWEN_NUM_GPU AI_CHAT_PROVIDER AI_CRITERIA_PROVIDER
+  GEMINI_API_KEY GEMINI_CHAT_MODEL GEMINI_ITINERARY_MODEL AI_ITINERARY_EXPLANATION GEMINI_DAILY_LIMIT GEMINI_PER_MINUTE_LIMIT)
+is_app_key() {
+  local known
+  for known in "${APP_KEYS[@]}"; do
+    [[ "$known" == "$1" ]] && return 0
+  done
+  return 1
+}
+
 if [[ -n "$ENV_FILE" && -f "$ENV_FILE" ]]; then
   first_line=true
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -33,23 +48,15 @@ if [[ -n "$ENV_FILE" && -f "$ENV_FILE" ]]; then
     if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]]; then
       key=${BASH_REMATCH[2]}
       value=${BASH_REMATCH[3]}
-      case "$key" in
-        # Connection/auth settings plus the feature flags application.yml reads (deposit, rent, return, AI); any other key is ignored.
-        DB_URL|DB_USER|DB_PASSWORD|JWT_SECRET|MAIL_MODE|EMAIL_OTP_SECRET|PORT|FRONTEND_ORIGIN|TOKEN_MINUTES|SEED_ENABLED|SEED_PASSWORD|\
-        DEPOSIT_ENABLED|DEPOSIT_METHOD|VNPAY_TMN_CODE|VNPAY_HASH_SECRET|VNPAY_RETURN_URL|\
-        RENTAL_BALANCE_ENABLED|RENTAL_BALANCE_DEMO|RETURN_POLICY_ENABLED|RETURN_SETTLEMENT_DEMO|CONTRACT_ACCEPTANCE_ENABLED|\
-        LICENSE_PHOTO_DIRECTORY|AI_RECOMMENDATION_ENABLED|AI_ROUTING_ENABLED|AI_DAILY_LIMIT|AI_HOTLINE|AI_HOTLINE_SAMPLE|\
-        QWEN_PARSER_ENABLED|QWEN_MODEL|QWEN_KEEP_ALIVE|QWEN_NUM_GPU|AI_CHAT_PROVIDER|AI_CRITERIA_PROVIDER|\
-        GEMINI_API_KEY|GEMINI_CHAT_MODEL|GEMINI_ITINERARY_MODEL|AI_ITINERARY_EXPLANATION|GEMINI_DAILY_LIMIT|GEMINI_PER_MINUTE_LIMIT)
-          if [[ ${#value} -ge 2 && ( ( ${value:0:1} == '"' && ${value: -1} == '"' ) || ( ${value:0:1} == "'" && ${value: -1} == "'" ) ) ]]; then
-            value=${value:1:${#value}-2}
-          fi
-          # The current shell wins; the file supplies only unset values.
-          if [[ ! -v $key ]]; then
-            export "$key=$value"
-          fi
-          ;;
-      esac
+      if is_app_key "$key"; then
+        if [[ ${#value} -ge 2 && ( ( ${value:0:1} == '"' && ${value: -1} == '"' ) || ( ${value:0:1} == "'" && ${value: -1} == "'" ) ) ]]; then
+          value=${value:1:${#value}-2}
+        fi
+        # The current shell wins; the file supplies only unset values.
+        if [[ ! -v $key ]]; then
+          export "$key=$value"
+        fi
+      fi
     fi
   done < "$ENV_FILE"
 elif [[ -n "$ENV_FILE" && "$ENV_FILE" != "$BACKEND_DIR/.env.local" ]]; then
@@ -93,7 +100,11 @@ fi
 
 cd "$BACKEND_DIR"
 printf 'Building backend with ./mvnw package ...\n'
-./mvnw package
+# The build runs the test suite, which must see only its own test configuration: runtime settings
+# (provider switches, the Gemini key, database) are removed for the build and kept for the JAR below.
+build_env=(env)
+for known in "${APP_KEYS[@]}"; do build_env+=(-u "$known"); done
+"${build_env[@]}" ./mvnw package
 JAR="$BACKEND_DIR/target/kdrive-0.1.0-SNAPSHOT.jar"
 if [[ ! -f "$JAR" ]]; then
   printf 'Expected packaged application JAR was not created: %s\n' "$JAR" >&2

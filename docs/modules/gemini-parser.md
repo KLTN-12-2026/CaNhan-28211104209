@@ -35,4 +35,8 @@ Gemini nhận schema qua `generationConfig.responseJsonSchema`. Google từ ch�
 - Lỗi provider, hết thời gian hoặc thiếu khóa không trừ lượt hỏi trong ngày của khách (6 lượt), giống Qwen.
 - Chẩn đoán ghi `Provider.GEMINI` cùng nguyên nhân (`SUCCESS`, `DISABLED`, `QUOTA`, `DAILY_LIMIT`, `SCHEMA_INVALID`...).
 
+## Kiểm chứng
+
+Từ `backend/` với JDK 21: `./mvnw -o -B -ntp -Dtest=GeminiCriteriaParserTest,GeminiCriteriaMissingKeyHttpTest,CriteriaProviderSelectionTest,CriteriaExtractionServiceTest,QwenCriteriaParserTest test`. Các test Gemini dùng HTTP loopback giả và H2 riêng, không gọi Google. Kiểm thật một lượt (tốn hạn mức): đặt `GEMINI_API_KEY` trong môi trường tiến trình (không in ra) rồi chạy `-Dtest=GeminiCriteriaLiveIT`; test này không thuộc `verify`.
+
 Tham khảo [Gemini API keys](https://ai.google.dev/gemini-api/docs/api-key), [GenerateContent REST](https://ai.google.dev/api/generate-content), [structured outputs](https://ai.google.dev/gemini-api/docs/structured-output).

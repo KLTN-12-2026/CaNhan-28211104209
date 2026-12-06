@@ -1,5 +1,6 @@
 """Checks for the local full-feature launcher; nothing here starts the real backend or Docker."""
 import importlib.util
+import io
 import os
 import socket
 import tempfile
@@ -69,9 +70,12 @@ class EnvLoading(unittest.TestCase):
         self.assertNotIn('VITE_DATA_MODE', env)
 
     def test_defaults_turn_on_qr_demo_and_ai(self):
-        env, _ = launcher.build_env({}, {})
+        env, sources = launcher.build_env({}, {})
         self.assertEqual(env['DEPOSIT_METHOD'], 'DEMO_QR_MANUAL')
-        self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
+        self.assertNotIn('QWEN_PARSER_ENABLED', env)
+        self.assertNotIn('QWEN_PARSER_ENABLED', sources)
+        self.assertEqual(launcher.effective_providers(env), ('gemini', 'gemini'))
+        self.assertFalse(launcher.needs_ollama(env))
         self.assertEqual(env['MAIL_MODE'], 'dev-log')
         self.assertEqual(env['RENTAL_BALANCE_ENABLED'], 'true')
         self.assertEqual(env['RETURN_POLICY_ENABLED'], 'true')
@@ -85,6 +89,76 @@ class EnvLoading(unittest.TestCase):
     def test_mail_mode_from_file_wins(self):
         env, sources = launcher.build_env({}, {'MAIL_MODE': 'smtp'})
         self.assertEqual((env['MAIL_MODE'], sources['MAIL_MODE']), ('smtp', 'env file'))
+
+
+class ProviderSelection(unittest.TestCase):
+    def test_either_qwen_provider_enables_ollama(self):
+        for key, expected in (('AI_CHAT_PROVIDER', ('qwen', 'gemini')),
+                              ('AI_CRITERIA_PROVIDER', ('gemini', 'qwen'))):
+            with self.subTest(key=key):
+                env, sources = launcher.build_env({}, {key: 'qwen'})
+                self.assertEqual(launcher.effective_providers(env), expected)
+                self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
+                self.assertEqual(sources['QWEN_PARSER_ENABLED'], 'script default')
+                self.assertTrue(launcher.needs_ollama(env))
+                self.assertFalse(launcher.needs_ollama(env, no_ollama=True))
+
+    def test_shell_disable_wins_for_qwen(self):
+        env, sources = launcher.build_env({'QWEN_PARSER_ENABLED': 'false'},
+                                         {'AI_CHAT_PROVIDER': 'qwen', 'QWEN_PARSER_ENABLED': 'true'})
+        self.assertEqual(env['QWEN_PARSER_ENABLED'], 'false')
+        self.assertEqual(sources['QWEN_PARSER_ENABLED'], 'shell')
+        self.assertFalse(launcher.needs_ollama(env))
+
+    def test_provider_shell_override_is_used_before_defaults(self):
+        env, _ = launcher.build_env({'AI_CHAT_PROVIDER': 'gemini'}, {'AI_CHAT_PROVIDER': 'qwen'})
+        self.assertEqual(launcher.effective_providers(env), ('gemini', 'gemini'))
+        self.assertNotIn('QWEN_PARSER_ENABLED', env)
+        self.assertFalse(launcher.needs_ollama(env))
+
+    def test_explicit_qwen_flag_passes_through_without_qwen_provider(self):
+        for shell, values, source in (({'QWEN_PARSER_ENABLED': 'true'}, {}, 'shell'),
+                                       ({}, {'QWEN_PARSER_ENABLED': 'true'}, 'env file')):
+            with self.subTest(source=source):
+                env, sources = launcher.build_env(shell, values)
+                self.assertEqual(env['QWEN_PARSER_ENABLED'], 'true')
+                self.assertEqual(sources['QWEN_PARSER_ENABLED'], source)
+                self.assertFalse(launcher.needs_ollama(env))
+
+    def test_gemini_missing_or_blank_key_warns_without_secret(self):
+        fake_key = 'fake-secret-kept-elsewhere'
+        for key_values in ({}, {'GEMINI_API_KEY': ''}, {'GEMINI_API_KEY': '  '}):
+            with self.subTest(key_values=key_values), patch('sys.stdout', new_callable=io.StringIO) as output:
+                env, _ = launcher.build_env({'UNRELATED_SECRET': fake_key}, key_values)
+                launcher.warn_missing_gemini_key(env)
+                self.assertIn('WARNING', output.getvalue())
+                self.assertIn('503 / form fallback', output.getvalue())
+                self.assertNotIn(fake_key, output.getvalue())
+
+    def test_merged_key_precedence_and_warning(self):
+        fake_key = 'fake-gemini-secret'
+        for shell, values, warning in (({}, {'GEMINI_API_KEY': fake_key}, False),
+                                       ({'GEMINI_API_KEY': fake_key}, {'GEMINI_API_KEY': ''}, False),
+                                       ({'GEMINI_API_KEY': ' '}, {'GEMINI_API_KEY': fake_key}, True)):
+            with self.subTest(warning=warning), patch('sys.stdout', new_callable=io.StringIO) as output:
+                env, _ = launcher.build_env(shell, values)
+                launcher.warn_missing_gemini_key(env)
+                self.assertEqual('WARNING' in output.getvalue(), warning)
+                self.assertNotIn(fake_key, output.getvalue())
+
+    def test_only_qwen_does_not_warn_about_gemini_key(self):
+        with patch('sys.stdout', new_callable=io.StringIO) as output:
+            launcher.warn_missing_gemini_key({'AI_CHAT_PROVIDER': 'qwen', 'AI_CRITERIA_PROVIDER': 'qwen'})
+            self.assertEqual(output.getvalue(), '')
+
+    def test_health_summary_missing_keys(self):
+        expected = 'AI chat: provider=?, readiness=?; AI criteria: provider=?, readiness=?'
+        for health in ({}, {'ai': {}}, {'ai': {'chat': {}, 'criteria': {}}}, {'ai': None}):
+            with self.subTest(health=health):
+                self.assertEqual(launcher.ai_summary(health), expected)
+        self.assertEqual(launcher.ai_summary({'ai': {'chat': {'provider': 'gemini', 'readiness': 'READY'},
+                                                   'criteria': {'provider': 'qwen'}}}),
+                         'AI chat: provider=gemini, readiness=READY; AI criteria: provider=qwen, readiness=?')
 
 
 class Guards(unittest.TestCase):
