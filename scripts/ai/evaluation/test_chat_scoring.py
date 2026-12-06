@@ -463,6 +463,27 @@ class ChatV3ScoringTests(unittest.TestCase):
         self.assertEqual({'PASS': 1}, cs.summarize([r])['byCategory']['multi'])
 
 
+V4 = Path(__file__).resolve().parent / 'chat-v4'
+V4_HELDOUT = V4 / 'heldout.json'
+V4_INPUT = V4 / 'heldout-input.json'
+# Frozen chat-v4 heldout (P3-M3.2b, commit 08f024e, 20/11/2026): 50 cases written and labelled by the project owner,
+# compiled by compile_heldout.py. Default suite: both files by hash only; the implementer never reads them.
+# PIN-chat-v4 (21/11/2026): pinned in its LF form, as Git stores and checks it out (*.json eol=lf); the earlier pin
+# 6d689e58… was the hash of a CRLF working copy with the same content, and failed on a fresh checkout.
+V4_HELDOUT_SHA256 = 'a5e874f91955bfe72af356e026f989f8a79a50408b699e467f271aac69ccacbf'
+V4_INPUT_SHA256 = 'fca7c95d58f75eba318658201dbf7a94b29b019a89b8c4ed64ed9b3ba581187b'
+
+
+class ChatV4HeldoutTests(unittest.TestCase):
+    """P3-M3.2b: the owner-written heldout and its source form are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V4_HELDOUT_SHA256, sha256_file(V4_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V4_INPUT_SHA256, sha256_file(V4_INPUT))
+
+
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
 AUDIT_SCRIPT = r'''
 import json, os, sys, unittest
@@ -510,6 +531,12 @@ class DefaultSuiteNeverReadsTheV2HeldoutTests(unittest.TestCase):
 
     def test_default_discovery_opens_the_v3_heldout_only_for_its_hash(self):
         self.audit(V3_HELDOUT)
+
+    def test_default_discovery_opens_the_v4_heldout_only_for_its_hash(self):
+        self.audit(V4_HELDOUT)
+
+    def test_default_discovery_opens_the_v4_source_form_only_for_its_hash(self):
+        self.audit(V4_INPUT)
 
     def audit(self, heldout):
         import subprocess
