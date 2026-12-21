@@ -63,4 +63,28 @@ class DepositPolicyTest {
         for (String kind : new String[]{"LATE_CUSTOMER", "NO_SHOW", "BUSINESS", "EARLY_USER", null})
             assertFalse(DepositPolicy.adminDecides("demo-qr-manual-30-v2", kind), String.valueOf(kind));
     }
+
+    @org.junit.jupiter.api.Test
+    void p5TwoLapsesPauseRequestsUntilTheSecondMostRecentLeavesTheWindow() {
+        var t = java.time.Instant.parse("2026-12-12T03:00:00Z");
+        org.junit.jupiter.api.Assertions.assertNull(DepositPolicy.requestsPausedUntil(java.util.List.of()));
+        org.junit.jupiter.api.Assertions.assertNull(DepositPolicy.requestsPausedUntil(java.util.List.of(t)));
+        org.junit.jupiter.api.Assertions.assertEquals(t.plus(java.time.Duration.ofHours(24)),
+            DepositPolicy.requestsPausedUntil(java.util.List.of(t, t.plusSeconds(3600))));
+        org.junit.jupiter.api.Assertions.assertEquals(t.plusSeconds(3600).plus(java.time.Duration.ofHours(24)),
+            DepositPolicy.requestsPausedUntil(java.util.List.of(t, t.plusSeconds(3600), t.plusSeconds(7200))));
+        org.junit.jupiter.api.Assertions.assertEquals(2, DepositPolicy.LAPSE_LIMIT);
+        org.junit.jupiter.api.Assertions.assertEquals(java.time.Duration.ofHours(24), DepositPolicy.LAPSE_WINDOW);
+    }
+
+    // NEWFEATURES P5: the reopening time shown is never before the pause ends.
+    @Test
+    void theShownReopeningTimeIsRoundedUpToTheMinute() {
+        assertEquals(java.time.Instant.parse("2026-12-12T03:21:00Z"),
+            DepositPolicy.nextMinute(java.time.Instant.parse("2026-12-12T03:20:59Z")));
+        assertEquals(java.time.Instant.parse("2026-12-12T03:21:00Z"),
+            DepositPolicy.nextMinute(java.time.Instant.parse("2026-12-12T03:20:00.001Z")));
+        assertEquals(java.time.Instant.parse("2026-12-12T03:20:00Z"),
+            DepositPolicy.nextMinute(java.time.Instant.parse("2026-12-12T03:20:00Z")));
+    }
 }

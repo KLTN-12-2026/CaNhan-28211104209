@@ -80,10 +80,14 @@ class EndpointAuthorizationMatrixTest {
         r("API-026", "GET", "/admin/reports/operations", "/admin/reports/operations?from={from}&to={to}", "report", "401 401 403 403 403 403 403 403 200"),
         r("API-027", "GET", "/admin/reviews", "/admin/reviews", "reviews", "401 401 403 403 403 403 403 403 200"),
         r("API-029", "GET", "/admin/staff-branches", "/admin/staff-branches", "assignments", "401 401 403 403 403 403 403 403 200"),
+        r("NV1-HISTORY", "GET", "/admin/vehicles/{id}/spec-corrections", "/admin/vehicles/v1/spec-corrections", "vehicle spec history", "401 401 403 403 403 403 403 403 200"),
+        r("NV6-HISTORY", "GET", "/admin/vehicles/{id}/transfers", "/admin/vehicles/v1/transfers", "vehicle transfer history", "401 401 403 403 403 403 403 403 200"),
+        r("NV7-OVERVIEW", "GET", "/admin/vehicles/documents", "/admin/vehicles/documents", "inspection/insurance expiry overview", "401 401 403 403 403 403 403 403 200"),
         r("API-034", "GET", "/admin/vehicles/{id}/amenities", "/admin/vehicles/v1/amenities", "amenities", "401 401 403 403 403 403 403 403 200"),
         r("API-036", "GET", "/admin/vehicles/{vehicleId}/images", "/admin/vehicles/v1/images", "images", "401 401 403 403 403 403 403 403 200"),
         r("API-040", "GET", "/admin/{kind:vehicle-brands|vehicle-categories|amenities}", "/admin/vehicle-brands", "brands", "401 401 403 403 403 403 403 403 200"),
         r("API-047", "GET", "/ai/locations", "/ai/locations", "locations", "401 401 200 200 200 403 403 403 403"),
+        r("API-112", "GET", "/ai/locations/near-branch/{branchId}", "/ai/locations/near-branch/matrix-area", "branch area", "401 401 200 200 200 403 403 403 403"),
         r("API-048", "GET", "/ai/quota", "/ai/quota", "quota", "401 401 200 200 200 403 403 403 403"),
         r("API-051", "POST", "/auth/email/resend", "/auth/email/resend", "fresh account; OTP older than 60 seconds", "401 401 204 409 409 403 403 403 403"),
         r("API-052", "POST", "/auth/email/verify", "/auth/email/verify", "fresh account; valid captured OTP", "401 401 200 200 200 403 403 403 403"),
@@ -191,8 +195,12 @@ class EndpointAuthorizationMatrixTest {
         r("API-025", "POST", "/admin/refunds/{id}/reconcile", "/admin/refunds/{t}/reconcile", "PROCESSING refund; VNPAY sandbox not configured", ADMIN_ONLY + "409"),
         r("API-028", "PATCH", "/admin/reviews/{id}", "/admin/reviews/{t}", "fresh visible review; hide", ADMIN_ONLY + "200"),
         r("API-030", "POST", "/admin/staff-branches", "/admin/staff-branches", "fresh unassigned staff; dn", ADMIN_ONLY + "200"),
+        r("NV8-UNASSIGN", "DELETE", "/admin/staff-branches", "/admin/staff-branches?userId={t}&branchId=dn", "fresh staff assigned to dn", ADMIN_ONLY + "200"),
         r("API-031", "POST", "/admin/vehicles", "/admin/vehicles", "new vehicle at dn", ADMIN_ONLY + "200"),
         r("API-032", "DELETE", "/admin/vehicles/{id}", "/admin/vehicles/{t}?version=0", "unused fresh vehicle", ADMIN_ONLY + "204"),
+        r("NV1-CORRECT", "POST", "/admin/vehicles/{id}/spec-correction", "/admin/vehicles/{t}/spec-correction", "fresh vehicle; correct seats with reason", ADMIN_ONLY + "200"),
+        r("NV7-DOCUMENTS", "PUT", "/admin/vehicles/{id}/documents", "/admin/vehicles/{t}/documents", "fresh vehicle; enter both expiry dates", ADMIN_ONLY + "200"),
+        r("NV6-TRANSFER", "POST", "/admin/vehicles/{id}/transfer", "/admin/vehicles/{t}/transfer", "fresh idle vehicle at dn; move to hn with reason", ADMIN_ONLY + "200"),
         r("API-033", "PUT", "/admin/vehicles/{id}", "/admin/vehicles/{t}", "fresh vehicle; rename and reprice", ADMIN_ONLY + "200"),
         r("API-035", "PUT", "/admin/vehicles/{id}/amenities", "/admin/vehicles/{t}/amenities", "fresh vehicle and amenity; current revision", ADMIN_ONLY + "200"),
         r("API-037", "POST", "/admin/vehicles/{vehicleId}/images", "/admin/vehicles/{t}/images", "fresh vehicle; https image", ADMIN_ONLY + "201"),
@@ -216,12 +224,31 @@ class EndpointAuthorizationMatrixTest {
         r("API-110", "POST", "/incidents/{id}/claim-payment", "/incidents/{id}/claim-payment", "CLAIMED compensation; full customer payment", "401 401 403 403 403 200 200 404 200"),
         r("API-111", "POST", "/incidents/{id}/resend-claim", "/incidents/{id}/resend-claim", "claim with no successful email", "401 401 403 403 403 200 200 404 200")
     );
-    // B1 + B2 + B3 + B4 + B5 together declare every runtime mapping.
-    static final List<Row> ALL = Stream.of(B1, B2, B3, B4, B5).flatMap(List::stream).toList();
+    // NV3 (21/12/2026): condition photos. Each case builds its own car/booking (own parameterized test below).
+    static final List<Row> B6 = List.of(
+        r("NV3-01", "POST", "/vehicles/{id}/condition", "/vehicles/{id}/condition", "fresh idle car at dn; six synthetic photos", "401 401 403 403 403 200 403 403 403"),
+        r("NV3-02", "GET", "/vehicles/{id}/condition", "/vehicles/{id}/condition", "fresh car with a published set", "401 401 200 200 200 200 200 200 200"),
+        r("NV3-03", "GET", "/vehicles/{id}/condition/{slot}", "/vehicles/{id}/condition/FRONT", "fresh car with a published set", "401 401 200 200 200 200 200 200 200"),
+        r("NV3-04", "POST", "/bookings/{id}/condition-photos", "/bookings/{id}/condition-photos", "CONFIRMED dn->hn, fresh car at dn; six photos", "401 401 403 403 403 200 403 403 403"),
+        r("NV3-05", "POST", "/bookings/{id}/condition-response", "/bookings/{id}/condition-response", "CONFIRMED dn->hn with set revision 1; agree", "401 401 200 200 404 403 403 403 403"),
+        r("NV3-06", "GET", "/bookings/{id}/condition", "/bookings/{id}/condition", "CONFIRMED dn->hn with set revision 1", "401 401 200 200 404 200 200 404 200"),
+        r("NV3-07", "GET", "/bookings/{id}/condition/{source}/{slot}", "/bookings/{id}/condition/pending/FRONT", "CONFIRMED dn->hn with set revision 1", "401 401 200 200 404 200 200 404 200"),
+        // NV5 (21/12/2026): Admin or Staff of the car's branch read the bookings maintenance would affect.
+        r("NV5-IMPACT", "GET", "/vehicles/{id}/maintenance-impact", "/vehicles/{id}/maintenance-impact", "fresh car at dn with a CONFIRMED dn->hn trip", "401 401 403 403 403 200 403 403 200")
+    );
+    // NV5c (21/12/2026): another car for a confirmed booking whose car is in maintenance; Staff of the pickup branch proposes, the customer answers.
+    static final List<Row> B7 = List.of(
+        r("NV5C-CANDIDATES", "GET", "/bookings/{id}/vehicle-swap/candidates", "/bookings/{id}/vehicle-swap/candidates", "CONFIRMED dn->hn, car in maintenance, spare car at dn", "401 401 403 403 403 200 403 404 403"),
+        r("NV5C-PROPOSE", "POST", "/bookings/{id}/vehicle-swap", "/bookings/{id}/vehicle-swap", "same; propose the spare car", "401 401 403 403 403 200 403 404 403"),
+        r("NV5C-ACCEPT", "POST", "/bookings/{id}/vehicle-swap/{proposalId}/accept", "/bookings/{id}/vehicle-swap/{p}/accept", "same with an open proposal and issued contract", "401 401 200 200 404 403 403 403 403"),
+        r("NV5C-DECLINE", "POST", "/bookings/{id}/vehicle-swap/{proposalId}/decline", "/bookings/{id}/vehicle-swap/{p}/decline", "same with an open proposal", "401 401 200 200 404 403 403 403 403")
+    );
+    // B1 + B2 + B3 + B4 + B5 + B6 + B7 together declare every runtime mapping.
+    static final List<Row> ALL = Stream.of(B1, B2, B3, B4, B5, B6, B7).flatMap(List::stream).toList();
     static final List<Row> WRITES = Stream.concat(B2.stream(), B3.stream()).toList();
 
     static Stream<Case> cases() {
-        return ALL.stream().filter(row -> !B4.contains(row) && !B5.contains(row)).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
+        return ALL.stream().filter(row -> !B4.contains(row) && !B5.contains(row) && !B6.contains(row) && !B7.contains(row)).flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who)));
     }
 
     @Autowired MockMvc mvc;
@@ -235,6 +262,7 @@ class EndpointAuthorizationMatrixTest {
     @Autowired CaptureSender sender;
     @Autowired ReturnPolicy returnPolicy;
     @Autowired com.carrental.modules.contract.service.ContractService contracts;
+    @Autowired com.carrental.modules.operation.service.VehicleSwapWorkflow swapWorkflow;
     @Autowired com.carrental.modules.invoice.service.InvoiceService invoices;
     @Autowired org.springframework.security.crypto.password.PasswordEncoder encoder;
     static final String PASSWORD = "MatrixFixtureOnly123!";
@@ -262,6 +290,7 @@ class EndpointAuthorizationMatrixTest {
             r.add("spring.datasource.password", () -> System.getenv("KDRIVE_TEST_DB_PASSWORD"));
         }
         r.add("app.license-photo-directory", () -> PHOTOS.toString());
+        r.add("app.condition-photo-directory", () -> PHOTOS.resolve("condition").toString());
     }
     final EnumMap<Who, Account> actors = new EnumMap<>(Who.class);
     final Map<String, String> fixture = new HashMap<>();
@@ -314,6 +343,8 @@ class EndpointAuthorizationMatrixTest {
         jdbc.update("insert into location_categories(id,name) values('matrix-category','Matrix category')");
         jdbc.update("insert into locations(id,category_id,name,latitude,longitude,status) values('matrix-location','matrix-category','Matrix location',16.05,108.2,'ACTIVE')");
         jdbc.update("insert into locations(id,category_id,name,latitude,longitude,status) values('matrix-location-2','matrix-category','Matrix location two',16.06,108.21,'ACTIVE')");
+        // C-ITIN-AREA: an ACTIVE branch with coordinates next to the matrix locations, for the near-branch list.
+        jdbc.update("insert into branches(id,name,address,status,version,latitude,longitude) values('matrix-area','Matrix area','x','ACTIVE',0,16.05,108.2)");
         itinerary();
     }
     Account account(Who who) throws Exception {
@@ -374,17 +405,19 @@ class EndpointAuthorizationMatrixTest {
             for (var method : info.getMethodsCondition().getMethods()) for (var path : info.getPatternValues()) {
                 String key = method + " " + path;
                 Set<String> consumes = info.getConsumesCondition().getConsumableMediaTypes().stream().map(Object::toString).collect(java.util.stream.Collectors.toSet());
-                assertEquals(key.equals("PUT /api/v1/me/license/photos") ? Set.of("multipart/form-data") : Set.of(), consumes, key);
+                assertEquals(Set.of("PUT /api/v1/me/license/photos", "POST /api/v1/vehicles/{id}/condition", "POST /api/v1/bookings/{id}/condition-photos").contains(key)
+                    ? Set.of("multipart/form-data") : Set.of(), consumes, key);
                 actual.add(key);
             }
         });
         List<String> declared = ALL.stream().map(Row::key).toList();
-        assertEquals(116, actual.size()); assertEquals(116, declared.size());
+        // C-ITIN-AREA (14/12/2026): +1 mapping, GET /ai/locations/near-branch/{branchId} (API-112).
+        assertEquals(136, actual.size()); assertEquals(136, declared.size());
         assertEquals(declared.size(), new HashSet<>(declared).size(), "A mapping must occur exactly once");
         assertEquals(new TreeSet<>(declared), new TreeSet<>(actual));
-        assertEquals(51, B1.size()); assertEquals(27, B2.size()); assertEquals(32, B3.size());
-        assertEquals(3, B4.size());
-        assertEquals(116, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
+        assertEquals(55, B1.size()); assertEquals(27, B2.size()); assertEquals(36, B3.size());
+        assertEquals(3, B4.size()); assertEquals(8, B6.size()); assertEquals(4, B7.size());
+        assertEquals(136, ALL.stream().map(Row::id).distinct().count(), "API ids are unique");
         for (Row row : ALL) assertEquals(9, row.statuses.split(" ").length, row.id);
         assertTrue(WRITES.stream().allMatch(row -> !row.method.equals("GET")), "B2/B3 hold writes only");
         assertTrue(B3.stream().allMatch(row -> row.pattern.startsWith("/admin/") && row.statuses.startsWith(ADMIN_ONLY)), "B3 is admin-only");
@@ -440,6 +473,124 @@ class EndpointAuthorizationMatrixTest {
             assertNotNull(jdbc.queryForObject("select email_sent_at from incident_cases where id=?",Object.class,id));
             assertEquals("UNPAID",jdbc.queryForObject("select fine_payment_status from incident_cases where id=?",String.class,id));
         }
+    }
+
+    @Autowired com.carrental.modules.operation.service.ConditionPhotoService conditionPhotos;
+    java.util.function.Function<String, org.springframework.web.multipart.MultipartFile> conditionFiles() {
+        var files = new HashMap<String, org.springframework.web.multipart.MultipartFile>();
+        for (String part : List.of("front", "back", "left", "right", "interior", "dashboard")) files.put(part, conditionPhoto(part));
+        return files::get;
+    }
+    org.springframework.mock.web.MockMultipartFile conditionPhoto(String part) {
+        try {
+            var image = new java.awt.image.BufferedImage(16, 12, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = image.createGraphics(); g.setColor(new java.awt.Color(part.hashCode() & 0xFFFFFF)); g.fillRect(0, 0, 16, 12); g.dispose();
+            var out = new java.io.ByteArrayOutputStream(); javax.imageio.ImageIO.write(image, "png", out);
+            return new org.springframework.mock.web.MockMultipartFile(part, part + ".png", "image/png", out.toByteArray());
+        } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+    }
+    static Stream<Case> conditionCases() { return B6.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who))); }
+    @ParameterizedTest(name = "{0}") @MethodSource("conditionCases")
+    void conditionPhotoAuthorizationMatrix(Case c) throws Exception {
+        int n = b2Serial.incrementAndGet();
+        String vehicleId = vehicle("dn", 600000 + n), target = vehicleId;
+        Account owner = account(c.who == Who.U0 ? Who.U0 : Who.U1);
+        Account caller = Set.of(Who.U0, Who.U1).contains(c.who) ? owner : actors.get(c.who);
+        var staff = new Actor(actors.get(Who.SP).id, "STAFF", "Matrix staff");
+        if (Set.of("NV3-02", "NV3-03").contains(c.row.id)) conditionPhotos.photographVehicle(staff, vehicleId, conditionFiles(), "Matrix set");
+        String impacted = null;
+        if (c.row.id.equals("NV5-IMPACT")) {
+            Booking b = booking(owner, "CONFIRMED", "dn", "hn");
+            jdbc.update("update bookings set vehicle_id=? where id=?", vehicleId, b.id);
+            impacted = b.id;
+        }
+        if (c.row.pattern.startsWith("/bookings/")) {
+            Booking b = booking(owner, "CONFIRMED", "dn", "hn");
+            jdbc.update("update bookings set vehicle_id=? where id=?", vehicleId, b.id);
+            target = b.id;
+            if (!c.row.id.equals("NV3-04")) conditionPhotos.photographBooking(staff, b.id, conditionFiles(), "Matrix set");
+        }
+        var request = c.row.method.equals("GET") ? get("/api/v1" + c.row.url.replace("{id}", target))
+            : c.row.id.equals("NV3-05") ? post("/api/v1" + c.row.url.replace("{id}", target)).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("revision", 1, "agreed", true)))
+            : conditionUpload("/api/v1" + c.row.url.replace("{id}", target));
+        authenticate(request, c.who, caller);
+        String vehicleBefore = jdbc.queryForObject("select coalesce(condition_photos,'') from vehicles where id=?", String.class, vehicleId);
+        String bookingBefore = jdbc.queryForObject("select coalesce(max(condition_set),'') from bookings where id=?", String.class, target);
+        var response = mvc.perform(request).andReturn().getResponse();
+        assertEquals(c.row.status(c.who), response.getStatus(), c + " -> " + response.getContentAsString());
+        String vehicleAfter = jdbc.queryForObject("select coalesce(condition_photos,'') from vehicles where id=?", String.class, vehicleId);
+        String bookingAfter = jdbc.queryForObject("select coalesce(max(condition_set),'') from bookings where id=?", String.class, target);
+        if (response.getStatus() >= 400) {
+            assertEquals(vehicleBefore, vehicleAfter, "a refused request leaves the car's photos"); assertEquals(bookingBefore, bookingAfter, "and the booking's set");
+            denied(c, response);
+            return;
+        }
+        switch (c.row.id) {
+            case "NV3-01" -> assertEquals(actors.get(Who.SP).fullName, json.readTree(vehicleAfter).path("actorName").asText());
+            case "NV3-02" -> assertEquals("Matrix set", json.readTree(response.getContentAsByteArray()).at("/current/note").asText());
+            case "NV5-IMPACT" -> { var body = json.readTree(response.getContentAsByteArray());
+                assertEquals(impacted, body.at("/bookings/0/bookingId").asText()); assertEquals(1, body.path("bookings").size());
+                assertEquals("ACTIVE", jdbc.queryForObject("select status from vehicles where id=?", String.class, vehicleId), "reading changes nothing"); }
+            case "NV3-03", "NV3-07" -> { assertEquals("image/jpeg", response.getContentType()); assertEquals("no-store, private", response.getHeader("Cache-Control"));
+                assertNotNull(javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(response.getContentAsByteArray()))); }
+            case "NV3-04" -> assertEquals(1, json.readTree(bookingAfter).path("revision").asInt());
+            case "NV3-05" -> assertTrue(json.readTree(bookingAfter).at("/response/agreed").asBoolean());
+            case "NV3-06" -> { var body = json.readTree(response.getContentAsByteArray()); assertEquals(1, body.at("/pending/revision").asInt());
+                assertEquals(Set.of(Who.U0, Who.U1).contains(c.who), body.at("/pending/takenBy").isNull(), "only staff/admin see who took the set"); }
+            default -> fail(c.row.id);
+        }
+    }
+    static Stream<Case> swapCases() { return B7.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row, who))); }
+    @ParameterizedTest(name = "{0}") @MethodSource("swapCases")
+    void vehicleSwapAuthorizationMatrix(Case c) throws Exception {
+        int n = b2Serial.incrementAndGet();
+        String original = vehicle("dn", 700000 + n), spare = vehicle("dn", 800000 + n);
+        Account owner = account(c.who == Who.U0 ? Who.U0 : Who.U1);
+        Account caller = Set.of(Who.U0, Who.U1).contains(c.who) ? owner : actors.get(c.who);
+        license(owner, false);
+        Booking b = booking(owner, "CONFIRMED", "dn", "hn");
+        b.vehicleId = original; b = bookings.saveAndFlush(b);
+        contracts.issue(b);
+        jdbc.update("update vehicles set status='MAINTENANCE' where id=?", original);
+        String proposal = null;
+        if (Set.of("NV5C-ACCEPT", "NV5C-DECLINE").contains(c.row.id)) {
+            var staff = new Actor(actors.get(Who.SP).id, "STAFF", "Matrix staff");
+            proposal = swapWorkflow.propose(staff, b.id, b.version, spare, "Matrix maintenance").vehicleSwap().get("id").toString();
+        }
+        long version = jdbc.queryForObject("select version from bookings where id=?", Long.class, b.id);
+        String url = "/api/v1" + c.row.url.replace("{id}", b.id).replace("{p}", String.valueOf(proposal));
+        var request = c.row.method.equals("GET") ? get(url) : post(url).contentType("application/json").content(json.writeValueAsString(
+            c.row.id.equals("NV5C-PROPOSE") ? Map.of("version", version, "replacementVehicleId", spare, "reason", "Matrix maintenance") : Map.of("version", version)));
+        authenticate(request, c.who, caller);
+        var before = jdbc.queryForMap("select vehicle_id,coalesce(vehicle_swap_proposal,'') proposal,version from bookings where id=?", b.id);
+        var response = mvc.perform(request).andReturn().getResponse();
+        assertEquals(c.row.status(c.who), response.getStatus(), c + " -> " + response.getContentAsString());
+        var after = jdbc.queryForMap("select vehicle_id,coalesce(vehicle_swap_proposal,'') proposal,version from bookings where id=?", b.id);
+        int revision = jdbc.queryForObject("select revision from contracts where booking_id=?", Integer.class, b.id);
+        if (response.getStatus() >= 400) {
+            assertEquals(before, after, "a refused request leaves the booking and its proposal"); assertEquals(1, revision, "and the contract");
+            denied(c, response);
+            return;
+        }
+        var body = json.readTree(response.getContentAsByteArray());
+        switch (c.row.id) {
+            case "NV5C-CANDIDATES" -> { assertEquals(before, after, "reading changes nothing");
+                var ids = new ArrayList<String>(); body.path("vehicles").forEach(v -> ids.add(v.path("vehicleId").asText()));
+                assertTrue(ids.contains(spare), ids.toString()); assertFalse(ids.contains(original)); }
+            case "NV5C-PROPOSE" -> { assertEquals(original, after.get("vehicle_id"));
+                assertEquals(spare, json.readTree((String) after.get("proposal")).path("replacementVehicleId").asText()); assertEquals(1, revision); }
+            case "NV5C-ACCEPT" -> { assertEquals(spare, after.get("vehicle_id")); assertEquals(2, revision);
+                assertEquals("ACCEPTED", json.readTree((String) after.get("proposal")).path("status").asText()); }
+            case "NV5C-DECLINE" -> { assertEquals(original, after.get("vehicle_id")); assertEquals(1, revision);
+                assertEquals("DECLINED", json.readTree((String) after.get("proposal")).path("status").asText()); }
+            default -> fail(c.row.id);
+        }
+    }
+    MockHttpServletRequestBuilder conditionUpload(String url) {
+        var request = multipart(url);
+        for (String part : List.of("front", "back", "left", "right", "interior", "dashboard")) request.file(conditionPhoto(part));
+        return request;
     }
 
     static Stream<Case> claimCases() { return B5.stream().flatMap(row -> Arrays.stream(Who.values()).map(who -> new Case(row,who))); }
@@ -513,12 +664,14 @@ class EndpointAuthorizationMatrixTest {
             case "API-004" -> { assertTrue(b.path("days").isArray()); assertTrue(b.path("since").isTextual()); }
             case "TS8-COORDS" -> { assertTrue(has(b, "branchId", "dn")); assertTrue(has(b, "branchId", "hn")); }
             case "API-010" -> assertTrue(has(b, "id", "matrix-category"));
-            case "API-013", "API-047" -> assertTrue(has(b, "id", "matrix-location"));
+            case "API-013", "API-047", "API-112" -> assertTrue(has(b, "id", "matrix-location"));
             case "API-015" -> { assertEquals("matrix-location", b.path("id").asText()); assertEquals("Matrix location", b.path("name").asText()); }
             case "API-017" -> { assertTrue(b.path("payments").isArray()); assertTrue(b.path("refunds").isArray()); }
             case "API-026" -> { assertEquals(fixture.get("from"), b.path("fromDate").asText()); assertEquals("Asia/Ho_Chi_Minh", b.path("timeZone").asText()); }
             case "API-027", "API-105" -> { assertTrue(b.isArray()); assertTrue(has(b, "content", "Matrix review")); }
             case "API-029" -> assertTrue(has(b, "userId", actors.get(Who.SP).id));
+            case "NV1-HISTORY", "NV6-HISTORY" -> { assertTrue(b.isArray()); assertTrue(b.isEmpty()); }
+            case "NV7-OVERVIEW" -> { assertTrue(b.isArray()); assertTrue(b.size() > 0); assertTrue(b.get(0).has("state")); }
             case "API-034" -> { assertTrue(b.path("amenities").isArray()); assertFalse(b.path("revision").asText().isBlank()); }
             case "API-036" -> { assertTrue(b.path("images").isArray()); assertFalse(b.path("revision").asText().isBlank()); }
             case "API-040" -> { assertTrue(b.isArray()); assertFalse(b.isEmpty()); assertTrue(b.get(0).hasNonNull("name")); }
@@ -596,7 +749,7 @@ class EndpointAuthorizationMatrixTest {
             case "API-093" -> Map.of("licenseNumber", "MATRIX-UPDATED", "scheme", "VN_2025", "licenseClass", "B", "expiresOn", LocalDate.now().plusYears(3).toString(), "automaticOnly", false, "version", 0);
             case "API-094" -> Map.of();
             case "API-096" -> Map.of("current", PASSWORD, "next", NEXT_PASSWORD);
-            case "API-097" -> Map.of("fullName", "Matrix updated profile", "phone", "0901234567", "version", a.version);
+            case "API-097" -> Map.of("fullName", "Matrix updated profile", "phone", "0901234567", "currentPassword", PASSWORD, "version", a.version);
             default -> throw new IllegalStateException("Missing mutation " + c);
         };
         MockHttpServletRequestBuilder request;
@@ -849,6 +1002,7 @@ class EndpointAuthorizationMatrixTest {
                 body.put("hidden", true); body.put("version", 0);
             }
             case "API-030" -> { target = account(Who.SP).id; body.put("userId", target); body.put("branchId", "dn"); }
+            case "NV8-UNASSIGN" -> { target = account(Who.SP).id; jdbc.update("insert into staff_branches(user_id,branch_id) values(?,'dn')", target); }
             case "API-031", "API-033" -> {
                 var v1 = jdbc.queryForMap("select brand_id,category_id,seats,transmission from vehicles where id='v1'");
                 if (id.equals("API-033")) { target = vehicle("dn", n); body.put("version", 0); }
@@ -857,7 +1011,16 @@ class EndpointAuthorizationMatrixTest {
                 body.put("seats", v1.get("seats")); body.put("transmission", v1.get("transmission")); body.put("dailyPrice", 700000);
                 body.put("status", "ACTIVE"); body.put("description", "Matrix synthetic vehicle");
             }
+            case "NV1-CORRECT" -> {
+                target = vehicle("dn", n);
+                var v = jdbc.queryForMap("select plate,brand_id,category_id,seats,transmission from vehicles where id=?", target);
+                body.put("plate", v.get("plate")); body.put("brandId", v.get("brand_id")); body.put("categoryId", v.get("category_id"));
+                body.put("seats", ((Number)v.get("seats")).intValue() == 7 ? 5 : 7); body.put("transmission", v.get("transmission"));
+                body.put("reason", "Registration checked"); body.put("expectedVersion", 0);
+            }
             case "API-032" -> target = vehicle("dn", n);
+            case "NV7-DOCUMENTS" -> { target = vehicle("dn", n); body.put("inspectionExpiresOn", "2030-06-30"); body.put("insuranceExpiresOn", "2030-07-31"); body.put("expectedVersion", 0); }
+            case "NV6-TRANSFER" -> { target = vehicle("dn", n); body.put("toBranchId", "hn"); body.put("reason", "Matrix rebalance"); body.put("expectedVersion", 0); }
             case "API-035" -> {
                 target = vehicle("dn", n); image = UUID.randomUUID().toString();
                 jdbc.update("insert into amenities(id,name) values(?,?)", image, "Matrix amenity " + n);
@@ -1001,13 +1164,32 @@ class EndpointAuthorizationMatrixTest {
             }
             case "API-028" -> { var row = jdbc.queryForMap("select hidden,moderated_by,version from reviews where id=?", target); assertEquals(Boolean.TRUE, row.get("hidden")); assertEquals(caller.id, row.get("moderated_by")); assertEquals(1L, ((Number) row.get("version")).longValue()); }
             case "API-030" -> assertEquals(1, count("select count(*) from staff_branches where user_id=? and branch_id='dn'", target));
+            case "NV8-UNASSIGN" -> { assertEquals(0, count("select count(*) from staff_branches where user_id=? and branch_id='dn'", target)); assertTrue(r.path("remainingStaff").isNumber()); }
             case "API-031", "API-033" -> {
                 String vid = id.equals("API-033") ? target : r.path("id").asText();
                 var row = jdbc.queryForMap("select name,plate,daily_price,current_branch_id,status from vehicles where id=?", vid);
                 assertEquals(body.get("name"), row.get("name")); assertEquals(body.get("plate"), row.get("plate")); assertEquals(700000L, ((Number) row.get("daily_price")).longValue());
                 assertEquals("dn", row.get("current_branch_id")); assertEquals("ACTIVE", row.get("status"));
             }
+            case "NV1-CORRECT" -> {
+                assertEquals(body.get("seats"), jdbc.queryForObject("select seats from vehicles where id=?", Integer.class, target));
+                assertEquals(1L, jdbc.queryForObject("select version from vehicles where id=?", Long.class, target));
+                var history = json.readTree(jdbc.queryForObject("select spec_history from vehicles where id=?", String.class, target));
+                assertEquals(1, history.size()); assertEquals("Registration checked", history.get(0).path("reason").asText());
+            }
             case "API-032" -> assertEquals(0, count("select count(*) from vehicles where id=?", target));
+            case "NV7-DOCUMENTS" -> {
+                assertEquals(0, r.path("affected").size()); assertEquals(1L, r.path("vehicle").path("version").asLong());
+                var row = jdbc.queryForMap("select inspection_expires_on,insurance_expires_on from vehicles where id=?", target);
+                assertEquals("2030-06-30", row.get("inspection_expires_on").toString()); assertEquals("2030-07-31", row.get("insurance_expires_on").toString());
+            }
+            case "NV6-TRANSFER" -> {
+                assertEquals("hn", r.path("currentBranchId").asText());
+                var row = jdbc.queryForMap("select current_branch_id,home_branch_id,transfer_history from vehicles where id=?", target);
+                assertEquals("hn", row.get("current_branch_id")); assertEquals("dn", row.get("home_branch_id"));
+                var history = json.readTree((String) row.get("transfer_history"));
+                assertEquals(1, history.size()); assertEquals("dn", history.get(0).path("fromBranchId").asText()); assertEquals("Matrix rebalance", history.get(0).path("reason").asText());
+            }
             case "API-035" -> assertEquals(List.of(image), jdbc.queryForList("select amenity_id from vehicle_amenities where vehicle_id=?", String.class, target));
             case "API-037", "API-039" -> assertEquals(List.of(body.get("url")), jdbc.queryForList("select url from vehicle_images where vehicle_id=? order by sort_order", String.class, target));
             case "API-038" -> assertEquals(body.get("imageIds"), jdbc.queryForList("select id from vehicle_images where vehicle_id=? order by sort_order", String.class, target));

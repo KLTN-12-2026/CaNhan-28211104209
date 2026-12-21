@@ -93,8 +93,10 @@ class ChatApprovedQuestionTest {
         modelSays("ANSWER", g03);
         var papers = ask("Ra lấy xe cần mang theo giấy tờ gì v bạn?", null);
         assertTrue(papers.guards().contains(ChatService.Guard.NOT_OWN_BOOKING), papers.guards().toString());
-        assertEquals(KB.fallbackReply(), papers.reply());
-        assertFalse(papers.options().isEmpty(), "the closest entries are offered");
+        // DEMO-H2 (kho v9): "lấy xe" now meets "nhận xe", so K-H01 is the one clear entry and answers it.
+        assertEquals(KB.find("K-H01").orElseThrow().answer(), papers.reply());
+        assertEquals(List.of("K-H01"), papers.citations());
+        assertNotEquals(g03, papers.reply(), "a plain question never gets the booking refusal");
         assertEquals(g03, ask("Xe mình đặt hôm qua chuẩn bị xong chưa?", null).reply(), "a question about one's booking keeps the refusal");
     }
 

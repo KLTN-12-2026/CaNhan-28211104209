@@ -1055,3 +1055,57 @@ test("DOM: ApiAccountsPage assignBranch synchronous pending guard holds double d
 
   await unmount();
 });
+// NV8: removing a branch assignment.
+async function mountAssignments(links, accountsData) {
+  const view = await mount(createElement(AuthProvider, null, createElement(ApiAccountsPage, null)));
+  const [accountsReq, branchesReq, linksReq] = ["/admin/accounts", "/branches", "/admin/staff-branches"].map(takeRequest);
+  await act(async () => {
+    fulfill(accountsReq, accountsData);
+    fulfill(branchesReq, [{ id: "hn", name: "Chi nhánh Hà Nội", status: "ACTIVE" }, { id: "dn", name: "Chi nhánh Đà Nẵng", status: "INACTIVE" }]);
+    fulfill(linksReq, links);
+  });
+  const button = (label) => [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.textContent.trim() === label);
+  return { ...view, button };
+}
+const nv8Staff = (id, name, status = "ACTIVE") => ({ id, fullName: name, email: `${id}@test`, role: "STAFF", status, version: 0 });
+
+test("DOM: ApiAccountsPage removes one assignment after confirmation and reloads the links", async () => {
+  const { container, unmount, button } = await mountAssignments(
+    [{ userId: "1", branchId: "hn" }, { userId: "1", branchId: "dn" }, { userId: "2", branchId: "hn" }],
+    [nv8Staff("1", "Staff One"), nv8Staff("2", "Staff Two")],
+  );
+  await act(async () => button("Gỡ Staff One khỏi Chi nhánh Hà Nội").click());
+  assert.ok(document.body.textContent.includes("Gỡ Staff One khỏi Chi nhánh Hà Nội?"));
+  assert.equal(document.body.textContent.includes("không còn nhân viên đang hoạt động"), false, "Staff Two still serves the branch");
+  await act(async () => button("Hủy").click());
+  assert.equal(requests.some((r) => r.config.method === "delete"), false, "cancel sends nothing");
+
+  await act(async () => button("Gỡ Staff One khỏi Chi nhánh Hà Nội").click());
+  await act(async () => button("Xác nhận").click());
+  const removal = takeRequest("/admin/staff-branches");
+  assert.equal(removal.config.method, "delete");
+  assert.deepEqual(removal.config.params, { userId: "1", branchId: "hn" });
+  assert.equal(button("Gỡ Staff One khỏi Chi nhánh Đà Nẵng").disabled, true, "no second write while one is running");
+  await act(async () => fulfill(removal, { remainingStaff: 1 }));
+  await act(async () => fulfill(takeRequest("/admin/staff-branches"), [{ userId: "1", branchId: "dn" }, { userId: "2", branchId: "hn" }]));
+  assert.ok(document.body.textContent.includes("Đã gỡ Staff One khỏi Chi nhánh Hà Nội."));
+  assert.equal(button("Gỡ Staff One khỏi Chi nhánh Hà Nội"), undefined);
+  assert.ok(button("Gỡ Staff Two khỏi Chi nhánh Hà Nội"));
+  assert.ok(container);
+  await unmount();
+});
+
+test("DOM: ApiAccountsPage warns when the branch loses its last active staff and shows a refused removal", async () => {
+  const { unmount, button } = await mountAssignments(
+    [{ userId: "1", branchId: "hn" }, { userId: "2", branchId: "hn" }],
+    [nv8Staff("1", "Staff One"), nv8Staff("2", "Staff Two", "LOCKED")],
+  );
+  await act(async () => button("Gỡ Staff One khỏi Chi nhánh Hà Nội").click());
+  assert.ok(document.body.textContent.includes("không còn nhân viên đang hoạt động"), "a locked colleague does not count");
+  await act(async () => button("Xác nhận").click());
+  await act(async () => rejectWithStatus(takeRequest("/admin/staff-branches"), 404, { message: "Nhân viên không còn được phân công tại chi nhánh này. Vui lòng tải lại." }));
+  assert.ok(document.body.textContent.includes("Nhân viên không còn được phân công tại chi nhánh này."));
+  assert.equal(document.body.textContent.includes("Đã gỡ Staff One"), false);
+  await act(async () => fulfill(takeRequest("/admin/staff-branches"), [{ userId: "2", branchId: "hn" }]));
+  await unmount();
+});

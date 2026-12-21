@@ -87,6 +87,55 @@ class ItineraryCandidateSelectorTest {
         assertEquals(13, selection.eligibleCount());
     }
 
+    /** A place at the given coordinates; null coordinates model a catalog row without a position. */
+    static PublicView at(String id, String category, String lat, String lng) {
+        var base = view(id, category, "P " + id, 30);
+        return new PublicView(id, category, category, base.name(), lat == null ? null : new BigDecimal(lat),
+            lng == null ? null : new BigDecimal(lng), base.metadata());
+    }
+
+    /**
+     * ITIN-Q-1: with more eligible places than room, the nearest ones (straight line from the start) are kept,
+     * not the smallest IDs. Here the IDs run opposite to the distance, so ID order would keep the farthest seven.
+     */
+    @Test void capKeepsTheNearestPlacesNotTheSmallestIds() {
+        CLOSED.clear();
+        var start = at("s", "culture", "16.0000", "108.0000");
+        var catalog = new ArrayList<PublicView>(List.of(start));
+        // p01 is the farthest (≈ 11 km), p10 the nearest (≈ 1.1 km).
+        for (int i = 1; i <= 10; i++) catalog.add(at(String.format("p%02d", i), "culture", "16.0000", String.format("108.%04d", (11 - i) * 100)));
+        var selection = ItineraryCandidateSelector.select(catalog, start, null, OPEN);
+        assertEquals(List.of("s", "p10", "p09", "p08", "p07", "p06", "p05", "p04"), ids(selection));
+        assertEquals(List.of("p03", "p02", "p01"), selection.truncatedIds(), "the left-out places are the farthest, nearest first");
+        assertEquals(11, selection.eligibleCount());
+    }
+
+    @Test void preferredCategoryStillComesBeforeDistance() {
+        CLOSED.clear();
+        var start = at("s", "culture", "16.0000", "108.0000");
+        var farPreferred = at("a-far", "beach", "16.0000", "108.2000");
+        var near = at("z-near", "culture", "16.0000", "108.0100");
+        var middle = at("m-mid", "culture", "16.0000", "108.0500");
+        var catalog = List.of(middle, farPreferred, start, near);
+        assertEquals(List.of("s", "a-far", "z-near", "m-mid"), ids(ItineraryCandidateSelector.select(catalog, start, "beach", OPEN)));
+        assertEquals(List.of("s", "z-near", "m-mid", "a-far"), ids(ItineraryCandidateSelector.select(catalog, start, null, OPEN)));
+    }
+
+    @Test void equalDistancesFallBackToIdAndUnknownPositionsComeLast() {
+        CLOSED.clear();
+        var start = at("s", "culture", "16.0000", "108.0000");
+        var east = at("b-east", "culture", "16.0000", "108.0100");
+        var west = at("a-west", "culture", "16.0000", "107.9900"); // same distance as b-east
+        var noLat = at("c-nolat", "culture", null, "108.0001");
+        var noLng = at("0-nolng", "culture", "16.0001", null);
+        var catalog = List.of(noLat, east, start, noLng, west);
+        assertEquals(List.of("s", "a-west", "b-east", "0-nolng", "c-nolat"), ids(ItineraryCandidateSelector.select(catalog, start, null, OPEN)));
+
+        var unplaced = at("s", "culture", null, null); // without a start position no distance is known: ID order
+        var fromUnplaced = List.of(noLat, east, unplaced, noLng, west);
+        assertEquals(List.of("s", "0-nolng", "a-west", "b-east", "c-nolat"), ids(ItineraryCandidateSelector.select(fromUnplaced, unplaced, null, OPEN)));
+    }
+
     static void permute(List<PublicView> list, int k, java.util.function.Consumer<List<PublicView>> sink) {
         if (k == list.size()) { sink.accept(List.copyOf(list)); return; }
         for (int i = k; i < list.size(); i++) {

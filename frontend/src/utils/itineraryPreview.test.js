@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { candidateSetLines, explanationView, noPlanHint, planSourceLabel, previewExplanation, previewHeading, suggestionButtons } from './itineraryPreview.js';
+import { branchOutOfRegion, candidateSetLines, explanationView, noPlanHint, planSourceLabel, previewExplanation, previewHeading, suggestionButtons } from './itineraryPreview.js';
 
 test('each preview status has its own heading and only failures carry an explanation', () => {
   const headings = ['VALIDATED', 'NO_FEASIBLE_PLAN', 'NEEDS_DATA', 'UNAVAILABLE'].map(previewHeading);
@@ -137,4 +137,87 @@ test('P2-BRANCH: branch legs and journey totals are shown, and nothing without a
   assert.deepEqual(branchFields('', true), { startBranchId: null, returnToBranch: false }, 'returning needs a branch');
   assert.deepEqual(branchFields('dn', false), { startBranchId: 'dn', returnToBranch: false });
   assert.deepEqual(branchFields('dn', 'yes'), { startBranchId: 'dn', returnToBranch: true });
+});
+
+test('DEMO-H1: a branch with no drive to the start gets a branch hint, not "try another day"', () => {
+  const result = {
+    status: 'NO_FEASIBLE_PLAN', planSource: null, candidateSet: null, suggestions: [],
+    notices: ['Không có đường lái xe từ trạm Hà Nội tới Bảo tàng Đà Nẵng: trạm nằm ngoài vùng có dữ liệu tham quan hiện tại.'],
+  };
+  assert.equal(branchOutOfRegion(result), true);
+  assert.match(noPlanHint(result), /Chọn trạm gần các điểm tham quan hoặc bỏ chọn trạm/);
+  assert.doesNotMatch(noPlanHint(result), /ngày khác|nới rộng khung giờ/);
+  assert.match(previewExplanation(result), /Trạm xuất phát không có đường lái xe tới điểm bắt đầu/);
+});
+
+test('DEMO-H1: other no-plan results keep their hints', () => {
+  const closed = { status: 'NO_FEASIBLE_PLAN', planSource: null, candidateSet: null, notices: ['Điểm bắt đầu không mở cửa vào ngày đã chọn.'] };
+  assert.equal(branchOutOfRegion(closed), false);
+  assert.match(noPlanHint(closed), /nới rộng khung giờ/);
+  assert.equal(branchOutOfRegion({ status: 'VALIDATED', notices: ['Không có đường lái xe từ trạm X'] }), false);
+  assert.equal(branchOutOfRegion({ status: 'NO_FEASIBLE_PLAN' }), false);
+  assert.equal(branchOutOfRegion(null), false);
+});
+
+test('ITIN-Q-2: lunch break view, preview-only message and finish time', async () => {
+  const { lunchView, previewOnlyMessage, planFinish, planStart, LUNCH_PREVIEW_ONLY, BRANCH_PREVIEW_ONLY } = await import('./itineraryPreview.js');
+  const first = [{ arrival: '13:30', departure: '15:00' }];
+  assert.equal(planStart({ items: first }), '13:30');
+  assert.equal(planStart({ items: first, lunchBreak: { afterStops: 0, start: '12:30' } }), '12:30', 'a break before the first stop starts the day');
+  assert.equal(planStart({ items: first, lunchBreak: { afterStops: 1, start: '15:00' } }), '13:30');
+  assert.equal(lunchView(null), null);
+  assert.deepEqual(lunchView({ afterStops: 2, start: '11:10', end: '12:10', minutes: 60, idleMinutes: 0 }),
+    { afterStops: 2, time: '11:10–12:10', text: 'Nghỉ trưa 60 phút', idle: null });
+  assert.equal(lunchView({ afterStops: 1, start: '11:00', end: '12:00', minutes: 60, idleMinutes: 50 }).idle,
+    'Chờ đến giờ nghỉ trưa: 50 phút');
+  const items = [{ departure: '10:00' }, { departure: '11:10' }];
+  assert.equal(previewOnlyMessage(null), null);
+  assert.equal(previewOnlyMessage({ items }), null, 'a plain plan can be saved');
+  assert.equal(previewOnlyMessage({ items, lunchBreak: { afterStops: 1 } }), LUNCH_PREVIEW_ONLY);
+  assert.equal(previewOnlyMessage({ items, lunchBreak: { afterStops: 1 }, branchJourney: { outbound: {} } }), BRANCH_PREVIEW_ONLY,
+    'the branch message comes first when both apply');
+  assert.equal(planFinish({ items }), '11:10');
+  assert.equal(planFinish({ items, lunchBreak: { afterStops: 1, end: '12:00' } }), '11:10', 'a break between stops does not end the day');
+  assert.equal(planFinish({ items, lunchBreak: { afterStops: 2, end: '12:10' } }), '12:10', 'a break after the last stop does');
+  assert.equal(planFinish({ items, lunchBreak: { afterStops: 2, end: '12:10' }, branchJourney: { finishTime: '12:30' } }), '12:30');
+});
+
+test('review 17/12: a place that becomes the start loses its own choice; other choices and an unchanged object stay', async () => {
+  const { withoutChoice } = await import('./itineraryPreview.js');
+  const choices = { a: 'must', b: 'must', c: 'skip' };
+  assert.deepEqual(withoutChoice(choices, 'a'), { b: 'must', c: 'skip' });
+  assert.deepEqual(withoutChoice(choices, 'c'), { a: 'must', b: 'must' });
+  assert.deepEqual(choices, { a: 'must', b: 'must', c: 'skip' }, 'the old choices are not changed in place');
+  assert.equal(withoutChoice(choices, 'auto'), choices, 'the system start drops nothing');
+  assert.equal(withoutChoice(choices, 'x'), choices);
+  assert.deepEqual(withoutChoice({}, 'a'), {});
+});
+
+test('ITIN-Q-3A: must-visit and left-out fields never hold the start or places no longer offered', async () => {
+  const { constraintFields, canMarkMust } = await import('./itineraryPreview.js');
+  const locations = [{ id: 's' }, { id: 'a' }, { id: 'b' }, { id: 'c' }];
+  assert.deepEqual(constraintFields({}, 's', locations), { mustVisitIds: [], excludedIds: [] });
+  assert.deepEqual(constraintFields(undefined, 's', locations), { mustVisitIds: [], excludedIds: [] });
+  const choices = { c: 'must', a: 'must', b: 'skip', s: 'must', gone: 'skip' };
+  assert.deepEqual(constraintFields(choices, 's', locations), { mustVisitIds: ['a', 'c'], excludedIds: ['b'] },
+    'sorted; the start and a place not offered are dropped');
+  assert.deepEqual(constraintFields({ a: '' }, 's', locations), { mustVisitIds: [], excludedIds: [] });
+  assert.equal(canMarkMust({ a: 'must', c: 'must' }, 's', locations, 'b'), false, 'two are already chosen');
+  assert.equal(canMarkMust({ a: 'must', c: 'must' }, 's', locations, 'a'), true, 'a chosen place keeps its choice');
+  assert.equal(canMarkMust({ a: 'must', s: 'must' }, 's', locations, 'b'), true, 'the start does not count');
+});
+
+test('ITIN-Q-3B: an automatic start is sent as null and the chosen start is named with the starts tried', async () => {
+  const { AUTO_START, startField, autoStartLine } = await import('./itineraryPreview.js');
+  assert.equal(startField(AUTO_START), null);
+  assert.equal(startField(''), null);
+  assert.equal(startField('loc-2'), 'loc-2');
+  const names = { a: 'Bảo tàng A', b: 'Chùa B', c: 'Núi C' };
+  assert.equal(autoStartLine({ startLocationId: 'b', startLocationName: 'Chùa B', autoStartTriedIds: ['a', 'b', 'c'] }, names),
+    'Điểm đầu do hệ thống chọn: Chùa B (đã thử 3 điểm: Bảo tàng A, Chùa B, Núi C; giữ lịch tốt nhất).');
+  assert.equal(autoStartLine({ startLocationId: 'b', autoStartTriedIds: ['b', 'zz'] }, names),
+    'Điểm đầu do hệ thống chọn: Chùa B (đã thử 2 điểm: Chùa B, zz; giữ lịch tốt nhất).', 'unknown IDs stay as IDs');
+  assert.equal(autoStartLine({ startLocationId: 'b' }, names), '', 'a start the customer chose');
+  assert.equal(autoStartLine({ startLocationId: null, autoStartTriedIds: ['a'] }, names), '', 'no plan: notices explain it');
+  assert.equal(autoStartLine(null, names), '');
 });

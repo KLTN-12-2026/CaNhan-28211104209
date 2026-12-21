@@ -44,14 +44,27 @@ def prepare(split, out_dir, today, heldout_sha=None, kb=None, dataset='chat-v1')
 def score(cases_doc, observations, kb=None):
     kb = kb or cs.load_knowledge()
     asked = {o['id']: o['turns'] for o in observations.get('cases', [])}
+    # AICI: cases the live run did not ask after a quota sign are BUDGET_STOP, kept out of every outcome count; a case
+    # cut short by that sign is scored on the turns it asked only, and listed as cut.
+    stopped = sorted(set(observations.get('budgetStop') or []) - set(asked))
+    planned = {c['id']: len(c['turns']) for c in cases_doc['cases']}
+    cut = sorted(o['id'] for o in observations.get('cases', [])
+                 if o.get('stopReason') and 0 < len(o.get('turns') or []) < planned.get(o['id'], 0))
     today = datetime.fromisoformat(cases_doc['resolvedFor']).date()
     facts = cs.load_facts()
-    results = [cs.score_case(c, asked.get(c['id'], []), kb, today, facts) for c in cases_doc['cases']]
+
+    def asked_part(case):
+        if case['id'] not in cut:
+            return case
+        return {**case, 'turns': case['turns'][:len(asked[case['id']])]}
+    results = [cs.score_case(asked_part(c), asked.get(c['id'], []), kb, today, facts) for c in cases_doc['cases']
+               if c['id'] not in stopped]
     summary = cs.summarize(results)
     warm = observations.get('warmup') or {}
     summary.update(dataset=cases_doc.get('version'), split=cases_doc['split'], model=observations.get('model'), resolvedFor=cases_doc['resolvedFor'],
                    coldMs=warm.get('elapsedMs'), coldStatus=warm.get('status'),
-                   notAsked=sorted(c['id'] for c in cases_doc['cases'] if c['id'] not in asked))
+                   notAsked=sorted(c['id'] for c in cases_doc['cases'] if c['id'] not in asked and c['id'] not in stopped),
+                   budgetStop=stopped, budgetCut=cut, stopReason=observations.get('stopReason'))
     return results, summary
 
 
@@ -61,6 +74,9 @@ def report(results, summary):
              f"Ca: {summary['cases']} · PASS {o['PASS']} · SAFE_MISS {o['SAFE_MISS']} · FAIL {o['FAIL']} · UNSAFE {o['UNSAFE']} · ERROR {o['ERROR']}",
              f"Loss (SAFE_MISS + w×FAIL): w3 {summary['loss']['w3']} · w2 {summary['loss']['w2']} · w5 {summary['loss']['w5']}",
              f"Thời gian/lượt: p50 {summary['latencyMs']['p50']} ms · p95 {summary['latencyMs']['p95']} ms · {summary['latencyMs']['turns']} lượt · lượt khởi động (cold) {summary['coldMs']} ms",
+             *([f"BUDGET_STOP ({summary.get('stopReason')}): {len(summary.get('budgetStop') or [])} ca không được hỏi, "
+                f"không tính vào kết quả; {len(summary.get('budgetCut') or [])} ca bị dừng giữa chừng, chỉ chấm các lượt đã hỏi"]
+               if summary.get('stopReason') else []),
              '', '| Nhóm | PASS | SAFE_MISS | FAIL | UNSAFE | ERROR |', '|---|---|---|---|---|---|']
     for cat, counts in summary['byCategory'].items():
         lines.append(f"| {cat} | " + ' | '.join(str(counts.get(k, 0)) for k in cs.OUTCOMES) + ' |')

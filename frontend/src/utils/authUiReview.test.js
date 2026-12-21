@@ -121,9 +121,28 @@ for(const status of [400,429]) test(`failed password update preserves session an
   await act(async()=>writes[0].reject(Object.assign(new Error("Rejected"),{response:{status,data:{message:"Password rejected"}},config:writes[0].config})));
   assert.equal(alerts.length,0);assert.equal(localStorage.getItem("kdrive.jwt"),"fixture-token");assert.equal(c.querySelector('[name="next"]').value,"Next fixture 2026!");assert.equal([...c.querySelectorAll('button')].find(b=>b.textContent==='Đổi mật khẩu').disabled,false);
 });
-test("profile phone format is checked and email remains read-only",async()=>{
-  const c=await mount("/user/profile",ApiProfilePage,true);assert.equal(c.querySelector('input[readonly]').value,profile.email);
+test("profile phone format is checked and email is shown as text, not as an input",async()=>{
+  const c=await mount("/user/profile",ApiProfilePage,true);assert.equal(c.querySelector('[data-testid="profile-email"]').textContent,profile.email);
+  assert.equal([...c.querySelectorAll("input")].some(i=>i.value===profile.email),false);assert.match(c.textContent,/Email dùng để đăng nhập, không thay đổi được/);
   await fill(c,"phone","abc");await submit(c.querySelector('[name="phone"]').closest("form"));assert.equal(writes.length,0);assert.match(c.textContent,/7–15 chữ số/);
+});
+test("changing the phone asks for the current password, sends it once and clears it after a refusal",async()=>{
+  const c=await mount("/user/profile",ApiProfilePage,true);const form=c.querySelector('[name="phone"]').closest("form");
+  assert.equal(c.querySelector('[name="currentPassword"]'),null,"nothing to confirm while the phone is unchanged");
+  await fill(c,"phone","0901234567");assert.ok(c.querySelector('[name="currentPassword"]'));
+  await submit(form);assert.equal(writes.length,0);assert.match(c.textContent,/Nhập mật khẩu hiện tại để đổi số điện thoại/);
+  await fill(c,"currentPassword","Wrong fixture 2026!");await submit(form);assert.equal(writes.length,1);
+  const sent=JSON.parse(writes[0].config.data);assert.equal(sent.currentPassword,"Wrong fixture 2026!");assert.equal(sent.phone,"0901234567");
+  await act(async()=>writes[0].reject(Object.assign(new Error("Rejected"),{response:{status:400,data:{message:"Mật khẩu hiện tại không đúng."}},config:writes[0].config})));
+  assert.match(c.textContent,/Mật khẩu hiện tại không đúng/);assert.equal(c.querySelector('[name="currentPassword"]').value,"");assert.equal(c.querySelector('[name="phone"]').value,"0901234567");
+  await fill(c,"phone",profile.phone||"");assert.equal(c.querySelector('[name="currentPassword"]'),null);
+});
+test("a name edit sends no password and shows why it is refused during a rental",async()=>{
+  const c=await mount("/user/profile",ApiProfilePage,true);await fill(c,"fullName","Tên mới");await submit(c.querySelector('[name="fullName"]').closest("form"));
+  assert.equal(writes.length,1);assert.equal("currentPassword" in JSON.parse(writes[0].config.data),false);
+  const message="Bạn còn đơn thuê chưa kết thúc nên chưa thể đổi họ tên. Liên hệ chi nhánh nếu cần đính chính.";
+  await act(async()=>writes[0].reject(Object.assign(new Error("Rejected"),{response:{status:409,data:{message}},config:writes[0].config})));
+  assert.ok(c.textContent.includes(message));
 });
 
 test("late profile refresh cannot restore a logged out session or overwrite another user", async()=>{
@@ -147,7 +166,7 @@ test("late profile refresh cannot restore a logged out session or overwrite anot
 for(const kind of ["profile","license"]){
  test(`${kind} same-tick double submit sends exactly one write`,async()=>{
   const c=await mount("/user/profile",ApiProfilePage,true);
-  if(kind==="profile")await fill(c,"phone","0901234567");
+  if(kind==="profile"){await fill(c,"phone","0901234567");await fill(c,"currentPassword","Current fixture 2026!");}
   else {await fill(c,"licenseNumber","FIXTURE-NEW-LICENSE");await fill(c,"expiresOn","2030-12-31");}
   const form=c.querySelector(`[name="${kind==="profile"?"phone":"licenseNumber"}"]`).closest("form");
   await submit(form,true);assert.equal(writes.length,1);
@@ -170,16 +189,15 @@ test("late password success does not log out a newly established session",async(
  assert.equal(JSON.parse(localStorage.getItem("kdrive.user")).id,"new-user");
 });
 
-test("NAV-ITIN the top bar offers 'Lập hành trình'; 'Hồ sơ & GPLX' is only in the avatar menu", async () => {
+test("NAV-ITIN (NV4) the top bar no longer offers the planner; 'Hồ sơ & GPLX' is only in the avatar menu", async () => {
   // Negative (mounted first, before a token is stored): a guest sees no itinerary planner link (the page is for signed-in customers).
   const guestNav = await mount("/", Navbar, false);
   assert.equal(Boolean(guestNav.querySelector('a[href="/ai/itinerary"]')), false);
   assert.equal(Boolean(guestNav.querySelector('a[href="/user/profile"]')), false);
   const userNav = await mount("/", Navbar, true);
   const desktop = userNav.querySelector("nav");
-  const itinerary = desktop.querySelector('a[href="/ai/itinerary"]');
-  assert.ok(itinerary, "Expected the itinerary planner in the user top bar");
-  assert.equal(itinerary.textContent.trim(), "Lập hành trình");
+  // NV4 (21/12/2026): the planner opens from a booking ("Gợi ý lộ trình cho chuyến thuê"), not from the top bar.
+  assert.equal(Boolean(userNav.querySelector('a[href="/ai/itinerary"]')), false, "the planner is not a menu item");
   assert.ok(desktop.querySelector('a[href="/user/bookings"]'));
   assert.equal(Boolean(desktop.querySelector('a[href="/user/profile"]')), false, "the profile is personal: not in the top bar");
   assert.equal(Boolean(userNav.querySelector('a[href="/user/profile"]')), false, "the avatar menu is closed");

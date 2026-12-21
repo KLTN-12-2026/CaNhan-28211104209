@@ -33,7 +33,7 @@ python -X utf8 compile_heldout_v8.py compile --writer ai-agent --author "<tên>"
 1. Lưu bài được duyệt thành `chat-v8/heldout-input.csv`; thay mọi dòng `VIDU`. Đổi `--writer` theo đúng nguồn.
 2. `check` không ghi file; chỉ in số đếm, hash hoặc mã ca/lượt/lý do từ chối. `compile` ghi `chat-v8/heldout.json` và từ chối ghi đè.
 3. Sau khi duyệt, pin SHA-256 hai file và thêm test audit trong `test_chat_scoring.py`. Người điều phối khóa source/dữ liệu trước khi chạy, ghi source SHA, phiên bản kho, model/provider và cấu hình vào điều phối local.
-4. Chuẩn bị bằng `run_chat_evaluation.py prepare`, chạy một lần bằng `run_chat_live.py` với **`--branch-names website`** (Maven: `-Dai.chat.branchNames=website`), rồi `run_chat_evaluation.py score`. Nhãn dùng Đà Nẵng/Hà Nội; fixture mặc định không dùng tên website.
+4. Chuẩn bị bằng `run_chat_evaluation.py prepare`, chạy một lần bằng `run_chat_live.py` với **`--branch-names website`** (từ 15/12/2026 bắt buộc thêm `--max-gemini-requests N --budget-purpose <mã>`; runner đặt trước N request trong sổ ngân sách và chặn ở backend) (Maven: `-Dai.chat.branchNames=website`), rồi `run_chat_evaluation.py score`. Nhãn dùng Đà Nẵng/Hà Nội; fixture mặc định không dùng tên website.
 
 Nhãn tìm xe hiện kiểm ý định và thông tin chuyến đã ghi; chúng không tự chứng minh mẫu xe, thẻ xe hoặc lịch trống đúng. Các tình huống mới cần đối chiếu kết quả thực tế khi nghiệm thu. Gói này không mở rộng tiêu chí chấm hoặc khẳng định chất lượng trợ lý.
 

@@ -14,7 +14,8 @@ public record ItineraryPreviewResponse(
     CandidateSet candidateSet,
     Explanation explanation,
     List<Suggestion> suggestions,
-    BranchJourney branchJourney
+    BranchJourney branchJourney,
+    LunchBreak lunchBreak
 ) {
     public ItineraryPreviewResponse {
         suggestions = suggestions == null ? List.of() : List.copyOf(suggestions);
@@ -24,7 +25,24 @@ public record ItineraryPreviewResponse(
             List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
             CandidateSet candidateSet, Explanation explanation, List<Suggestion> suggestions) {
         this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet,
-            explanation, suggestions, null);
+            explanation, suggestions, null, null);
+    }
+
+    public ItineraryPreviewResponse(Status status, CriteriaInfo criteria, List<String> orderedLocationIds,
+            List<ScheduleItem> items, Totals totals, String fingerprint, List<String> notices, String planSource,
+            CandidateSet candidateSet, Explanation explanation, List<Suggestion> suggestions, BranchJourney branchJourney) {
+        this(status, criteria, orderedLocationIds, items, totals, fingerprint, notices, planSource, candidateSet,
+            explanation, suggestions, branchJourney, null);
+    }
+
+    /**
+     * ITIN-Q-2: the lunch break of a plan that asked for one. afterStops: stops visited before it (0 = before the first
+     * visit); idleMinutes: time spent waiting for 11:00 before it starts. The break is not counted as waiting.
+     */
+    public record LunchBreak(int afterStops, String start, String end, int minutes, int idleMinutes) {}
+    public ItineraryPreviewResponse withLunchBreak(LunchBreak lunch) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions, branchJourney, lunch);
     }
 
     /** Existing totals remain stop-to-stop; journey totals include the optional branch legs. */
@@ -33,7 +51,7 @@ public record ItineraryPreviewResponse(
                                 double totalDistanceKm, String finishTime) {}
     public ItineraryPreviewResponse withBranchJourney(BranchJourney journey) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions, journey);
+            planSource, candidateSet, explanation, suggestions, journey, lunchBreak);
     }
 
     /** Response with plan context and explanation, without suggestions. */
@@ -59,19 +77,25 @@ public record ItineraryPreviewResponse(
 
     public ItineraryPreviewResponse withPlanContext(String planSource, CandidateSet candidateSet) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions, branchJourney);
+            planSource, candidateSet, explanation, suggestions, branchJourney, lunchBreak);
+    }
+
+    /** ITIN-Q-3B: the same response with other criteria and notices (automatic start). */
+    public ItineraryPreviewResponse withCriteriaAndNotices(CriteriaInfo criteria, List<String> notices) {
+        return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
+            planSource, candidateSet, explanation, suggestions, branchJourney, lunchBreak);
     }
 
     /** G4: the explanation never changes the schedule, its order or the fingerprint. */
     public ItineraryPreviewResponse withExplanation(Explanation explanation) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions, branchJourney);
+            planSource, candidateSet, explanation, suggestions, branchJourney, lunchBreak);
     }
 
     /** RT-ITIN-NOPLAN: suggestions never change the plan, its order, notices or fingerprint. */
     public ItineraryPreviewResponse withSuggestions(List<Suggestion> suggestions) {
         return new ItineraryPreviewResponse(status, criteria, orderedLocationIds, items, totals, fingerprint, notices,
-            planSource, candidateSet, explanation, suggestions, branchJourney);
+            planSource, candidateSet, explanation, suggestions, branchJourney, lunchBreak);
     }
 
     /**
@@ -118,8 +142,47 @@ public record ItineraryPreviewResponse(
         String startLocationId,
         String startLocationName,
         String preferredCategoryId,
-        String fingerprint
+        String fingerprint,
+        /** ITIN-Q-3A: the customer's must-visit and left-out places, sorted; absent when none. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        List<String> mustVisitIds,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        List<String> excludedIds,
+        /**
+         * ITIN-Q-3B: the starts the backend tried, in the order tried, when the customer left the start empty; absent
+         * otherwise. Preview only: a saved itinerary keeps the chosen start as a normal start.
+         */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        List<String> autoStartTriedIds
     ) {
+        public CriteriaInfo(String contractVersion, int planVersion, String tripDate, String startTime, String endTime,
+                String startLocationId, String startLocationName, String preferredCategoryId, String fingerprint) {
+            this(contractVersion, planVersion, tripDate, startTime, endTime, startLocationId, startLocationName,
+                preferredCategoryId, fingerprint, null, null, null);
+        }
+
+        public CriteriaInfo(String contractVersion, int planVersion, String tripDate, String startTime, String endTime,
+                String startLocationId, String startLocationName, String preferredCategoryId, String fingerprint,
+                List<String> mustVisitIds, List<String> excludedIds) {
+            this(contractVersion, planVersion, tripDate, startTime, endTime, startLocationId, startLocationName,
+                preferredCategoryId, fingerprint, mustVisitIds, excludedIds, null);
+        }
+
+        /** ITIN-Q-3B: the same criteria marked as having an automatically chosen start. */
+        public CriteriaInfo withAutoStart(List<String> triedIds) {
+            return new CriteriaInfo(contractVersion, planVersion, tripDate, startTime, endTime, startLocationId,
+                startLocationName, preferredCategoryId, fingerprint, mustVisitIds, excludedIds,
+                triedIds == null || triedIds.isEmpty() ? null : List.copyOf(triedIds));
+        }
+
+        /** The same criteria with these constraints; empty lists are kept as absent. */
+        public CriteriaInfo withConstraints(List<String> must, List<String> excluded) {
+            return new CriteriaInfo(contractVersion, planVersion, tripDate, startTime, endTime, startLocationId,
+                startLocationName, preferredCategoryId, fingerprint,
+                must == null || must.isEmpty() ? null : List.copyOf(must),
+                excluded == null || excluded.isEmpty() ? null : List.copyOf(excluded), autoStartTriedIds);
+        }
+
         public CriteriaInfo(
             String contractVersion,
             int planVersion,

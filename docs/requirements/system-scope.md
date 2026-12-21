@@ -23,7 +23,7 @@ Backend kiểm tra role, chủ sở hữu và chi nhánh; việc ẩn nút trên
 | Xe | Hãng, loại xe, số chỗ, hộp số, tiện nghi, ảnh, giá và trạng thái khai thác |
 | Chi nhánh | Điểm nhận/trả, phân công nhân viên và tuyến nhận–trả được mở |
 | Thuê xe | Tìm kiếm, kiểm tra lịch, báo giá, tạo/hủy đơn theo điều kiện và lịch sử trạng thái |
-| Giao nhận | Xác minh GPLX, bàn giao, tiếp nhận xe và ghi tình trạng thực tế |
+| Giao nhận | Xác minh GPLX, bàn giao, tiếp nhận xe, chụp ảnh hiện trạng và lưu phản hồi của khách trước giao |
 | Chứng từ | Hợp đồng, hóa đơn và snapshot của giao dịch; không đồng nghĩa đã thanh toán hoặc đã ký điện tử |
 | Sự cố | Báo cáo, thẩm định, chứng cứ, căn cứ trách nhiệm và yêu cầu bồi thường |
 | Đánh giá | Đánh giá gắn với đơn thuê đủ điều kiện và kiểm duyệt |
@@ -38,6 +38,8 @@ Backend kiểm tra role, chủ sở hữu và chi nhánh; việc ẩn nút trên
 - Thời điểm xảy ra sự cố khác thời điểm báo cáo. Trách nhiệm và bồi thường dựa trên chứng cứ, không mặc định quy toàn bộ thiệt hại cho khách hoặc tự trừ cọc.
 - Chứng từ giữ thông tin tại thời điểm phát hành; thay đổi danh mục không tự sửa dữ liệu lịch sử.
 - Giá, quyền, lịch và trạng thái do backend quyết định. Kết quả tư vấn phải được kiểm tra lại trước khi tạo giao dịch.
+- Hành trình một ngày được backend sắp thứ tự và kiểm tính khả thi từ catalog, giờ mở cửa và tuyến OSRM; AI chỉ giải thích lịch đã kiểm. Khách chủ động lưu theo [chức năng hành trình](../modules/ai-itinerary.md).
+- Bộ ảnh hiện trạng trước giao cần phản hồi của khách cho lần chụp mới nhất; biên bản giao/nhận giữ bản sao theo [ảnh hiện trạng xe](../modules/condition-photos.md).
 
 ## Giới hạn
 

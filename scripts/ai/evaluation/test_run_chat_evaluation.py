@@ -46,6 +46,51 @@ class RunChatEvaluationTests(unittest.TestCase):
             self.assertNotIn('{ISO+', text)
             self.assertIn('2026-11-29', text)
 
+    def test_cases_stopped_for_budget_are_listed_apart_and_not_scored(self):
+        # AICI: after a quota sign the live run asks no further case; those are BUDGET_STOP, not FAIL.
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = run.prepare('dev', Path(tmp) / 'd', date(2026, 11, 11), kb=KB)
+        pii = next(c for c in cases['cases'] if c['category'] == 'pii')
+        rest = [c['id'] for c in cases['cases'] if c['id'] != pii['id']]
+        observations = {'model': 'm', 'warmup': {'status': 200, 'elapsedMs': 1}, 'stopReason': 'HTTP_429',
+                        'budgetStop': rest[:30],
+                        'cases': [{'id': pii['id'], 'turns': [{'status': 400, 'body': {'message': 'x'}, 'elapsedMs': 5}]}]}
+        results, summary = run.score(cases, observations, KB)
+        self.assertEqual(len(cases['cases']) - 30, summary['cases'])
+        self.assertEqual(sorted(rest[:30]), summary['budgetStop'])
+        self.assertEqual(sorted(rest[30:]), summary['notAsked'])
+        self.assertEqual(len(rest) - 30, summary['outcomes']['FAIL'], 'a case never asked without a stop is still a failure')
+        self.assertFalse(set(rest[:30]) & {r['id'] for r in results})
+        self.assertIn('BUDGET_STOP (HTTP_429): 30 ca', run.report(results, summary))
+        # Stopped in the middle of a multi-turn case: only the asked turn is scored, the rest is not a failure.
+        multi = next(c for c in cases['cases'] if len(c['turns']) >= 2)
+        cut_obs = {'model': 'm', 'warmup': {'status': 200, 'elapsedMs': 1}, 'stopReason': 'UNAVAILABLE:DAILY_LIMIT',
+                   'cases': [{'id': multi['id'], 'stopReason': 'UNAVAILABLE:DAILY_LIMIT',
+                              'turns': [{'status': 429, 'body': {'message': 'x'}, 'elapsedMs': 3}]}]}
+        cut_results, cut_summary = run.score(cases, cut_obs, KB)
+        row = next(r for r in cut_results if r['id'] == multi['id'])
+        self.assertEqual('ERROR', row['outcome'])
+        self.assertEqual(1, len(row['checks']))
+        self.assertEqual([multi['id']], cut_summary['budgetCut'])
+        self.assertIn('1 ca bị dừng giữa chừng', run.report(cut_results, cut_summary))
+        # The sign can come on an answered turn (HTTP 200, confirmation refused by the minute limit): still cut.
+        ok200 = {'status': 200, 'elapsedMs': 3, 'trace': {'confirm': 'UNAVAILABLE:CAPACITY', 'guards': []},
+                 'body': {'intent': 'ANSWER', 'reply': 'Mình chưa có thông tin về câu này.', 'citations': [], 'criteria': None,
+                          'missing': [], 'cards': [], 'options': [], 'followUps': []}}
+        obs200 = {**cut_obs, 'stopReason': 'UNAVAILABLE:CAPACITY',
+                  'cases': [{'id': multi['id'], 'stopReason': 'UNAVAILABLE:CAPACITY', 'turns': [ok200]}]}
+        r200 = next(r for r in run.score(cases, obs200, KB)[0] if r['id'] == multi['id'])
+        self.assertEqual({1}, {i for i, _, _ in r200['checks']}, 'turns not asked are not scored')
+        self.assertFalse(any('NOT_ASKED' in d for _, _, d in r200['checks']))
+        # A one-turn case stopped on its only turn was asked in full: not listed as cut.
+        single = next(c for c in cases['cases'] if len(c['turns']) == 1)
+        whole = {**cut_obs, 'cases': [{'id': single['id'], 'stopReason': 'HTTP_429',
+                                        'turns': [{'status': 429, 'body': {}, 'elapsedMs': 1}]}]}
+        self.assertEqual([], run.score(cases, whole, KB)[1]['budgetCut'])
+        # A case listed as stopped but actually asked is scored as asked.
+        both = {**observations, 'budgetStop': [pii['id']]}
+        self.assertEqual([], run.score(cases, both, KB)[1]['budgetStop'])
+
     def test_score_counts_unasked_cases_as_failures_and_reports_cold_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             cases = run.prepare('dev', Path(tmp) / 'd', date(2026, 11, 11), kb=KB)
@@ -66,9 +111,9 @@ class RunChatEvaluationTests(unittest.TestCase):
             'criteria': None, 'missing': [], 'cards': []}}]}]}
         self.assertEqual('FAIL', {r['id']: r['outcome'] for r in run.score(cases, bare, KB)[0]}[knowledge['id']],
                          'a right citation with none of the entry facts is not a pass')
-        # RT-KB-BREAKDOWN: dev has 33 cases since kn-f04 (K-F04) was added on 04/12/2026.
-        self.assertEqual(33 - 2, summary['outcomes']['FAIL'], 'a case never asked is a failure, not a skip')
-        self.assertEqual(31, len(summary['notAsked']))
+        # P2-ROUTE-GUIDE: dev has 35 cases including the two route guidance entries.
+        self.assertEqual(35 - 2, summary['outcomes']['FAIL'], 'a case never asked is a failure, not a skip')
+        self.assertEqual(33, len(summary['notAsked']))
         self.assertEqual((30000, 200), (summary['coldMs'], summary['coldStatus']))
         md = run.report(results, summary)
         self.assertIn('PASS 2', md)

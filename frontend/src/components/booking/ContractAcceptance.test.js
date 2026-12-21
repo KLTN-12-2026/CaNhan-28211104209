@@ -59,12 +59,12 @@ const route = ({ terms = V2, acceptedAt = null, status = 'CONFIRMED', branches =
 const acceptForm = () => container.querySelector('form[aria-label="Đồng ý hợp đồng"]');
 
 test('acceptance is required only for contracts issued from L8', () => {
-  assert.deepEqual(util.contractAcceptance(contract(V2)), { issued: true, required: true, acceptedAt: null });
+  assert.deepEqual(util.contractAcceptance(contract(V2)), { issued: true, required: true, acceptedAt: null, revision: null });
   assert.equal(util.handoverBlockedByContract(util.contractAcceptance(contract(V2))), true);
   assert.equal(util.handoverBlockedByContract(util.contractAcceptance(contract(V2, '2026-10-24T03:00:00Z'))), false);
   for (const old of ['contract-2026-11-12', 'terms-2026-09-28', 'demo-qr-manual-30-v1'])
     assert.equal(util.contractAcceptance(contract(old)).required, false, old);
-  assert.deepEqual(util.contractAcceptance([]), { issued: false, required: false, acceptedAt: null });
+  assert.deepEqual(util.contractAcceptance([]), { issued: false, required: false, acceptedAt: null, revision: null });
   assert.equal(util.handoverBlockedByContract(null), false);
 });
 
@@ -151,4 +151,49 @@ test('the customer is reminded on the booking page; older contracts and accepted
   handler = route({ status: 'IN_PROGRESS' });
   await openDetail('USER', 'user');
   assert.ok(!requests.some(r => r.url === '/bookings/b1/contract'), 'only a confirmed booking reads the contract');
+});
+
+// NV5c (21/12/2026): after a car swap the contract is reissued; the page names the revision it showed, so an older page cannot accept it.
+test('a reissued contract shows why and accepts with the revision on screen; older pages send none', async () => {
+  const reissued = JSON.stringify({ ...JSON.parse(snapshot), vehicle: 'Xe thay thế', revision: 2, revisionReason: 'Đổi sang xe Xe thay thế theo đồng ý của khách khi xe đã đặt đang bảo trì.' });
+  let body = 'unset';
+  handler = config => {
+    if (config.method === 'post' && config.url === '/bookings/b1/contract/accept') { body = config.data; return []; }
+    if (config.url === '/bookings/b1/contract') return [{ ...contract(V2)[0], snapshot: reissued, revision: 2 }];
+    return route()(config);
+  };
+  await openContract('USER', 'user');
+  assert.match(container.textContent, /Hợp đồng phát hành lại \(bản 2\): Đổi sang xe Xe thay thế/);
+  assert.equal(util.contractAcceptance([{ ...contract(V2)[0], revision: 2 }]).revision, 2);
+  await act(async () => { acceptForm().querySelector('input[type="checkbox"]').click(); });
+  await act(async () => { acceptForm().dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); });
+  await settle();
+  assert.deepEqual(JSON.parse(body), { revision: 2 });
+
+  body = 'unset';
+  handler = route({ onAccept: () => [] });
+  const base = handler;
+  handler = config => { if (config.method === 'post') body = config.data; return base(config); };
+  await openContract('USER', 'user');
+  assert.doesNotMatch(container.textContent, /phát hành lại/);
+  await act(async () => { acceptForm().querySelector('input[type="checkbox"]').click(); });
+  await act(async () => { acceptForm().dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); });
+  await settle();
+  assert.equal(body, undefined, 'a contract without a revision is accepted as before');
+});
+
+test('the booking page shows the swap to the customer on the first tab and to pickup Staff on the overview', async () => {
+  const swap = { id: 'p1', status: 'PROPOSED', originalVehicleName: 'Xe fixture', originalPlate: 'FX-1', replacementVehicleName: 'Xe thay thế', replacementPlate: 'FX-2',
+    replacementSeats: 5, replacementTransmission: 'AUTO', replacementListDailyPrice: 600000, dailyPrice: 650000, total: 1300000, reason: 'Bảo trì', expiresAt: '2020-01-01T10:00:00Z' };
+  const withSwap = config => (config.url === '/bookings/b1' ? { booking: { ...booking, vehicleSwap: swap }, history: [], records: [] } : route()(config));
+  handler = withSwap;
+  await openDetail('USER', 'user');
+  assert.ok(container.querySelector('[aria-label="Đề xuất đổi xe"]'), 'the customer can answer from the booking page');
+  await openDetail('STAFF', 'staff');
+  const section = container.querySelector('[aria-label="Đổi xe do bảo trì"]');
+  assert.ok(section, 'pickup Staff see the proposal on the overview tab');
+  assert.match(section.textContent, /Đang chờ khách trả lời/);
+  handler = route({ branches: ['hn'] });
+  await openDetail('STAFF', 'staff');
+  assert.equal(container.querySelector('[aria-label="Đổi xe do bảo trì"]'), null, 'Staff of another branch are not offered a swap');
 });

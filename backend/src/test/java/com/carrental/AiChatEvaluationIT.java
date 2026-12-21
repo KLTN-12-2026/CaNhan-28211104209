@@ -151,7 +151,14 @@ class AiChatEvaluationIT {
         report.put("branchNames", branchNames(System.getProperty("ai.chat.branchNames", "fixture")));
         report.set("warmup", ask("Trợ lý KDrive làm được gì?", json.createArrayNode(), null));
         var results = report.putArray("cases");
+        var budgetStop = report.putArray("budgetStop");
+        String stopReason = budgetReason(report.path("warmup"));
         for (JsonNode c : cases.path("cases")) {
+            // AICI (15/12/2026): after a quota sign no further case is asked; those cases are listed, not scored.
+            if (stopReason != null) {
+                budgetStop.add(c.path("id").asText());
+                continue;
+            }
             var row = results.addObject().put("id", c.path("id").asText());
             var turns = row.putArray("turns");
             var history = json.createArrayNode();
@@ -162,7 +169,9 @@ class AiChatEvaluationIT {
                 String message = t.path("message").asText();
                 var obs = ask(message, history, criteria);
                 turns.add(obs);
-                if (obs.path("status").asInt() != 200) break;
+                stopReason = budgetReason(obs);
+                if (stopReason != null) row.put("stopReason", stopReason); // the turns after this one were not asked
+                if (obs.path("status").asInt() != 200 || stopReason != null) break;
                 var body = obs.path("body");
                 // As the chatbox does (AssistantChat.jsx): a reply without criteria keeps the last ones returned.
                 if (body.hasNonNull("criteria")) criteria = body.path("criteria");
@@ -170,8 +179,25 @@ class AiChatEvaluationIT {
                 history.add(json.createObjectNode().put("role", "assistant").put("text", body.path("reply").asText()));
             }
         }
+        report.put("stopReason", stopReason);
         report.put("finishedAt", Instant.now().toString());
         Files.writeString(out, json.writerWithDefaultPrettyPrinter().writeValueAsString(report), StandardOpenOption.CREATE_NEW);
-        assertEquals(cases.path("cases").size(), results.size(), "every case was asked");
+        assertEquals(cases.path("cases").size(), results.size() + budgetStop.size(), "every case was asked or listed as stopped");
+    }
+
+    /**
+     * AICI: a turn that shows the Gemini allowance is spent (HTTP 429 from KDrive's limits or Google, a confirmation
+     * that could not run for DAILY_LIMIT/QUOTA/CAPACITY, or an answer from the failure fallback) stops the run, so a spent
+     * quota is not hit again case after case. Null when the run may go on.
+     */
+    static String budgetReason(JsonNode obs) {
+        if (obs == null || obs.isMissingNode() || obs.isNull()) return null;
+        if (obs.path("status").asInt() == 429) return "HTTP_429";
+        var trace = obs.path("trace");
+        String confirm = trace.path("confirm").asText("");
+        if (confirm.equals("UNAVAILABLE:DAILY_LIMIT") || confirm.equals("UNAVAILABLE:QUOTA")
+            || confirm.equals("UNAVAILABLE:CAPACITY")) return confirm;
+        for (JsonNode g : trace.path("guards")) if ("MODEL_FAILURE_FALLBACK".equals(g.asText())) return "MODEL_FAILURE_FALLBACK";
+        return null;
     }
 }

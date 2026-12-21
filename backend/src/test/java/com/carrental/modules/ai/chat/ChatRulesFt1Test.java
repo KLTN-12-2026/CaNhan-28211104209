@@ -142,16 +142,18 @@ class ChatRulesFt1Test {
                                 "Nhận xe ở Đà Nẵng rồi trả ở Hà Nội", "Đơn của tôi nhận ở Đà Nẵng trả ở Hà Nội được duyệt chưa?",
                                 "nhận ở đâu trả ở đâu được không"))
             assertFalse(resolver.asksAboutRoute(m, active), m);
-        // G1 fix: a second question after the route question is kept as a follow-up, not dropped.
+        // G1 fix: a second question after the route question is not dropped. AICI-MULTI (17/12/2026): it is answered in
+        // the same reply, after the route entry; only that second question may go to the model.
         search(null, null);
         int before = calls.get();
         var two = ask("Lấy xe ở Hà Nội rồi trả ở Đà Nẵng được chứ, thủ tục bàn giao lúc trả ra sao?", null);
-        assertEquals(List.of(ChatService.ROUTE_ENTRY), two.citations());
+        assertEquals(ChatService.ROUTE_ENTRY, two.citations().get(0), two.citations().toString());
         assertTrue(two.guards().contains(ChatService.Guard.ROUTE_QUESTION));
         assertTrue(two.guards().contains(ChatService.Guard.MULTI_QUESTION), two.guards().toString());
-        assertFalse(two.followUps().isEmpty());
+        assertTrue(two.citations().size() > 1 || two.reply().contains("Về câu “thủ tục bàn giao lúc trả ra sao?”: "),
+            "the second question is answered, or says in its own paragraph why not: " + two.reply());
         assertFalse(two.followUps().stream().anyMatch(o -> o.id().equals(ChatService.ROUTE_ENTRY)));
-        assertEquals(before, calls.get(), "the route part still needs no model call");
+        assertTrue(calls.get() - before <= 1, "the route part still needs no model call");
         // During a search the message is left to the search rules.
         search(null, null);
         var inSearch = ask("nhận ở Hà Nội rồi trả ở Đà Nẵng được không",

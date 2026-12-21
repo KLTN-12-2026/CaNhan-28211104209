@@ -30,11 +30,6 @@ export default function Footer() {
                     Gợi ý AI
                   </Link>
                 </li>
-                <li>
-                  <Link to="/ai/itinerary" className="hover:text-white">
-                    Lập lịch trình AI
-                  </Link>
-                </li>
               </>
             ) : null}
           </ul>

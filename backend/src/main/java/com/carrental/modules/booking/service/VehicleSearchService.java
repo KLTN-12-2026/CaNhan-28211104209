@@ -35,7 +35,10 @@ public class VehicleSearchService {
     /** Catalog prices only: this does not assert availability for any dates or branch. */
     @Transactional(readOnly = true)
     public List<VehicleService.View> activeCatalog() {
-        return vehicles.list().stream().filter(v -> "ACTIVE".equals(v.status()) && v.dailyPrice() > 0).toList();
+        var all = vehicles.list().stream().filter(v -> "ACTIVE".equals(v.status()) && v.dailyPrice() > 0).toList();
+        // NV7: the price list leaves out cars whose papers are missing or already expired today.
+        var lacking = vehicles.lackingDocuments(all.stream().map(VehicleService.View::id).toList(), clock.instant());
+        return all.stream().filter(v -> !lacking.contains(v.id())).toList();
     }
 
     @Transactional(readOnly = true)
@@ -66,6 +69,9 @@ public class VehicleSearchService {
                 && (input.brand() == null || v.brandId().equals(input.brand()))
                 && (input.category() == null || v.categoryId().equals(input.category()))
                 && (query.isEmpty() || (v.name() + " " + brandNames.getOrDefault(v.brandId(), "") + " " + v.plate()).toLowerCase(Locale.ROOT).contains(query))).toList();
+        // NV7: a car whose inspection or insurance ends before the return day is not offered.
+        var lacking = vehicles.lackingDocuments(candidates.stream().map(VehicleService.View::id).toList(), end);
+        candidates = candidates.stream().filter(v -> !lacking.contains(v.id())).toList();
         Map<String, List<SchedulePolicy.Slot>> schedules = new HashMap<>();
         if (!candidates.isEmpty()) {
             for (var booking : bookings.searchSchedule(candidates.stream().map(VehicleService.View::id).toList(), now)) {

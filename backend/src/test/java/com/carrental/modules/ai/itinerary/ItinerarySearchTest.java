@@ -216,6 +216,26 @@ class ItinerarySearchTest {
         assertNotNull(down.candidateSet());
     }
 
+    /**
+     * ITIN-Q-1: ten eligible places beside the start, the seven smallest IDs far away (about 55 km, one-hour legs) and
+     * three near ones (five-minute legs). The candidate set keeps the near places, so the plan visits all three in
+     * the 2.5-hour window. Choosing by ID kept only far places and the best plan had one stop after the start.
+     */
+    @Test void nearPlacesAreKeptWhenTheCatalogExceedsTheCap() {
+        var views = new ArrayList<PublicView>(List.of(open("s", "x", 1)));
+        for (int i = 0; i < 7; i++) views.add(open("a" + i, "x", 5000 + i));
+        for (int i = 0; i < 3; i++) views.add(open("z" + i, "x", 2 + i));
+        var facts = complete(views, 3600);
+        var near = List.of("s", "z0", "z1", "z2");
+        for (var from : near) for (var to : near) if (!from.equals(to)) facts.leg(from, to, 2000, 300);
+
+        var plan = run(facts, "10:30", null);
+        assertEquals(Status.VALIDATED, plan.status());
+        assertEquals(List.of("s", "z0", "z1", "z2", "a0", "a1", "a2", "a3"), plan.candidateSet().candidateIds());
+        assertEquals(List.of("a4", "a5", "a6"), plan.candidateSet().truncatedLocationIds());
+        assertEquals(List.of("s", "z0", "z1", "z2"), plan.orderedLocationIds());
+    }
+
     static PublicView open(String id, String category, int n) {
         var ev = new VisitMetadata.Evidence("https://example.invalid/x", Instant.parse("2027-01-01T00:00:00Z"));
         var meta = new VisitMetadata("Asia/Ho_Chi_Minh", Map.of(DayOfWeek.WEDNESDAY, new VisitMetadata.Hours(VisitMetadata.State.OPEN_24H, List.of())),

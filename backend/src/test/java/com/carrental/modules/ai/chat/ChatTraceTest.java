@@ -137,7 +137,8 @@ class ChatTraceTest {
     }
 
     @Test
-    void severalQuestionsWithAFollowUpAskTheFirstOnly() throws Exception {
+    void severalQuestionsAreTracedFromTheFirst() throws Exception {
+        // AICI-MULTI: every question is answered; the trace keeps the first one's retrieval, and only marks it a part.
         modelSays("ANSWER", "x", List.of("K-C01"));
         var t = traced("Thuê xe cần giấy tờ gì? Đặt cọc bao nhiêu?");
         assertEquals("part1", t.asked());

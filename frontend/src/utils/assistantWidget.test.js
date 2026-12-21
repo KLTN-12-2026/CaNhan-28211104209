@@ -175,6 +175,37 @@ test('TS7 grouped question, budget catalog and grounded no-match reason render t
  assert.ok(bubbles().some(b=>b.includes(reason)));
 });
 
+test('DEMO-W6 a question still asking for the trip may carry the cars free on the pickup day or catalog prices',async()=>{
+ await mount();await open();
+ const day={...card('dn1',700000),rentalDays:1,rentalTotal:700000,reasonCodes:['DAY_AVAILABLE']};
+ const asked={pickupDate:'2026-12-10',pickupBranchId:'dn',returnBranchId:'dn',passengers:4,askedField:'returnDate'};
+ await send('tôi dự định nhận xe ngày 10/12');
+ await respond(take('/ai/chat'),reply('Ngày 10/12/2026 còn 1 xe trống ở KDrive Đà Nẵng. Bạn cho mình ngày trả xe nhé?',{intent:'ASK_MISSING',criteria:asked,missing:['returnDate'],cards:[day]}));
+ assert.equal(c.querySelector('[role="alert"]'),null);
+ assert.match(c.querySelector('.assistant-chat-cards article').textContent,/Còn trống ngày nhận · giá thuê 1 ngày/);
+ assert.ok(bubbles().some(b=>b.includes('Bạn cho mình ngày trả xe')));
+ const model={...card('x1',850000),vehicleName:'Mitsubishi Xpander',seats:7,rentalDays:1,rentalTotal:850000,total:850000,dailyPrice:850000,affordableDays:null,reasonCodes:['CATALOG_PRICE','MODEL_MATCH']};
+ await send('KDrive có Xpander không');
+ await respond(take('/ai/chat'),reply('KDrive có mẫu Mitsubishi Xpander. Bạn nhận xe ngày nào?',{intent:'ASK_MISSING',criteria:{askedField:'pickupDate',vehicleModel:'Mitsubishi Xpander'},missing:['pickupDate','returnDate','pickupBranchId'],cards:[model]}));
+ assert.equal(c.querySelector('[role="alert"]'),null);
+ const last=[...c.querySelectorAll('.assistant-chat-cards')].at(-1);
+ assert.match(last.textContent,/Đúng mẫu bạn hỏi/);
+ assert.match(last.textContent,/Giá niêm yết tham khảo/,'no budget: no affordable-day estimate');
+});
+
+test('DEMO-W6 a search-result card with a question, or with an answer, is still rejected',async()=>{
+ await mount();await open();
+ for(const [intent,cards] of [['ASK_MISSING',[card('v1',2000000)]],['ASK_MISSING',[{...card('d1',700000),rentalDays:1,reasonCodes:['DAY_AVAILABLE']},card('v1',2000000)]],
+   ['ANSWER',[{...card('d1',700000),rentalDays:1,reasonCodes:['DAY_AVAILABLE']}]]]){
+  await send('Tìm xe');await respond(take('/ai/chat'),reply('x',{intent,cards,missing:intent==='ASK_MISSING'?['returnDate']:[]}));
+  assert.ok(c.querySelector('[role="alert"]'),intent+' '+cards.map(k=>k.reasonCodes).join('|'));
+  assert.equal(bubbles().some(b=>b.includes('Trợ lý: x')),false);
+ }
+ const unbudgeted={...card('v1',650000),rentalDays:1,rentalTotal:650000,total:650000,dailyPrice:650000,affordableDays:0,reasonCodes:['CATALOG_PRICE']};
+ await send('Gợi ý xe');await respond(take('/ai/chat'),found([unbudgeted],{budgetVndTotal:3000000,budgetPeriod:'TOTAL'}));
+ assert.match(c.textContent,/Phản hồi của trợ lý không hợp lệ/,'an estimate of zero days is still malformed');
+});
+
 test('TS7 daily catalog does not present daily budget as a total-day estimate',async()=>{
  await mount();await open();await send('1 triệu mỗi ngày, gợi ý xe');
  const catalog={...card('v1',650000),rentalDays:1,rentalTotal:650000,oneWayFee:0,total:650000,dailyPrice:650000,affordableDays:1,reasonCodes:['CATALOG_PRICE']};

@@ -50,7 +50,7 @@ class CancelBoundaryFlywayHistoryTest {
                 Function.identity()
             ));
 
-        assertEquals(Set.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"), applied.keySet(), "Expected V1 through V20, including Java V9.");
+        assertEquals(Set.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"), applied.keySet(), "Expected V1 through V25, including Java V9.");
         assertMigration(applied.get("1"), "rental schema");
         assertMigration(applied.get("2"), "incident audit and review vehicle");
         assertMigration(applied.get("3"), "vehicle creation time");
@@ -71,6 +71,11 @@ class CancelBoundaryFlywayHistoryTest {
         assertMigration(applied.get("18"), "violation notices");
         assertMigration(applied.get("19"), "incident compensation");
         assertMigration(applied.get("20"), "branch coordinates");
+        assertMigration(applied.get("21"), "vehicle spec history");
+        assertMigration(applied.get("22"), "condition photos");
+        assertMigration(applied.get("23"), "vehicle transfer history");
+        assertMigration(applied.get("24"), "vehicle document expiry");
+        assertMigration(applied.get("25"), "vehicle swap");
         assertEquals(Integer.valueOf(202610241), applied.get("9").getChecksum());
     }
 

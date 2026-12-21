@@ -5,8 +5,9 @@ export const CONTRACT_ACCEPTANCE_VERSION = "contract-2026-11-12-v2";
 /** Reads GET /bookings/{id}/contract (a list with at most one row). */
 export function contractAcceptance(data) {
   const row = Array.isArray(data) ? data[0] : data;
-  if (!row) return { issued: false, required: false, acceptedAt: null };
-  return { issued: true, required: row.terms_version === CONTRACT_ACCEPTANCE_VERSION, acceptedAt: row.accepted_at ?? null };
+  if (!row) return { issued: false, required: false, acceptedAt: null, revision: null };
+  // NV5c: a contract reissued after a car swap carries its revision; acceptance names the one the page shows.
+  return { issued: true, required: row.terms_version === CONTRACT_ACCEPTANCE_VERSION, acceptedAt: row.accepted_at ?? null, revision: row.revision ?? null };
 }
 
 export function handoverBlockedByContract(acceptance) {

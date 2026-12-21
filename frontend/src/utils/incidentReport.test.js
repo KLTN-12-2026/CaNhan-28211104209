@@ -456,3 +456,36 @@ test("profile claims show API error, debt amount, basis, deadline and owned book
   await act(async () => response(take("/incidents/my-claims", "get"), { claims: [], debt: { count: 0, total: 0 } }));
   assert.match(container.textContent, /Chưa có yêu cầu bồi thường/);assert.doesNotMatch(container.textContent, /Tài khoản có công nợ/);
 });
+
+// NV5 (21/12/2026): an incident that blocks the car locks it at once; the trips it can no longer serve are shown after.
+test("staff incident that blocks the car shows the affected bookings after saving; without blocking nothing is read", async () => {
+  const { container } = await mount("staff");
+  await act(async () => response(take("/bookings/c7-report-ui", "get"), {
+    booking: { id: "c7-report-ui", status: "IN_PROGRESS", version: 0, vehicleId: "car-9", vehicleName: "Xe sự cố" },
+    records: [{ kind: "HANDOVER", occurred_at: "2026-10-10T02:00:00Z" }],
+  }));
+  await act(async () => response(take("/incidents?bookingId=c7-report-ui", "get"), []));
+  const form = container.querySelector('[name="kind"]').closest("form");
+  setValue(form.querySelector('[name="description"]'), "Va quẹt");
+  form.querySelector('[name="blockVehicle"]').checked = true;
+  await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  const post = take("/incidents", "post");
+  assert.equal(JSON.parse(post.config.data).blockVehicle, true);
+  await act(async () => response(post, { id: "case-1" }));
+  await act(async () => response(take("/vehicles/car-9/maintenance-impact", "get"), { vehicleId: "car-9", vehicleStatus: "MAINTENANCE", revision: "r",
+    bookings: [{ bookingId: "next-trip", status: "CONFIRMED", startAt: "2026-11-04T17:00:00Z", endAt: "2026-11-06T16:59:59Z" }] }));
+  const panel = container.querySelector('[aria-label="Đơn bị ảnh hưởng do xe bảo trì"]');
+  assert.ok(panel);
+  assert.match(panel.textContent, /Xe sự cố/);
+  assert.match(panel.textContent, /Đơn next-trip · Đã xác nhận · 05\/11\/2026 – 06\/11\/2026/);
+
+  setValue(form.querySelector('[name="description"]'), "Trầy nhẹ");
+  form.querySelector('[name="blockVehicle"]').checked = false;
+  await act(async () => form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+  const second = requests.filter((item) => item.config.url === "/incidents" && item.config.method === "post" && !item.claimed)[0];
+  second.claimed = true;
+  assert.equal(JSON.parse(second.config.data).blockVehicle, false);
+  const reads = requests.filter((item) => item.config.url === "/vehicles/car-9/maintenance-impact").length;
+  await act(async () => response(second, { id: "case-2" }));
+  assert.equal(requests.filter((item) => item.config.url === "/vehicles/car-9/maintenance-impact").length, reads, "no new read without blocking");
+});

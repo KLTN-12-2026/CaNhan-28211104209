@@ -30,16 +30,65 @@ import java.util.*;
    b.rentalTotal,b.oneWayFee,b.total,b.policyVersion,b.rentalDays,b.depositRequired,b.depositAmount,b.depositPolicy,null,
    b.returnPolicyVersion!=null?returnPolicies.view(b.returnPolicyVersion,b.returnPolicySnapshot,b.returnPolicyAcceptedAt):null,b.rentalBalancePolicy!=null));
  }
- public void issueDeposit(BookingService.View b){
-  write(new Source(b.id(),b.userId(),b.vehicleId(),b.pickupBranchId(),b.returnBranchId(),b.customerName(),b.vehicleName(),b.pickupName(),b.returnName(),b.startAt(),b.endAt(),
-   b.rentalTotal(),b.oneWayFee(),b.total(),b.policyVersion(),b.rentalDays(),b.deposit().required(),b.deposit().amount(),b.deposit().policy(),b.deposit(),b.returnPolicy(),b.rentalBalance()!=null));
+ public void issueDeposit(BookingService.View b){write(source(b));}
+ private Source source(BookingService.View b){
+  return new Source(b.id(),b.userId(),b.vehicleId(),b.pickupBranchId(),b.returnBranchId(),b.customerName(),b.vehicleName(),b.pickupName(),b.returnName(),b.startAt(),b.endAt(),
+   b.rentalTotal(),b.oneWayFee(),b.total(),b.policyVersion(),b.rentalDays(),b.deposit().required(),b.deposit().amount(),b.deposit().policy(),b.deposit(),b.returnPolicy(),b.rentalBalance()!=null);
  }
- public Object get(String bookingId){return jdbc.queryForList("select id,issued_at,snapshot,terms_version,accepted_at from contracts where booking_id=?",bookingId);}
+ public Object get(String bookingId){return jdbc.queryForList("select id,issued_at,snapshot,terms_version,accepted_at,revision from contracts where booking_id=?",bookingId);}
+
+ /**
+  * NV5c: the booking moved to another car with the customer's consent. The same contract row gets a new revision built from
+  * the booking as it is now (same number, price and deposit); the exact previous snapshot is kept in revision_history and the
+  * customer must press "Đồng ý" again before handover, whatever terms the earlier revision used.
+  */
+ public void reissue(BookingService.View b,String reason){
+  var rows=jdbc.queryForList("select id,issued_at,snapshot,terms_version,accepted_at,revision,revision_history from contracts where booking_id=? for update",b.id());
+  if(rows.isEmpty())throw DomainException.conflict("Đơn chưa có hợp đồng để phát hành lại.");
+  var old=rows.get(0);int revision=((Number)old.get("revision")).intValue();
+  Instant issuedAt=clock.instant();
+  try{
+   var archived=new LinkedHashMap<String,Object>();
+   archived.put("revision",revision);archived.put("issuedAt",String.valueOf(toInstant(old.get("issued_at"))));archived.put("termsVersion",old.get("terms_version"));
+   archived.put("acceptedAt",old.get("accepted_at")==null?null:String.valueOf(toInstant(old.get("accepted_at"))));archived.put("supersededAt",issuedAt.toString());archived.put("reason",reason);
+   archived.put("snapshot",json.readTree((String)old.get("snapshot")));
+   var history=new ArrayList<Object>();
+   if(old.get("revision_history")!=null)history.addAll(json.readValue((String)old.get("revision_history"),List.class));
+   history.add(archived);
+   String historyJson=json.writeValueAsString(history);
+   if(historyJson.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>60000)throw DomainException.conflict("Hợp đồng đã phát hành lại quá nhiều lần; vui lòng hủy đơn và đặt lại.");
+   // Only the car changes: every other agreed fact (parties, addresses, money, deposit, return policy, number) is copied from the previous revision.
+   var snapshot=json.readValue((String)old.get("snapshot"),LinkedHashMap.class);
+   var p=parties.find(b.userId(),b.vehicleId(),b.pickupBranchId(),b.returnBranchId());
+   snapshot.put("vehicle",b.vehicleName());snapshot.put("vehiclePlate",p.vehiclePlate());snapshot.put("vehicleSeats",p.vehicleSeats());snapshot.put("vehicleTransmission",p.vehicleTransmission());
+   snapshot.put("issuedAt",issuedAt);
+   // A contract issued without the acceptance step keeps every agreed article; only "Hiệu lực" is swapped for the wording that
+   // needs the customer's "Đồng ý" (the reissue always does). Nothing else is rebuilt from today's settings (hotline, policies).
+   if(!ContractTerms.acceptanceRequired((String)old.get("terms_version")))snapshot.put("articles",withAcceptance(snapshot.get("articles"),issuedAt,b));
+   snapshot.put("revision",revision+1);snapshot.put("revisionReason",reason);
+   jdbc.update("update contracts set issued_at=?,snapshot=?,terms_version=?,accepted_at=null,revision=?,revision_history=? where id=?",
+    java.sql.Timestamp.from(issuedAt),json.writeValueAsString(snapshot),ContractTerms.VERSION,revision+1,historyJson,old.get("id"));
+  }catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+ }
+ @SuppressWarnings("unchecked")
+ private List<Object> withAcceptance(Object stored,Instant issuedAt,BookingService.View b){
+  var articles=new ArrayList<Object>(stored instanceof List<?> l?l:List.of());
+  var rebuilt=(List<?>)snapshot(source(b),issuedAt,true).get("articles");
+  var effect=new LinkedHashMap<String,Object>(json.convertValue(rebuilt.stream().filter(a->"Hiệu lực".equals(json.convertValue(a,Map.class).get("title"))).findFirst().orElseThrow(),Map.class));
+  for(int i=0;i<articles.size();i++)if(articles.get(i) instanceof Map<?,?> m&&"Hiệu lực".equals(m.get("title"))){effect.put("number",m.get("number"));articles.set(i,effect);return articles;}
+  effect.put("number",articles.size()+1);articles.add(effect);return articles;
+ }
+ private static Instant toInstant(Object value){return value instanceof java.sql.Timestamp t?t.toInstant():value instanceof java.time.OffsetDateTime o?o.toInstant():value instanceof java.time.LocalDateTime l?l.atZone(ZoneOffset.UTC).toInstant():(Instant)value;}
 
  /** L8: the customer accepts the contract once; a repeated press keeps the first time. Older contracts do not take an acceptance. */
- public void accept(String bookingId,Instant now){
-  var rows=jdbc.queryForList("select terms_version,accepted_at from contracts where booking_id=? for update",bookingId);
+ public void accept(String bookingId,Instant now){accept(bookingId,now,null);}
+ /** NV5c: a page that shows an older revision cannot accept the reissued contract it has not shown. */
+ public void accept(String bookingId,Instant now,Integer expectedRevision){
+  var rows=jdbc.queryForList("select terms_version,accepted_at,revision from contracts where booking_id=? for update",bookingId);
   if(rows.isEmpty())throw DomainException.conflict("Hợp đồng chưa được phát hành.");
+  int stored=((Number)rows.get(0).get("revision")).intValue();
+  // A reissued contract (revision > 1) is accepted only by a page that names the revision it shows; revision 1 keeps older pages working.
+  if(expectedRevision==null?stored>1:expectedRevision!=stored)throw DomainException.conflict("Hợp đồng đã được phát hành lại. Vui lòng tải lại và xem bản mới trước khi đồng ý.");
   if(!ContractTerms.acceptanceRequired((String)rows.get(0).get("terms_version")))throw DomainException.conflict("Hợp đồng này lập trước khi có bước đồng ý trên hệ thống; không cần bấm đồng ý.");
   if(rows.get(0).get("accepted_at")!=null)return;
   jdbc.update("update contracts set accepted_at=? where booking_id=? and accepted_at is null",java.sql.Timestamp.from(now),bookingId);
@@ -55,6 +104,11 @@ import java.util.*;
 
  private void write(Source s){
   Instant issuedAt=clock.instant();
+  var snapshot=snapshot(s,issuedAt,acceptanceEnabled);
+  try{jdbc.update("insert into contracts(id,booking_id,issued_at,snapshot,terms_version) values(?,?,?,?,?)",UUID.randomUUID().toString(),s.id(),java.sql.Timestamp.from(issuedAt),json.writeValueAsString(snapshot),acceptanceEnabled?ContractTerms.VERSION:ContractTerms.VERSION_L7);}
+  catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+ }
+ private LinkedHashMap<String,Object> snapshot(Source s,Instant issuedAt,boolean acceptanceRequired){
   var p=parties.find(s.userId(),s.vehicleId(),s.pickupBranchId(),s.returnBranchId());
   long deposit=s.depositRequired()?Math.max(0,Math.min(s.depositAmount(),s.total())):0;
   long remaining=s.depositRequired()?s.total()-deposit:s.total();
@@ -75,9 +129,8 @@ import java.util.*;
   snapshot.put("depositAmount",deposit);snapshot.put("remainingRent",remaining);
   snapshot.put("policyVersion",s.policyVersion());
   if(s.returnPolicy()!=null)snapshot.put("returnPolicy",s.returnPolicy());
-  snapshot.put("articles",ContractTerms.articles(new ContractTerms.Facts(s.depositRequired(),deposit,s.depositPolicy(),remaining,s.rentalBalancePolicy(),s.returnPolicy()!=null,hotline,acceptanceEnabled)));
+  snapshot.put("articles",ContractTerms.articles(new ContractTerms.Facts(s.depositRequired(),deposit,s.depositPolicy(),remaining,s.rentalBalancePolicy(),s.returnPolicy()!=null,hotline,acceptanceRequired)));
   snapshot.put("termsNote",ContractTerms.NOTE);
-  try{jdbc.update("insert into contracts(id,booking_id,issued_at,snapshot,terms_version) values(?,?,?,?,?)",UUID.randomUUID().toString(),s.id(),java.sql.Timestamp.from(issuedAt),json.writeValueAsString(snapshot),acceptanceEnabled?ContractTerms.VERSION:ContractTerms.VERSION_L7);}
-  catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException(e);}
+  return snapshot;
  }
 }

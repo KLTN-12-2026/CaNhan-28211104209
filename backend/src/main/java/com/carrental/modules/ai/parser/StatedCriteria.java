@@ -8,8 +8,14 @@ import java.util.regex.Pattern;
 final class StatedCriteria {
     static final String PICKUP="pickupBranchName", RETURN="returnBranchName", PEOPLE="passengers";
     private static final String DATE="(?:[0-9]{4} [0-9]{1,2} [0-9]{1,2}|[0-9]{1,2} [0-9]{1,2}(?: [0-9]{4})?)";
-    private static final Pattern ROLE=Pattern.compile("^(?:toi )?(nhan|tra)(?: xe)? (.+)$");
-    private static final Pattern OTHER_ROLE=Pattern.compile(" (?:roi |va )?(?:nhan|tra)(?: xe)? (?=(?:tai |o |kdrive |chi nhanh |[0-9]))");
+    // DEMO-H2 (chat-v8 V8-08): a settling word may open the clause, "chốt nhận ở Hà Nội …", "ok vậy nhận …".
+    // C-CHAT-TRIP-ENDS (website 15/12/2026): so may a word of intent, "tôi sẽ nhận …", "mình dự định nhận …", "em muốn nhận …";
+    // "còn nhận …" after a comma is the other end. A supposition anywhere in the message ("nếu …, tôi sẽ nhận …") binds no
+    // end by role, since clauses are split at commas; it and an alternative ("hoặc") are left to the model.
+    private static final Pattern ROLE=Pattern.compile("^(?:(?:toi|minh|em|ok|oke|vay|the|thoi|chot|quyet|se|dinh|du dinh|muon|con) ){0,3}(nhan|tra)(?: xe)? (.+)$");
+    private static final Pattern SUPPOSITION=Pattern.compile("\\b(?:neu|gia su|gia nhu|truong hop|lo nhu|phong khi)\\b");
+    // After "rồi"/"và" the second role may name the branch directly, "… rồi trả Đà Nẵng ngày 13/02/2027".
+    private static final Pattern OTHER_ROLE=Pattern.compile(" (?:(?:roi|va) (?:nhan|tra)(?: xe)? |(?:nhan|tra)(?: xe)? (?=(?:tai |o |kdrive |chi nhanh |[0-9])))");
     private static final Pattern UNKNOWN=Pattern.compile("\\bchua (?:chon|quyet|biet) (?:chi nhanh|diem|noi) (nhan|tra)\\b");
     private static final Pattern UNSET=Pattern.compile("\\b(?:chi nhanh|diem|noi) (nhan|tra) (?:van |dang )?(?:chua (?:chon|chot|quyet|biet)|de trong)\\b");
     private static final Pattern BOTH_UNSET=Pattern.compile("\\b(?:diem|noi|chi nhanh) nhan (?:va|lan) (?:(?:diem|noi|chi nhanh) )?tra (?:van |dang )?(?:de trong|chua (?:chon|chot|quyet|biet))\\b");
@@ -22,6 +28,7 @@ final class StatedCriteria {
     static Map<String,String> from(String text,List<String> mentionedNames){
         Map<String,String> fields=new LinkedHashMap<>();
         if(words(text).matches(".*\\b(?:doi y|thay doi|thay vi|dinh chinh|da chot|chot lai)\\b.*"))return fields;
+        boolean supposed=SUPPOSITION.matcher(words(text)).find();
         for(String part:text.split("(?iuU)[;!?\\n]|,(?!\\s*(?:hoặc|hoac|hay)\\b)|\\.(?=\\s|$)")){
             // Keep Vietnamese "đừng" (don't) distinct from "dùng" (use) before accent folding.
             String clause=words(Normalizer.normalize(part,Normalizer.Form.NFC).replaceAll("(?iuU)\\bđừng\\b","không"));
@@ -45,13 +52,13 @@ final class StatedCriteria {
             while(unset.find())merge(fields,key(unset.group(1)),null);
             if(BOTH_UNSET.matcher(clause).find()){merge(fields,PICKUP,null);merge(fields,RETURN,null);}
             var role=ROLE.matcher(clause);
-            if(role.matches()){
+            if(role.matches()&&!supposed){
                 String tail=role.group(2);
                 var boundary=OTHER_ROLE.matcher(tail);
                 if(boundary.find()){
                     addRole(fields,key(role.group(1)),tail.substring(0,boundary.start()),mentionedNames);
                     var second=ROLE.matcher(tail.substring(boundary.start()).strip().replaceFirst("^(?:roi|va) ",""));
-                    if(second.matches())addRole(fields,key(second.group(1)),second.group(2),mentionedNames);
+                    if(second.matches())addRole(fields,key(second.group(1)),second.group(2).replaceFirst(" (?:nha|nhe|nhé|a|ha|nhen|luon)$",""),mentionedNames);
                 }else addRole(fields,key(role.group(1)),tail,mentionedNames);
             }
             if(mentionedNames.size()==1 && !clause.matches(".*\\b(?:hoac|hay)\\b.*")){
@@ -68,7 +75,33 @@ final class StatedCriteria {
                 merge(fields,PEOPLE,null);
             }
         }
+        if(!fields.containsKey(PICKUP)&&!fields.containsKey(RETURN)&&!supposed)fields.putAll(pair(text,mentionedNames));
         return fields;
+    }
+    /**
+     * CHAT-BRANCH-PAIR (website 17/12/2026): exactly two branches, each written right after its own end in the same
+     * message ("nhận ở đà nẵng và trả ở huế", "lấy xe tại KDrive Đà Nẵng ngày 20/12/2026 trả tại KDrive Huế"). Each
+     * branch must follow one end word only (optionally "xe", a date, "ở/tại", "chi nhánh") and the two ends must differ.
+     * A negation, a change of mind or an alternative anywhere binds nothing; the model's draft then stands.
+     */
+    static Map<String,String> pair(String text,List<String> names){
+        if(names.size()!=2)return Map.of();
+        String w=QUESTION_END.matcher(words(text)).replaceFirst("");
+        if(NEGATED.matcher(w).find()||CHANGE.matcher(w).find())return Map.of();
+        Map<String,String> out=new LinkedHashMap<>();
+        for(String name:names){
+            var m=Pattern.compile("(?<![a-z0-9])(nhan|lay|tra)(?: xe)?(?: (?:ngay |vao )?"+DATE+")?(?: (?:o|tai))?(?: chi nhanh)? "
+                +namePattern(name,false)+"(?![a-z0-9])").matcher(w);
+            String end=null;
+            while(m.find()){
+                String found="tra".equals(m.group(1))?RETURN:PICKUP;
+                if(end!=null&&!end.equals(found))return Map.of();
+                end=found;
+            }
+            if(end==null||out.containsKey(end))return Map.of();
+            out.put(end,name);
+        }
+        return out;
     }
     private static String key(String role){return "nhan".equals(role)?PICKUP:RETURN;}
     private static void merge(Map<String,String> fields,String key,String value){
@@ -107,13 +140,16 @@ final class StatedCriteria {
         return Pattern.compile("(?<![a-z0-9])(?:nhantra|nhan|tra)?"+namePattern(name,false)+"(?![a-z0-9])").matcher(words).find();
     }
     private static final Pattern RETURN_SIDE=Pattern.compile("\\b(?:tra|ket thuc)\\b");
+    private static final Pattern QUESTION_END=Pattern.compile("(?<! thi| la| cung)(?: (?:duoc|dc))? khong(?: (?:a|nhi|vay|ha|nhe|ta))?$");
     private static final Pattern CHANGE=Pattern.compile("\\b(?:hoac|hay|doi y|thay doi|thay vi|dinh chinh)\\b");
     /**
      * L15: the text names the branch as a bare place ("thuê xe ở đà nẵng", "tại KDrive Hà Nội"), with no word for the
      * return end, no negation and no alternative. The chat search may then take it as the pickup branch.
      */
     static boolean barePlace(String text,String branchName){
-        String w=words(text);
+        // DEMO-W5: a closing question word ("... co xe nao dang ranh khong", "duoc khong a") asks, it does not negate;
+        // "... thi khong" still does.
+        String w=QUESTION_END.matcher(words(text)).replaceFirst("");
         if(RETURN_SIDE.matcher(w).find()||NEGATED.matcher(w).find()||CHANGE.matcher(w).find())return false;
         // FT1: "ngoài HN", "ở ngoài Hà Nội" (spoken in the centre and south for "up in Hà Nội") is a bare place too;
         // "ngoài Đà Nẵng ra" (besides Đà Nẵng) is not.

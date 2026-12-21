@@ -447,4 +447,74 @@ class TripRouteHttpTest {
         }
         return null;
     }
+
+    // P7b: the chat lists catalog places along a branch-to-branch route, without the model and without the allowance.
+    private JsonNode chat(String message) throws Exception {
+        return ok(send(post("/api/v1/ai/chat"), user, Map.of("message", message)));
+    }
+
+    @Test
+    void chatListsVerifiedPlacesAlongTheRouteWithTheApprovedEntryAndNoAllowance() throws Exception {
+        var answer = chat("Từ Đà Nẵng · mẫu đến Hà Nội · mẫu có chỗ nào tham quan ghé được không?");
+        assertEquals("ANSWER", answer.path("intent").asText());
+        assertEquals(List.of("K-D07"), answer.path("citations").findValuesAsText("id"));
+        var places = answer.path("routePlaces");
+        assertEquals("VERIFIED", places.path("status").asText());
+        assertEquals("dn", places.path("pickupBranchId").asText());
+        assertEquals("hn", places.path("returnBranchId").asText());
+        assertEquals(List.of(near1), ids(places.path("places")), "near2 has no verified detour; far, inactive and off-corridor places stay out");
+        assertEquals(2.0, places.path("places").get(0).path("detourKm").asDouble(), 0.001);
+        String reply = answer.path("reply").asText();
+        assertTrue(reply.contains("1. Điểm gần đầu tuyến (Tham quan lộ trình) — đi vòng thêm khoảng 2 km"), reply);
+        assertFalse(reply.contains("Điểm gần cuối tuyến") || reply.contains("Điểm xa tuyến") || reply.contains("nổi bật"), reply);
+        assertEquals(0, answer.path("quota").path("used").asInt(), "answered without the model: no allowance used");
+    }
+
+    @Test
+    void chatSaysWhenTheRouteCannotBeComputedAndKeepsTheGuideOtherwise() throws Exception {
+        stubRouting(Status.NO_ROUTE);
+        var none = chat("từ Đà Nẵng · mẫu tới Hà Nội · mẫu có điểm tham quan nào không");
+        assertEquals("NO_ROUTE", none.path("routePlaces").path("status").asText());
+        assertEquals(0, none.path("routePlaces").path("places").size());
+        assertTrue(none.path("reply").asText().startsWith("Bản đồ định tuyến không tìm được đường lái xe"), none.path("reply").asText());
+        stubRouting(Status.UNAVAILABLE);
+        var down = chat("từ Đà Nẵng · mẫu đến Hà Nội · mẫu có điểm tham quan nào không");
+        assertEquals("UNAVAILABLE", down.path("routePlaces").path("status").asText());
+        assertTrue(down.path("reply").asText().startsWith("Dịch vụ định tuyến chưa phản hồi lúc này"), down.path("reply").asText());
+        stubRouting(Status.VERIFIED);
+        for (String guide : List.of("từ Đà Nẵng · mẫu đến Đà Nẵng · mẫu có điểm tham quan nào không",
+                "từ chi nhánh này đến chi nhánh kia có điểm tham quan nào không")) {
+            var answer = chat(guide);
+            assertTrue(answer.path("routePlaces").isNull() || answer.path("routePlaces").isMissingNode(), guide);
+            assertTrue(answer.path("reply").asText().contains("Lộ trình chuyến đi"), guide);
+        }
+    }
+
+    // NEWFEATURES F1: a route-places question during a search keeps the search and still carries the places and link.
+    @Test
+    void routePlacesDuringASearchKeepBothTheSearchAndThePlaces() throws Exception {
+        var criteria = new java.util.LinkedHashMap<String, Object>();
+        criteria.put("pickupDate", "2027-01-10"); criteria.put("returnDate", "2027-01-12");
+        criteria.put("pickupBranchId", "dn"); criteria.put("returnBranchId", "dn");
+        var answer = ok(send(post("/api/v1/ai/chat"), user, Map.of("message",
+            "Từ Đà Nẵng · mẫu đến Hà Nội · mẫu có chỗ nào tham quan ghé được không?", "criteria", criteria)));
+        assertEquals("VERIFIED", answer.path("routePlaces").path("status").asText(), answer.toString());
+        assertEquals(List.of(near1), ids(answer.path("routePlaces").path("places")));
+        assertEquals("2027-01-10", answer.path("criteria").path("pickupDate").asText(), "the search stays: " + answer.path("criteria"));
+        assertEquals("dn", answer.path("criteria").path("pickupBranchId").asText());
+        assertEquals(0, answer.path("quota").path("used").asInt());
+    }
+
+    // NEWFEATURES F2: places near the road whose detours all fail are not reported as an empty catalog.
+    @Test
+    void placesNearTheRoadWithNoVerifiedDetourAreReportedAsUnavailable() throws Exception {
+        when(osrm.route(anyList(), any(AiRequestDeadline.class)))
+            .thenReturn(new OsrmRoutingClient.Estimate(Status.UNAVAILABLE, null, null, "© OpenStreetMap contributors"));
+        var answer = chat("Từ Đà Nẵng · mẫu đến Hà Nội · mẫu có chỗ nào tham quan ghé được không?");
+        assertEquals("UNAVAILABLE", answer.path("routePlaces").path("status").asText(), answer.toString());
+        assertEquals(0, answer.path("routePlaces").path("places").size());
+        String reply = answer.path("reply").asText();
+        assertTrue(reply.startsWith("Dịch vụ định tuyến chưa phản hồi lúc này"), reply);
+        assertFalse(reply.contains("chưa có điểm tham quan"), reply);
+    }
 }

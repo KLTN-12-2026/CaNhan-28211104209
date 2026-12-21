@@ -4,6 +4,10 @@ Cập nhật 03/12/2026: QR là kênh chuyển khoản thật; giao diện khôn
 
 ## Quy tắc
 
+Khách để quá hạn đóng cọc 2 lần trong 24 giờ (đơn đã được Staff duyệt cọc, khách chưa báo chuyển khoản, hết hạn khi chưa xác nhận) thì tạm chưa báo giá hoặc tạo đơn mới cho mọi xe, đến khi lần quá hạn gần nhất thứ hai qua 24 giờ; API trả 409 kèm giờ đặt lại (giờ Việt Nam). Không tính đơn chưa được duyệt cọc, đơn đã báo chuyển khoản, đơn đã hủy hoặc đã xác nhận.
+
+Khi khách báo giá hoặc tạo đơn trùng lịch với đơn PENDING còn hạn của tài khoản khác, API trả 409: "Xe đang được giữ tạm cho một yêu cầu khác trong thời gian này. Lượt giữ có thể hết hạn trong tối đa 2 giờ; bạn có thể thử lại sau hoặc chọn xe khác."
+
 Đơn mới khi cờ bật lưu snapshot `sandbox-deposit-30-v1`: cọc 30% tiền thuê làm tròn lên VND nguyên, không tính phí tuyến. Cọc tính vào tiền thuê, không là cọc thiệt hại. Đơn cũ không yêu cầu cọc. Hóa đơn vẫn thể hiện giá trị dịch vụ, không chứng minh đã thu đủ tiền.
 
 PENDING gồm chờ kiểm tra hồ sơ/chờ đóng cọc. Staff chi nhánh nhận duyệt ảnh GPLX và yêu cầu cọc. Hạn là mốc sớm hơn giữa duyệt +30 phút và hạn giữ lịch hiện có; duyệt lại không kéo dài. Backend kiểm lại GPLX, lịch, xe và hạn trước khi tự CONFIRMED, phát hành một hợp đồng. Không xác nhận thủ công đơn yêu cầu cọc. Đối chiếu bản gốc và bàn giao giữ nguyên.

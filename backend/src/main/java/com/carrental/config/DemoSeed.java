@@ -25,5 +25,7 @@ public class DemoSeed implements ApplicationRunner {
   jdbc.update("insert into vehicle_brands(id,name) values('toyota','Toyota'),('hyundai','Hyundai'),('mitsubishi','Mitsubishi')");
   jdbc.update("insert into vehicle_categories(id,name) values('sedan','Sedan'),('mpv','MPV'),('suv','SUV')");
   jdbc.update("insert into vehicles(id,name,plate,brand_id,category_id,home_branch_id,current_branch_id,seats,transmission,daily_price,status,description,version) values('v1','Toyota Vios','DEMO-001','toyota','sedan','dn','dn',5,'AUTO',650000,'ACTIVE','Xe mẫu cho kiểm thử.',0),('v2','Mitsubishi Xpander','DEMO-002','mitsubishi','mpv','hn','hn',7,'AUTO',850000,'ACTIVE','Xe mẫu cho kiểm thử.',0),('v3','Hyundai Accent','DEMO-003','hyundai','sedan','dn','dn',5,'AUTO',600000,'ACTIVE','Xe mẫu cho kiểm thử.',0)");
+  // NV7: sample cars carry sample papers valid until 2030 so the demo stays bookable; real cars need real dates.
+  jdbc.update("update vehicles set inspection_expires_on=DATE '2030-12-31', insurance_expires_on=DATE '2030-12-31'");
  }
 }

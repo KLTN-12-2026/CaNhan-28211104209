@@ -54,8 +54,28 @@ record ExplicitBudget(boolean fixed, Long value) {
     private static String fold(String text){
         String normalized=Normalizer.normalize(text,Normalizer.Form.NFC)
             .replaceAll("(?iuU)\\bngàn\\b","nghìn").replaceAll("(?iuU)\\bđừng\\b","không");
-        return Normalizer.normalize(normalized,Normalizer.Form.NFD).replaceAll("\\p{M}","")
-            .toLowerCase(Locale.ROOT).replace('đ','d');
+        return shortUnits(Normalizer.normalize(normalized,Normalizer.Form.NFD).replaceAll("\\p{M}","")
+            .toLowerCase(Locale.ROOT).replace('đ','d'));
+    }
+
+    private static final Pattern MILLION_AND=Pattern.compile("(?<![a-z0-9.,])([0-9]{1,3})\\s*tr([0-9]{1,3})(?![a-z0-9])");
+    private static final Pattern SHORT_UNIT=Pattern.compile("(?<![a-z0-9.,])([0-9]+(?:[.,][0-9]+)*)\\s*(k|tr)(?![a-z0-9])");
+
+    /**
+     * P3-BUDGET-SHORT: amounts written the short way read as the long units the rules already know. "700k" is
+     * 700 nghin, "3tr" is 3 trieu (no "cu": unaccented "2 cụ" is two elderly people), and "1tr2"/"1tr25"/"1tr250" are 1,200,000/1,250,000/1,250,000 dong. A "k"
+     * or "tr" only counts straight after a number, so "k" meaning "không" is never an amount.
+     */
+    static String shortUnits(String words){
+        var m=MILLION_AND.matcher(words);
+        var out=new StringBuilder();
+        while(m.find()){
+            String rest=m.group(2);
+            long value=Long.parseLong(m.group(1))*1_000_000L+Long.parseLong((rest+"000000").substring(0,6));
+            m.appendReplacement(out,value+" dong");
+        }
+        m.appendTail(out);
+        return SHORT_UNIT.matcher(out.toString()).replaceAll(r->r.group(1)+(r.group(2).equals("k")?" nghin":" trieu"));
     }
 
     /**

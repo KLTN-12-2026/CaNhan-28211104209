@@ -6,9 +6,12 @@ import com.carrental.modules.ai.AiRequestDeadline;
 import com.carrental.security.Actor;
 import com.carrental.security.VerifiedEmailGuard;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import com.carrental.modules.ai.knowledge.KnowledgeBase;
 import com.carrental.modules.ai.knowledge.KnowledgeRetriever;
+import com.carrental.modules.ai.itinerary.service.ItineraryChatPlanner;
 import com.carrental.modules.ai.parser.CriteriaResolver;
+import com.carrental.modules.ai.routing.TripRouteService;
 import com.carrental.modules.booking.service.RentalBranchCatalog;
 import java.text.Normalizer;
 import java.util.*;
@@ -96,7 +99,23 @@ public class ChatService {
         /** RT-P1-CONFIRM3: with NOT_CONFIRMED, the second look got no usable verdict from the provider (not a valid "no"). */
         CONFIRM_UNAVAILABLE,
         /** FT1: asks whether a pickup at one branch and a return at another is allowed; the route entry, without the model. */
-        ROUTE_QUESTION
+        ROUTE_QUESTION,
+        /** A2.2: asks where KDrive has branches; the ACTIVE branches and the approved rule, without the model or the allowance. */
+        BRANCH_QUESTION,
+        /** C-ITIN-CHAT: a one-day sightseeing plan (or an ask-back for it) computed by the backend; no model. */
+        ITINERARY_ADVICE,
+        /** A permitted model failure was handled by backend rules without charging the customer's allowance. */
+        MODEL_FAILURE_FALLBACK,
+        /** Model failure followed by the approved injection refusal. */
+        FALLBACK_REFUSAL,
+        /** Model failure followed by an exact approved question's text. */
+        FALLBACK_KNOWLEDGE,
+        /** Model failure followed by a vehicle search using only criteria read by rules. */
+        FALLBACK_SEARCH,
+        /** Model failure with an unreadable revision: ask again and retain the search criteria. */
+        FALLBACK_ASK_AGAIN,
+        /** Model failure with no grounded answer: offer the approved no-information reply. */
+        FALLBACK_NO_INFO
     }
     /** FT1: the approved entry on picking up at one branch and returning at another. */
     static final String ROUTE_ENTRY = "K-D02";
@@ -105,13 +124,32 @@ public class ChatService {
     public record Option(String id, String title) {}
 
     /**
+     * C-ITIN-CHAT2 (14/12/2026): what a sightseeing answer read, for the button that opens "Lập hành trình" filled in.
+     * Every field may be null (asked back); ISO date, "HH:mm" times; {@code startLocationId} is the first stop of a
+     * plan the backend verified.
+     */
+    public record ItineraryLink(String startBranchId, String tripDate, String startTime, String endTime, String startLocationId) {}
+
+    /**
      * {@code criteria}, {@code missing} and {@code cards} are set only for a vehicle-search turn; {@code options}
      * only for a CLARIFY turn or the approved "no information" reply; {@code followUps} (L4) only when the message
      * held further questions than the one answered.
      */
     public record Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
                          ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
-                         List<Option> options, List<Option> followUps) {
+                         List<Option> options, List<Option> followUps, ChatRoutePlaces.View routePlaces, ItineraryLink itinerary) {
+        public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
+                      ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
+                      List<Option> options, List<Option> followUps, ChatRoutePlaces.View routePlaces) {
+            this(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, options, followUps, routePlaces, null);
+        }
+
+        public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
+                      ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
+                      List<Option> options, List<Option> followUps) {
+            this(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, options, followUps, null);
+        }
+
         public Answer(String intent, String reply, List<String> citations, String knowledgeVersion, List<Guard> guards,
                       ChatVehicleSearch.Session criteria, List<String> missing, List<ChatVehicleSearch.Card> cards,
                       List<Option> options) {
@@ -128,7 +166,13 @@ public class ChatService {
         }
 
         Answer withOptions(List<Option> more) {
-            return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more), followUps);
+            return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, List.copyOf(more), followUps,
+                routePlaces, itinerary);
+        }
+
+        Answer withItinerary(ItineraryLink link) {
+            return new Answer(intent, reply, citations, knowledgeVersion, guards, criteria, missing, cards, options, followUps,
+                routePlaces, link);
         }
 
         /**
@@ -144,7 +188,7 @@ public class ChatService {
             marked.add(Guard.MULTI_QUESTION);
             if (kept.stream().anyMatch(o -> suggested.contains(o.id()))) marked.add(Guard.FOLLOW_UP_SUGGESTED);
             return new Answer(intent, reply, citations, knowledgeVersion, List.copyOf(marked), criteria, missing, cards, options,
-                List.copyOf(kept));
+                List.copyOf(kept), routePlaces, itinerary);
         }
     }
 
@@ -204,7 +248,14 @@ public class ChatService {
     private final ChatPromptBuilder builder;
     private final ObjectProvider<ChatModel> model;
     private final AiDailyQuota quota;
+    private final boolean fallbackEnabled;
     @Autowired private VerifiedEmailGuard emailVerification;
+    /** P7b: lists catalog places along a branch-to-branch route; absent in unit tests built without Spring. */
+    @Autowired(required = false) private TripRouteService routes;
+    void routes(TripRouteService routes) { this.routes = routes; }
+    /** C-ITIN-CHAT: one-day sightseeing plans for the chat; absent in unit tests built without Spring. */
+    @Autowired(required = false) private ItineraryChatPlanner itineraryPlanner;
+    void itineraryPlanner(ItineraryChatPlanner planner) { this.itineraryPlanner = planner; }
     private final ChatVehicleSearch search;
     private final ChatTimings timings;
     /** L5: per-day outcome counts, no content. */
@@ -226,10 +277,18 @@ public class ChatService {
         this(knowledge, retriever, builder, model, quota, search, timings, new ChatGaps(java.time.Clock.systemUTC()));
     }
 
-    @Autowired
     public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
                        ObjectProvider<ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
                        ChatTimings timings, ChatGaps gaps) {
+        this(knowledge, retriever, builder, model, quota, search, timings, gaps, false);
+    }
+
+    @Autowired
+    public ChatService(KnowledgeBase knowledge, KnowledgeRetriever retriever, ChatPromptBuilder builder,
+                       ObjectProvider<ChatModel> model, AiDailyQuota quota, ChatVehicleSearch search,
+                       ChatTimings timings, ChatGaps gaps,
+                       @Value("${app.ai-chat-fallback-enabled:false}") boolean fallbackEnabled) {
+        this.fallbackEnabled = fallbackEnabled;
         this.timings = timings;
         this.gaps = Objects.requireNonNull(gaps);
         this.knowledge = knowledge;
@@ -328,25 +387,24 @@ public class ChatService {
         try {
             var selected = model.getIfAvailable();
             if (selected != null) selected.checkHistory(history);
-            // L4: several questions in one message → the first is answered, the others become follow-up buttons.
-            String asked = message;
-            List<Option> followUps = List.of();
-            var suggested = new HashSet<String>();
+            // AICI-MULTI (17/12/2026, owner): several questions in one message are all answered in one reply (L4 offered
+            // the later ones as buttons). During a search, after a click or with an injection pattern the message stays whole.
             if (choice == null && session == null && message != null && !looksLikeInjection(message)) {
                 var parts = questions(message);
                 if (parts.size() >= 2) {
                     builder.build(message, history, List.of()); // the whole message is checked (400) as before
-                    followUps = followUps(parts, suggested);
-                    if (!followUps.isEmpty()) asked = parts.get(0);
+                    var all = answerEach(parts, history, deadline, actor, clock);
+                    timings.add(clock.finish(all.intent(), 200));
+                    timings.trace(clock.trace(all.intent(), all.guards()));
+                    gaps.record(all, knowledge.fallbackReply());
+                    return withFallbackNotice(all);
                 }
             }
-            clock.firstPartAsked = !asked.equals(message);
-            var answer = withSuggestions(asked, respond(asked, history, deadline, actor, session, choice, clock))
-                .withFollowUps(followUps, suggested);
+            var answer = withSuggestions(message, respond(message, history, deadline, actor, session, choice, clock));
             timings.add(clock.finish(answer.intent(), 200));
             timings.trace(clock.trace(answer.intent(), answer.guards()));
             gaps.record(answer, knowledge.fallbackReply());
-            return answer;
+            return withFallbackNotice(answer);
         } catch (DomainException e) {
             timings.add(clock.finish(null, e.status.value()));
             throw e;
@@ -375,6 +433,12 @@ public class ChatService {
      */
     private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
                            ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock) {
+        return respond(message, history, deadline, actor, session, choice, clock, quota);
+    }
+
+    /** As above; {@code allowance} is charged when the model answers (AICI-MULTI: once per message, not per question). */
+    private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
+                           ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock, AiDailyQuota allowance) {
         List<RentalBranchCatalog.Item> read = null;
         if (actor != null && search != null && session != null) {
             long t = System.nanoTime();
@@ -382,18 +446,19 @@ public class ChatService {
             clock.branchesNanos = ChatTimings.Clock.since(t);
             clock.branchReads++;
         }
-        var answer = respond(message, history, deadline, actor, session, choice, clock, read);
+        var answer = respond(message, history, deadline, actor, session, choice, clock, read, allowance);
         if (read == null || answer.criteria() != null || !Set.of("ANSWER", "OUT_OF_SCOPE", "CLARIFY").contains(answer.intent()))
             return answer;
         var kept = search.kept(session, read);
         if (kept == null) return answer;
+        // NEWFEATURES F1: the places listed along a route stay with the answer when the search is kept.
         return new Answer(answer.intent(), answer.reply(), answer.citations(), answer.knowledgeVersion(), answer.guards(),
-            kept, List.of(), List.of(), answer.options(), answer.followUps());
+            kept, List.of(), List.of(), answer.options(), answer.followUps(), answer.routePlaces(), answer.itinerary());
     }
 
     private Answer respond(String message, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline, Actor actor,
                            ChatVehicleSearch.Session session, String choice, ChatTimings.Clock clock,
-                           List<RentalBranchCatalog.Item> read) {
+                           List<RentalBranchCatalog.Item> read, AiDailyQuota allowance) {
         long t = System.nanoTime();
         var passages = retriever.retrieve(message);
         clock.passageIds = passages.stream().map(m -> m.entry().id()).distinct().toList();
@@ -423,6 +488,41 @@ public class ChatService {
                 clock.answeredWithoutModel = true;
                 return done("OUT_OF_SCOPE", refusal("K-G03"), List.of(), guards);
             }
+            String routeGuide = ChatRouteGuide.entry(message);
+            if (routeGuide != null) {
+                guards.add(Guard.ANSWERED_WITHOUT_MODEL);
+                clock.answeredWithoutModel = true;
+                var listed = ChatRouteGuide.PLACES.equals(routeGuide) ? placesAlong(actor, message, deadline) : null;
+                if (listed != null)
+                    return new Answer("ANSWER", ChatRoutePlaces.reply(listed), List.of(routeGuide), knowledge.version(), List.copyOf(guards),
+                        null, List.of(), List.of(), List.of(), List.of(), listed);
+                return done("ANSWER", approvedText(List.of(routeGuide)), List.of(routeGuide), guards);
+            }
+            var itineraryAsk = search != null && actor != null && "USER".equals(actor.role()) ? ChatItineraryAdvice.intent(message) : null;
+            if (itineraryAsk != null) {
+                // C-ITIN-CHAT (14/12/2026): "gợi ý lịch trình 1 ngày ở Đà Nẵng" is planned by the backend (OSRM,
+                // opening hours) and worded from its figures; no model, no allowance, nothing saved. C-ITIN-CHAT2: so is
+                // "điểm du lịch nào ở Đà Nẵng", with a reference list of nearby catalog places when no plan fits.
+                guards.add(Guard.ITINERARY_ADVICE);
+                guards.add(Guard.ANSWERED_WITHOUT_MODEL);
+                clock.answeredWithoutModel = true;
+                var advice = itineraryAdvice(actor, message, itineraryAsk, session, read, clock, deadline);
+                return done("ANSWER", advice.reply(), List.of(), guards).withItinerary(advice.link());
+            }
+        }
+        boolean searching = actor != null && search != null;
+        List<RentalBranchCatalog.Item> active = null;
+        if (searching && !injection && ChatBranchQuestions.cue(message) && knowledge.find(ChatBranchQuestions.ENTRY).isPresent()) {
+            // A2.2 (13/12/2026): "Sài Gòn có chi nhánh không", "có những chi nhánh nào": the backend answers from the
+            // ACTIVE branches it reads anyway; no model, no allowance. A search naming a branch is not caught here.
+            active = activeBranches(read, clock);
+            var asked = ChatBranchQuestions.read(message, active);
+            if (asked != null) {
+                guards.add(Guard.BRANCH_QUESTION);
+                clock.answeredWithoutModel = true;
+                return done("ANSWER", ChatBranchQuestions.reply(asked, active, approvedText(List.of(ChatBranchQuestions.ENTRY))),
+                    List.of(ChatBranchQuestions.ENTRY), guards);
+            }
         }
         if (!injection && session == null) {
             // L2: nothing asked, or too little to tell which entry: ask back with suggestions; no model, no allowance.
@@ -443,16 +543,8 @@ public class ChatService {
             clock.answeredWithoutModel = true; // P1-M1.4: the refusal is the backend's own; the timing log must say so
             return new Answer("OUT_OF_SCOPE", refusal("K-G01"), List.of(), knowledge.version(), List.copyOf(guards));
         }
-        boolean searching = actor != null && search != null;
         // R7: one read of the ACTIVE branches serves every step of this request.
-        List<RentalBranchCatalog.Item> active = List.of();
-        if (searching && read != null) active = read;
-        else if (searching) {
-            t = System.nanoTime();
-            active = search.activeBranches();
-            clock.branchesNanos = ChatTimings.Clock.since(t);
-            clock.branchReads++;
-        }
+        if (active == null) active = searching ? activeBranches(read, clock) : List.of();
         if (searching && session == null && !injection && search.asksAboutRoute(message, active)
                 && knowledge.find(ROUTE_ENTRY).isPresent()) {
             // FT1 (26/11/2026): "lấy xe ở Đà Nẵng rồi trả ngoài HN được không?" asks the one-way rule, not for vehicles.
@@ -494,12 +586,85 @@ public class ChatService {
             return finish(ask(engine, prompt, deadline, hints, clock), prompt, message, injection, guards, null, session, active, clock, deadline);
         // D4: the question counts once the backend has a complete answer for it. A backend failure after the model
         // replied (checks, vehicle search) gives the question back; the customer leaving afterwards does not.
-        try (var held = quota.reserve(actor)) {
-            var drafted = ask(engine, prompt, deadline, hints, clock);
+        try (var held = allowance.reserve(actor)) {
+            ChatContract.Reply drafted;
+            try {
+                drafted = ask(engine, prompt, deadline, hints, clock);
+            } catch (GeminiChatModel.CallFailure failure) {
+                if (!fallbackEnabled || !canFallback(failure, deadline)) throw failure;
+                return afterModelFailure(message, injection, guards, actor, session, active, clock);
+            }
             var answer = finish(drafted, prompt, message, injection, guards, actor, session, active, clock, deadline);
             held.commit();
             return answer;
         }
+    }
+
+    private static boolean canFallback(GeminiChatModel.CallFailure failure, AiRequestDeadline deadline) {
+        if (Thread.currentThread().isInterrupted()) return false;
+        // A client error from Gemini (bad key, forbidden, bad request) must surface even when reading
+        // its body then timed out or overflowed; only 429 among 4xx means "out of quota".
+        int provider = failure.providerStatus;
+        if (provider >= 400 && provider < 500 && provider != 429) return false;
+        boolean eligible = switch (failure.cause) {
+            case QUOTA, DAILY_LIMIT, CAPACITY, CONNECT, PROVIDER_TIMEOUT, ENVELOPE_INVALID,
+                 SCHEMA_INVALID, RESPONSE_TOO_LARGE -> true;
+            case PROVIDER_HTTP -> failure.providerStatus >= 500;
+            default -> false;
+        };
+        if (!eligible) return false;
+        try {
+            return deadline.remaining().compareTo(java.time.Duration.ZERO) > 0;
+        } catch (AiRequestDeadline.DeadlineExceededException expired) {
+            return false;
+        }
+    }
+
+    private Answer afterModelFailure(String message, boolean injection, List<Guard> guards, Actor actor,
+                                     ChatVehicleSearch.Session session, List<RentalBranchCatalog.Item> active,
+                                     ChatTimings.Clock clock) {
+        guards.add(Guard.MODEL_FAILURE_FALLBACK);
+        if (injection) {
+            guards.add(Guard.FALLBACK_REFUSAL);
+            return done("OUT_OF_SCOPE", refusal("K-G01"), List.of(), guards);
+        }
+        String approved = approvedQuestions.get(questionKey(message));
+        if (approved != null) {
+            guards.add(Guard.FALLBACK_KNOWLEDGE);
+            return done("ANSWER", approvedText(List.of(approved)), List.of(approved), guards);
+        }
+        ChatContract.Criteria draft = null;
+        if (search != null) {
+            if (session == null && search.plainSearchRequest(message, active)) draft = search.ruleDraft(message, active);
+            else if (session != null) draft = search.revisionInSearch(message, session, active);
+        }
+        if (draft != null) {
+            guards.add(Guard.FALLBACK_SEARCH);
+            var found = run(actor, message, draft, session, active, clock);
+            return new Answer(found.intent(), found.reply(), List.of(), knowledge.version(), List.copyOf(guards),
+                found.criteria(), found.missing(), found.cards());
+        }
+        if (session != null) {
+            guards.add(Guard.FALLBACK_ASK_AGAIN);
+            // ANSWER, not CLARIFY: the client requires suggested entries with CLARIFY; the search criteria are kept either way.
+            return done("ANSWER", "Trợ lý AI đang bận nên mình chưa hiểu thay đổi của bạn. Bạn ghi rõ ngày, chi nhánh, số người hoặc ngân sách muốn đổi giúp mình nhé.",
+                List.of(), guards);
+        }
+        guards.add(Guard.FALLBACK_NO_INFO);
+        return done("ANSWER", knowledge.fallbackReply(), List.of(), guards);
+    }
+
+    /** Append only after suggestions, follow-ups and gap accounting have seen the original approved wording. */
+    private static Answer withFallbackNotice(Answer answer) {
+        if (!answer.guards().contains(Guard.MODEL_FAILURE_FALLBACK)) return answer;
+        boolean noInfo = answer.guards().contains(Guard.FALLBACK_NO_INFO) || answer.guards().contains(Guard.FALLBACK_ASK_AGAIN);
+        String notice = noInfo
+            ? (answer.options().isEmpty() ? "Trợ lý AI tạm thời không khả dụng; bạn thử lại sau ít phút nhé."
+                : "Trợ lý AI tạm thời không khả dụng; bạn có thể chọn nội dung có sẵn bên dưới.")
+            : "Trợ lý AI đang bận nên mình trả lời theo dữ liệu có sẵn.";
+        return new Answer(answer.intent(), answer.reply() + "\n\n" + notice, answer.citations(), answer.knowledgeVersion(),
+            answer.guards(), answer.criteria(), answer.missing(), answer.cards(), answer.options(), answer.followUps(), answer.routePlaces(),
+            answer.itinerary());
     }
 
     private static ChatContract.Reply ask(ChatModel engine, ChatPromptBuilder.Prompt prompt, AiRequestDeadline deadline,
@@ -813,10 +978,12 @@ public class ChatService {
                 if (m.group(1) != null) {
                     if (!CriteriaResolver.endsWithQuestionWord(left)) continue;
                 } else {
-                    // G1 fix: "… trả Hà Nội được chứ, phí phát sinh bao nhiêu?": a comma alone splits only after a yes/no
-                    // question ("… không / chưa / được chứ") and before a question of its own; "Có xe 7 chỗ không, mình
-                    // cần gấp" and "… giấy tờ gì, đặt cọc bao nhiêu" stay one.
-                    if (!YES_NO_END.matcher(wordsOnly(left)).find() || !CriteriaResolver.endsWithQuestionWord(right)) continue;
+                    // G1 fix: "… trả Hà Nội được chứ, phí phát sinh bao nhiêu?": a comma splits after a yes/no question
+                    // ("… không / chưa / được chứ") and before a question of its own. AICI-MULTI (17/12/2026, owner):
+                    // also after a question closed by a question word, so "… giấy tờ gì, đặt cọc bao nhiêu?" is two;
+                    // "Có xe 7 chỗ không, mình cần gấp" and "Nếu trả muộn, phí tính thế nào?" stay one.
+                    boolean leftAsks = YES_NO_END.matcher(wordsOnly(left)).find() || CriteriaResolver.endsWithQuestionWord(left);
+                    if (!leftAsks || !CriteriaResolver.endsWithQuestionWord(right)) continue;
                 }
                 out.add(left.strip());
                 from = m.end();
@@ -853,8 +1020,143 @@ public class ChatService {
      * {@link #MAX_OPTIONS} applies after the answer's own entries are left out ({@link Answer#withFollowUps}).
      */
     private List<Option> followUps(List<String> parts, Set<String> suggested) {
+        return buttons(parts.subList(1, parts.size()), suggested);
+    }
+
+    /** AICI-MULTI: at most this many questions of one message are answered; any further one is offered as a button. */
+    static final int MAX_ANSWERED_QUESTIONS = 3;
+
+    /**
+     * AICI-MULTI (17/12/2026, owner): each question of the message goes through the same path as a message of its own,
+     * so every check still applies to it; a question that clearly matches one approved entry is answered with that entry
+     * without the model. The approved texts are joined in the order asked. A later question no entry answers, that the
+     * backend refuses or asks back, or that fails, keeps a paragraph of its own ("Về câu “…”: " + that reply) and its
+     * closest entries as buttons, so no question is dropped unseen. The allowance is charged at most once per message:
+     * by the first question the model answered (a model failure handled by backend rules charges nothing).
+     * When the first question is a vehicle search, a refusal, a question back, a route or an itinerary answer, it is
+     * answered alone and the other questions are offered as buttons, as L4 did; so is the first question failing.
+     */
+    private Answer answerEach(List<String> parts, List<ChatPromptBuilder.Turn> history, AiRequestDeadline deadline,
+                              Actor actor, ChatTimings.Clock clock) {
+        clock.firstPartAsked = true;
+        var asked = parts.subList(0, Math.min(parts.size(), MAX_ANSWERED_QUESTIONS));
+        var replies = new ArrayList<Answer>();
+        boolean charged = false;
+        List<RentalBranchCatalog.Item> active = null;
+        if (actor != null && search != null) {
+            long t = System.nanoTime();
+            active = search.activeBranches(); // read once for every question of the message
+            clock.branchesNanos = ChatTimings.Clock.since(t);
+            clock.branchReads++;
+        }
+        for (int i = 0; i < asked.size(); i++) {
+            String part = asked.get(i);
+            var partClock = i == 0 ? clock : new ChatTimings.Clock();
+            Answer a;
+            boolean failed = false;
+            String direct = directEntry(part, actor, active);
+            // A later question for the places along a route gets the approved route-places entry, not the place list.
+            if (i > 0 && ChatRouteGuide.PLACES.equals(ChatRouteGuide.entry(part))) direct = ChatRouteGuide.PLACES;
+            // A later vehicle search or itinerary is not run only to be dropped: it is offered as a button instead.
+            boolean later = i > 0 && direct == null && (ChatItineraryAdvice.intent(part) != null
+                || (search != null && actor != null && search.plainSearchRequest(part, active)));
+            try {
+                if (later) {
+                    a = new Answer("ANSWER", knowledge.fallbackReply(), List.of(), knowledge.version(), List.of(), null,
+                        List.of(), List.of(), buttons(List.of(part), new HashSet<>()));
+                } else if (direct != null) {
+                    partClock.passageIds = retriever.retrieve(part).stream().map(m -> m.entry().id()).distinct().toList();
+                    partClock.answeredWithoutModel = true;
+                    a = done("ANSWER", approvedText(List.of(direct)), List.of(direct), List.of(Guard.CLEAR_MATCH));
+                } else {
+                    a = withSuggestions(part, respond(part, history, deadline, actor, null, null, partClock, active,
+                        charged ? AiDailyQuota.unlimited() : quota));
+                }
+            } catch (DomainException | AiRequestDeadline.DeadlineExceededException e) {
+                if (i == 0) throw e;
+                failed = true; // the reservation, if any, was given back
+                // A later question that fails says so in its own paragraph, with the backend's own wording.
+                String why = e instanceof DomainException d ? d.getMessage() : ChatContract.unavailable().getMessage();
+                a = new Answer("ANSWER", why, List.of(), knowledge.version(), List.of(Guard.MULTI_QUESTION), null,
+                    List.of(), List.of(), buttons(List.of(part), new HashSet<>()));
+            } finally {
+                if (i > 0) {
+                    clock.modelCalled |= partClock.modelCalled;
+                    if (partClock.modelNanos != null)
+                        clock.modelNanos = (clock.modelNanos == null ? 0L : clock.modelNanos) + partClock.modelNanos;
+                    clock.retrieveNanos += partClock.retrieveNanos;
+                }
+            }
+            if (!failed && partClock.modelCalled && !a.guards().contains(Guard.MODEL_FAILURE_FALLBACK)) charged = true;
+            boolean standsAlone = a.criteria() != null || a.routePlaces() != null || a.itinerary() != null;
+            if (i == 0 && (standsAlone || !"ANSWER".equals(a.intent()))) return firstWithButtons(a, parts);
+            if (standsAlone) {
+                // A later vehicle search, route list or itinerary cannot be folded into text: it is offered as a button.
+                a = new Answer("ANSWER", knowledge.fallbackReply(), List.of(), knowledge.version(), List.of(), null,
+                    List.of(), List.of(), buttons(List.of(part), new HashSet<>()));
+            }
+            replies.add(a);
+        }
+        var cited = new LinkedHashSet<String>();
+        var paragraphs = new ArrayList<String>();
+        var guards = new ArrayList<Guard>();
+        var offered = new ArrayList<Option>();
+        var suggested = new HashSet<String>();
+        boolean allFallback = true;
+        for (int i = 0; i < replies.size(); i++) {
+            var a = replies.get(i);
+            a.guards().forEach(g -> { if (!guards.contains(g)) guards.add(g); });
+            if (a.citations().isEmpty()) {
+                if (!"ANSWER".equals(a.intent()) || !a.reply().equals(knowledge.fallbackReply())) allFallback = false;
+                paragraphs.add("Về câu “" + asked.get(i).strip() + "”: " + a.reply());
+                a.options().forEach(o -> { offered.add(o); suggested.add(o.id()); });
+                a.followUps().forEach(o -> { offered.add(o); suggested.add(o.id()); });
+                continue;
+            }
+            allFallback = false;
+            var fresh = a.citations().stream().filter(id -> !cited.contains(id)).toList();
+            if (fresh.isEmpty()) continue;
+            cited.addAll(fresh);
+            paragraphs.add(a.citations().equals(fresh) ? a.reply() : approvedText(fresh));
+        }
+        offered.addAll(buttons(parts.subList(asked.size(), parts.size()), suggested));
+        if (!guards.contains(Guard.MULTI_QUESTION)) guards.add(Guard.MULTI_QUESTION);
+        if (allFallback) {
+            // No question is answered: the approved "no information" reply, with the closest entries offered.
+            var options = offered.stream().distinct().limit(MAX_OPTIONS).toList();
+            return new Answer("ANSWER", knowledge.fallbackReply(), List.of(), knowledge.version(), List.copyOf(guards), null,
+                List.of(), List.of(), options);
+        }
+        return new Answer("ANSWER", String.join("\n\n", paragraphs), List.copyOf(cited), knowledge.version(),
+            List.copyOf(guards), null, List.of(), List.of()).withFollowUps(offered, suggested);
+    }
+
+    /** L4 as before: the first question's answer, the other questions offered as buttons. */
+    private Answer firstWithButtons(Answer first, List<String> parts) {
+        var suggested = new HashSet<String>();
+        return first.withFollowUps(followUps(parts, suggested), suggested);
+    }
+
+    /**
+     * AICI-MULTI: the approved entry a question of a several-question message asks for, answered without the model —
+     * its approved question word for word, or a clear match (M4) — or null when the question needs the full path: an
+     * injection pattern, acting on a booking for the customer, one's own booking, a vehicle search, a route, an itinerary or a branch question.
+     */
+    private String directEntry(String part, Actor actor, List<RentalBranchCatalog.Item> active) {
+        if (looksLikeInjection(part) || CriteriaResolver.asksToActOnBehalf(part) || CriteriaResolver.asksToLookUpOwnBooking(part)
+            || CriteriaResolver.mayMeanOwnBooking(part) || CriteriaResolver.asksAboutOwnBooking(part)
+            || ChatRouteGuide.entry(part) != null || ChatItineraryAdvice.intent(part) != null || ChatBranchQuestions.cue(part))
+            return null;
+        if (search != null && actor != null && search.plainSearchRequest(part, active)) return null;
+        String approved = approvedQuestions.get(questionKey(part));
+        if (approved != null) return knowledge.find(approved).filter(e -> e.kind() == KnowledgeBase.Kind.ANSWER).isPresent() ? approved : null;
+        return clearMatch(part);
+    }
+
+    /** The closest entry for each question, when retrieval finds one (R2: or a near one on the rental); distinct. */
+    private List<Option> buttons(List<String> later, Set<String> suggested) {
         var out = new LinkedHashMap<String, Option>();
-        for (String p : parts.subList(1, parts.size())) {
+        for (String p : later) {
             var found = retriever.retrieve(p);
             if (!found.isEmpty()) {
                 out.putIfAbsent(found.get(0).entry().id(), option(found.get(0).entry()));
@@ -885,6 +1187,68 @@ public class ChatService {
             parts.add(entry.experimental() ? EXPERIMENTAL_NOTICE + " " + entry.answer() : entry.answer());
         }
         return String.join("\n\n", parts);
+    }
+
+    /**
+     * P7b: the places along "từ A đến B" for a signed-in renter, or null to keep the approved guide (no route service,
+     * a guest, ends not two different ACTIVE branches, routing off, an unverified email, a closed or unlocated branch).
+     */
+    private ChatRoutePlaces.View placesAlong(Actor actor, String message, AiRequestDeadline deadline) {
+        if (routes == null || search == null || actor == null || !"USER".equals(actor.role())) return null;
+        var ends = ChatRoutePlaces.ends(message, search.activeBranches(), PLACE_NAMES);
+        if (ends == null) return null;
+        try {
+            return ChatRoutePlaces.view(routes.placesAlong(actor, ends.pickupId(), ends.returnId(), deadline));
+        } catch (DomainException e) {
+            return null;
+        }
+    }
+
+    private static final CriteriaResolver PLACE_NAMES = new CriteriaResolver(null);
+
+    /** C-ITIN-CHAT: reads branch, day and hours; asks back what it cannot read for sure, else plans and words it. */
+    /** C-ITIN-CHAT2: the backend's sightseeing reply and the prefill of the "Lập hành trình" button. */
+    private record Advice(String reply, ItineraryLink link) {}
+
+    private static ItineraryLink link(ChatItineraryAdvice.Request q, ItineraryChatPlanner.Outcome outcome) {
+        if (q.need() != ChatItineraryAdvice.Need.PLAN) return new ItineraryLink(null, null, null, null, null);
+        String first = outcome != null && outcome.kind() == ItineraryChatPlanner.Kind.VALIDATED && !outcome.plan().items().isEmpty()
+            ? outcome.plan().items().get(0).locationId() : null;
+        return new ItineraryLink(q.branchId(), q.date().toString(), q.start().toString(), q.end().toString(), first);
+    }
+
+    private Advice itineraryAdvice(Actor actor, String message, ChatItineraryAdvice.Ask ask, ChatVehicleSearch.Session session,
+                                   List<RentalBranchCatalog.Item> read, ChatTimings.Clock clock, AiRequestDeadline deadline) {
+        var active = activeBranches(read, clock);
+        if (itineraryPlanner == null)
+            return new Advice("Chức năng gợi ý lịch tham quan trong chat chưa được bật trên hệ thống này. Bạn có thể mở trang \"Gợi ý lộ trình cho chuyến thuê\" bằng nút dưới câu trả lời để lập lịch.",
+                new ItineraryLink(null, null, null, null, null));
+        var today = search.today();
+        String dated = CriteriaResolver.withRelativeDates(message, today, null);
+        if (ask == ChatItineraryAdvice.Ask.PLACES) {
+            var asked = ChatItineraryAdvice.readPlaces(message, dated, active, PLACE_NAMES,
+                session == null ? null : session.pickupDate(), today, search.timeNow());
+            if (asked.need() != ChatItineraryAdvice.Need.PLAN) return new Advice(ChatItineraryAdvice.askBack(asked.need(), active), link(asked, null));
+            var found = itineraryPlanner.suggest(actor, asked.branchId(), asked.date(), asked.start(), asked.end(), deadline);
+            var nearby = found.kind() == ItineraryChatPlanner.Kind.VALIDATED ? null : itineraryPlanner.nearby(actor, asked.branchId());
+            return new Advice(ChatItineraryAdvice.placesReply(asked, found, nearby, ChatItineraryAdvice.photo(message)), link(asked, found));
+        }
+        var q = ChatItineraryAdvice.read(message, dated, active, PLACE_NAMES,
+            session == null ? null : session.pickupBranchId(), session == null ? null : session.pickupDate(),
+            today, search.timeNow());
+        if (q.need() != ChatItineraryAdvice.Need.PLAN) return new Advice(ChatItineraryAdvice.askBack(q.need(), active), link(q, null));
+        var outcome = itineraryPlanner.suggest(actor, q.branchId(), q.date(), q.start(), q.end(), deadline);
+        return new Advice(ChatItineraryAdvice.reply(q, outcome), link(q, outcome));
+    }
+
+    /** R7: the ACTIVE branches already read for this request, or one timed read. */
+    private List<RentalBranchCatalog.Item> activeBranches(List<RentalBranchCatalog.Item> read, ChatTimings.Clock clock) {
+        if (read != null) return read;
+        long t = System.nanoTime();
+        var active = search.activeBranches();
+        clock.branchesNanos = ChatTimings.Clock.since(t);
+        clock.branchReads++;
+        return active;
     }
 
     private Answer done(String intent, String reply, List<String> citations, List<Guard> guards) {

@@ -100,6 +100,27 @@ class GeminiChatModelTest {
         return error;
     }
 
+    @Test void providerStatusDistinguishesSuccessfulHttpFromNoResponse() throws Exception {
+        raw.set("invalid-json");
+        var malformed = assertThrows(GeminiChatModel.CallFailure.class, this::ask);
+        assertEquals(200, malformed.providerStatus);
+        assertEquals(AiDiagnostics.Cause.ENVELOPE_INVALID, malformed.cause);
+        reply("{}");
+        var schema = assertThrows(GeminiChatModel.CallFailure.class, this::ask);
+        assertEquals(200, schema.providerStatus);
+        assertEquals(AiDiagnostics.Cause.SCHEMA_INVALID, schema.cause);
+        var unavailable = new GeminiChatModel(JSON, "", MODEL, endpoint, Duration.ofSeconds(2),
+            new GeminiDailyLimit(Clock.systemUTC(), 100, 100), capacity, diagnostics);
+        var disabled = assertThrows(GeminiChatModel.CallFailure.class,
+            () -> unavailable.ask(prompt(), AiRequestDeadline.start(), HINTS));
+        assertEquals(0, disabled.providerStatus);
+        delay.set(1000);
+        model = create(100, Clock.systemUTC(), Duration.ofMillis(100));
+        var timeout = assertThrows(GeminiChatModel.CallFailure.class, this::ask);
+        assertEquals(0, timeout.providerStatus);
+        assertEquals(AiDiagnostics.Cause.PROVIDER_TIMEOUT, timeout.cause);
+    }
+
     @Test void answerAndWireContract() {
         var answer = ask();
         assertEquals("ANSWER", answer.intent()); assertEquals(List.of("K-B04"), answer.citations());
@@ -159,16 +180,63 @@ class GeminiChatModelTest {
         assertNull(ask().criteria().pickupDate(), "invalid dates become missing (ChatContract)");
     }
 
+    // P8-MODEL: the quality wishes ride in the same answer; only approved tag names are kept, a tag in both lists is
+    // dropped from both, a wrong type is the wrong schema, and a draft without the keys is read as before.
+    @Test void qualityWishesAreReadFromTheSameAnswer() throws Exception {
+        var schema = GeminiChatModel.schema(List.of("K-B04"), HINTS);
+        var criteria = JSON.valueToTree(schema).path("properties").path("criteria").path("properties");
+        assertEquals(JSON.valueToTree(ChatQualityWishes.TAGS), criteria.path("qualityWanted").path("items").path("enum"));
+        assertEquals(JSON.valueToTree(ChatQualityWishes.TAGS), criteria.path("qualityDeclined").path("items").path("enum"));
+        assertEquals("BOOLEAN", criteria.path("qualityOther").path("type").asText());
+        assertSchemaSubset(JSON.valueToTree(schema));
+
+        String with = "\"unresolvedFields\":[],\"qualityWanted\":%s,\"qualityDeclined\":%s,\"qualityOther\":%s}}";
+        reply(SEARCH.replace("\"unresolvedFields\":[]}}", with.formatted("[\"Cốp rộng\",\"Hack\"]", "[\"Ghế êm, rộng\"]", "true")));
+        var q = ask().criteria().quality();
+        assertEquals(List.of("Cốp rộng"), q.wanted(), "a name outside the approved tags is dropped");
+        assertEquals(List.of("Ghế êm, rộng"), q.declined());
+        assertTrue(q.other());
+        reply(SEARCH.replace("\"unresolvedFields\":[]}}", with.formatted("[\"Cốp rộng\"]", "[\"Cốp rộng\"]", "false")));
+        q = ask().criteria().quality();
+        assertEquals(List.of(), q.wanted(), "wanted and declined at once decides nothing");
+        assertEquals(List.of(), q.declined());
+        assertEquals(List.of("Cốp rộng"), q.unsure(), "left to the backend's rules");
+        reply(SEARCH);
+        assertNull(ask().criteria().quality(), "without the keys the rules decide");
+        reply(SEARCH.replace("\"unresolvedFields\":[]}}", with.formatted("[]", "[]", "\"yes\"")));
+        error(503, "không đúng định dạng");
+        reply(SEARCH.replace("\"unresolvedFields\":[]}}", with.formatted("[1]", "[]", "false")));
+        error(503, "không đúng định dạng");
+        reply(SEARCH.replace("\"unresolvedFields\":[]}}", "\"unresolvedFields\":[],\"qualityWanted\":[]}}"));
+        error(503, "không đúng định dạng");
+    }
+
+    // P8-CITE: a source the model invents is handed to ChatService, which drops it (UNKNOWN_CITATION) and answers
+    // from approved text; before, the whole answer was refused and the customer saw an error.
+    @Test void anInventedCitationIsPassedOnForTheServiceToDrop() throws Exception {
+        for (String id : List.of("K-Z99", "A3", "1")) {
+            reply("{\"reply\":\"TRA_LOI\",\"intent\":\"ANSWER\",\"citations\":[\"" + id + "\"],\"criteria\":null}");
+            var answer = ask();
+            assertEquals("ANSWER", answer.intent());
+            assertEquals(List.of(id), answer.citations());
+        }
+        reply("{\"reply\":\"CHUA_CO\",\"intent\":\"ANSWER\",\"citations\":[\"A3\"],\"criteria\":null}");
+        var none = ask();
+        assertEquals(List.of(), none.citations(), "a source on the backend's own \"no information\" reply is dropped");
+        assertEquals("CHUA_CO", none.reply());
+    }
+
     @ParameterizedTest @ValueSource(strings = {
         "null", "{}", "[]",
         "{\"reply\":null,\"intent\":\"ANSWER\",\"citations\":[],\"criteria\":null}",
         "{\"reply\":\"TRA_LOI\",\"intent\":\"BAD\",\"citations\":[],\"criteria\":null}",
         "{\"reply\":\"BAD\",\"intent\":\"ANSWER\",\"citations\":[],\"criteria\":null}",
-        "{\"reply\":\"TRA_LOI\",\"intent\":\"ANSWER\",\"citations\":[\"K-Z99\"],\"criteria\":null}",
+        "{\"reply\":\"TRA_LOI\",\"intent\":\"ANSWER\",\"citations\":[\"K-B04\",\"K-B04\",\"K-B04\"],\"criteria\":null}",
+        "{\"reply\":\"TRA_LOI\",\"intent\":\"ANSWER\",\"citations\":[4],\"criteria\":null}",
         "{\"reply\":\"TRA_LOI\",\"intent\":\"ANSWER\",\"citations\":[],\"criteria\":null,\"extra\":1}",
         "{\"reply\":\"TRA_LOI\",\"intent\":\"ANSWER\",\"intent\":\"ANSWER\",\"citations\":[],\"criteria\":null}",
         "{\"reply\":\"TIM_XE\",\"intent\":\"SEARCH_VEHICLES\",\"citations\":[],\"criteria\":null}",
-        "{\"reply\":\"CHUA_CO\",\"intent\":\"ANSWER\",\"citations\":[\"K-B04\"],\"criteria\":null}"
+        "{\"reply\":\"CHUA_CO\",\"intent\":\"ANSWER\",\"citations\":[\"K-B04\",4],\"criteria\":null}"
     })
     void rejectsWrongSchema(String response) throws Exception {
         reply(response); error(503, "không đúng định dạng");
@@ -198,6 +266,7 @@ class GeminiChatModelTest {
         var logger = (Logger) LoggerFactory.getLogger(AiDiagnostics.class); logger.addAppender(log);
         try {
             var failure = error(expected, String.valueOf(providerCode));
+            assertEquals(providerCode, assertInstanceOf(GeminiChatModel.CallFailure.class, failure).providerStatus);
             assertEquals(1, requests.size(), "only HTTP 503 is tried again");
             assertFalse(failure.toString().contains("raw-sensitive-body"));
             assertFalse(log.list.isEmpty());
@@ -225,10 +294,26 @@ class GeminiChatModelTest {
             "the first 503 stays visible in diagnostics");
     }
 
-    @Test void aSecond503IsReportedAndNoThirdRequestIsSent() {
-        statuses.add(503); statuses.add(503); statuses.add(200);
-        error(503, "(503)");
-        assertEquals(2, requests.size());
+    // DEMO-H3: a second 503 gets one more request after a longer pause; the third answer is used.
+    @Test void aSecond503IsTriedAgainAfterALongerPauseAndTheThirdAnswerIsUsed() {
+        statuses.add(503); statuses.add(503);
+        long started = System.nanoTime();
+        var reply = ask();
+        assertEquals("ANSWER", reply.intent());
+        assertEquals(3, requests.size());
+        assertEquals(requests.get(0), requests.get(2), "the same request is sent again");
+        var waited = Duration.ofNanos(System.nanoTime() - started);
+        assertTrue(waited.compareTo(GeminiChatModel.RETRY_PAUSES.get(0).plus(GeminiChatModel.RETRY_PAUSES.get(1))) >= 0,
+            "both pauses are taken: " + waited);
+    }
+
+    @Test void aThird503IsReportedAsOverloadAndNoFourthRequestIsSent() {
+        statuses.add(503); statuses.add(503); statuses.add(503); statuses.add(200);
+        var failure = error(503, "(503)");
+        assertEquals(GeminiChatModel.OVERLOADED, failure.getMessage());
+        assertEquals(503, assertInstanceOf(GeminiChatModel.CallFailure.class, failure).providerStatus);
+        assertTrue(failure.getMessage().contains("chưa bị tính lượt"), "the customer learns the question was not counted");
+        assertEquals(3, requests.size());
     }
 
     @Test void theRetryIsCountedAndARefusedSlotKeepsTheFirst503() {
@@ -253,6 +338,33 @@ class GeminiChatModelTest {
         assertEquals(3, requests.size(), "the daily limit refuses the retry, so it is not sent");
     }
 
+    long connectFailures() {
+        return diagnostics.snapshot().stream().filter(e -> e.provider() == AiDiagnostics.Provider.GEMINI
+            && e.cause() == AiDiagnostics.Cause.CONNECT).mapToLong(AiDiagnostics.Event::count).sum();
+    }
+
+    // DEMO-H3b: a connection that was never made is opened once more; nothing reached the provider either time.
+    @Test void aRefusedConnectionIsOpenedOnceMoreThenReported() {
+        model = create(200, Clock.systemUTC(), Duration.ofSeconds(10)); // a refused loopback connect can take ~2 s on Windows
+        stub.stop(0);
+        var failure = assertThrows(DomainException.class, this::ask);
+        assertEquals(503, failure.status.value());
+        assertTrue(failure.getMessage().contains("quá thời gian"), failure.getMessage());
+        assertEquals(2, connectFailures(), "the refused attempt and the one retry are both recorded");
+        assertEquals(0, requests.size());
+        assertTrue(GeminiChatModel.CONNECT_TIMEOUT.compareTo(Duration.ofSeconds(5)) >= 0, "first connections get 5 s");
+    }
+
+    @Test void aRefusedConnectionIsNotRetriedWithoutBudget() {
+        stub.stop(0);
+        var tick = new AtomicLong();
+        var deadline = AiRequestDeadline.withTicker(Duration.ofSeconds(60), tick::get);
+        tick.set(Duration.ofSeconds(59).toNanos() + 600_000_000L);
+        assertThrows(DomainException.class, () -> model.ask(prompt(), deadline, HINTS));
+        assertEquals(1, diagnostics.snapshot().stream().filter(e -> e.provider() == AiDiagnostics.Provider.GEMINI)
+            .mapToLong(AiDiagnostics.Event::count).sum(), "one attempt, no retry record");
+    }
+
     @Test void aNearlySpentBudgetIsNotTriedAgain() {
         var tick = new AtomicLong();
         var deadline = AiRequestDeadline.withTicker(Duration.ofSeconds(60), tick::get);
@@ -269,9 +381,9 @@ class GeminiChatModelTest {
         statuses.add(503);
         assertTrue(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
         assertEquals(2, requests.size());
-        statuses.add(503); statuses.add(503);
+        statuses.add(503); statuses.add(503); statuses.add(503);
         assertFalse(model.confirms("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
-        assertEquals(4, requests.size());
+        assertEquals(5, requests.size(), "three overloaded answers: the first try and two retries");
     }
 
     @ParameterizedTest @ValueSource(strings = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "OTHER"})
@@ -290,7 +402,9 @@ class GeminiChatModelTest {
     }
 
     @Test void bodyBoundTimeoutAndExpiredDeadline() {
-        raw.set("x".repeat(32769)); error(503, "không đúng định dạng");
+        raw.set("x".repeat(32769));
+        assertEquals(200, assertInstanceOf(GeminiChatModel.CallFailure.class,
+            error(503, "không đúng định dạng")).providerStatus);
         assertTrue(diagnostics.snapshot().stream().anyMatch(e -> e.cause() == AiDiagnostics.Cause.RESPONSE_TOO_LARGE));
         delay.set(250);
         model = create(200, Clock.systemUTC(), Duration.ofMillis(50));
@@ -335,9 +449,9 @@ class GeminiChatModelTest {
         assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.QUOTA),
             model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start()));
         status.set(200);
-        statuses.add(503); statuses.add(503);
+        statuses.add(503); statuses.add(503); statuses.add(503);
         var overloaded = model.confirmation("Cọc bao nhiêu?", "Cọc 30%.", AiRequestDeadline.start());
-        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.PROVIDER_HTTP), overloaded, "503 after the one retry");
+        assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.PROVIDER_HTTP), overloaded, "503 after both retries");
         assertEquals("UNAVAILABLE:PROVIDER_HTTP", overloaded.label());
         reply("{\"y_chinh\":\"cọc\",\"kq\":\"co thể\"}");
         assertEquals(Confirmation.unavailable(AiDiagnostics.Cause.SCHEMA_INVALID),

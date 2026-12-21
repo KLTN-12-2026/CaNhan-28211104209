@@ -59,4 +59,10 @@ public class Booking {
     public String rentalBalanceKey;
     public Boolean rentalBalanceDemo;
     @Column(columnDefinition = "TEXT") public String rentalBalanceLog;
+    /** NV3: condition photo set taken for this booking's handover or return, with the customer's response (JSON). */
+    @Column(columnDefinition = "TEXT") public String conditionSet;
+    /** NV5c: latest proposal to move this booking to another car while its car is in maintenance (JSON). */
+    @Column(columnDefinition = "TEXT") public String vehicleSwapProposal;
+    /** NV5c: closed proposals (superseded, declined, accepted with the photo set they replaced), oldest first (JSON list). */
+    @Column(columnDefinition = "TEXT") public String vehicleSwapHistory;
 }

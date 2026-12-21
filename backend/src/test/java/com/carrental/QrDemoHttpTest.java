@@ -316,6 +316,32 @@ class QrDemoHttpTest {
         var c=current(b.id());rental.apply(user,b.id(),new BookingService.Action("CANCELLED",c.version(),"Early test",null,false,false));
         assertEquals(500000,repo.reserved(p.id(),null));assertEquals(2,repo.refunds(b.id()).size());
     }
+    @Test void extraReceiptsOnAConfirmedBookingNeverRefundEarlierMoneyTwice()throws Exception {
+        // B1/NV9: settling an extra receipt rescans every receipt; each receipt must still keep exactly one refund.
+        var b=approve();verify(b.id(),"NV9-A",500000);assertEquals("CONFIRMED",current(b.id()).status());
+        var first=refundOf(b.id(),"NV9-A");assertEquals(110000,first.amount());assertEquals("EXCESS",first.kind());
+        verify(b.id(),"NV9-B",70000);
+        payments.processManualRefund(admin,first.id());var processing=repo.refund(first.id());
+        payments.completeManualRefund(admin,first.id(),"DEMO-PAYER","NV9-DONE",clock.instant(),processing.version());
+        verify(b.id(),"NV9-C",30000);workflow.settleQr(b.id(),null);
+        assertEquals(110000,refundOf(b.id(),"NV9-A").amount());assertEquals("SUCCEEDED",refundOf(b.id(),"NV9-A").status());
+        assertEquals(70000,refundOf(b.id(),"NV9-B").amount());assertEquals(30000,refundOf(b.id(),"NV9-C").amount());
+        assertEquals(3,repo.refunds(b.id()).size());assertEquals(390000,current(b.id()).deposit().appliedAmount());assertEquals(1,count("contracts",b.id()));
+    }
+    @Test void automaticRefundNextToAPendingManualRequestNeverExceedsTheReceipt()throws Exception {
+        // B1/NV9: a manual request still waiting does not reserve money, so confirmation refunds the whole unused receipt;
+        // the waiting request can then only be declined.
+        var b=approve();verify(b.id(),"NV9-PART",100000);var part=repo.forBooking(b.id()).getFirst();
+        assertEquals(200,post(admin,"/admin/refunds/create-manual",Map.of("paymentId",part.id(),"amount",50000,"reason","Synthetic pending")).getStatus());
+        verify(b.id(),"NV9-FULL",390000);assertEquals("CONFIRMED",current(b.id()).status());
+        verify(b.id(),"NV9-EXTRA",20000);
+        var all=repo.refunds(b.id()).stream().filter(r->r.paymentId().equals(part.id())).toList();assertEquals(2,all.size());
+        var waiting=all.stream().filter(r->"REQUESTED".equals(r.status())).findFirst().orElseThrow();
+        assertEquals(100000,repo.reserved(part.id(),null));
+        assertEquals(400,post(admin,"/admin/refunds/"+waiting.id()+"/decide",Map.of("expectedVersion",waiting.version(),"amount",1,"reason","Synthetic over")).getStatus());
+        assertEquals(200,post(admin,"/admin/refunds/"+waiting.id()+"/decide",Map.of("expectedVersion",waiting.version(),"amount",0,"reason","Synthetic covered")).getStatus());
+        assertEquals(100000,repo.reserved(part.id(),null));assertEquals("DECLINED",repo.refund(waiting.id()).status());
+    }
     @Test void partialExpiryRefundsActualReceivedNotMissingBalance()throws Exception {
         var b=approve();verify(b.id(),"A",200000);clock.value=b.deposit().reviewDueAt();workflow.settleQr(b.id(),null);
         assertEquals("EXPIRED",current(b.id()).status());assertEquals(200000,repo.refunds(b.id()).getFirst().amount());assertEquals(0,count("contracts",b.id()));

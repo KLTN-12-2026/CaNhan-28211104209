@@ -28,4 +28,5 @@ import java.util.List;
  @PutMapping("/admin/branches/{id}/status") public BranchService.BranchView status(@AuthenticationPrincipal Actor a,@PathVariable String id,@Valid @RequestBody StatusInput i){return service.changeStatus(a,id,i.status(),i.expectedVersion());}
  @PutMapping("/admin/branch-routes") public void route(@AuthenticationPrincipal Actor a,@Valid @RequestBody RouteInput i){service.route(a,i.pickupBranchId(),i.returnBranchId(),i.fee(),i.enabled(),i.expectedVersion());}
  @PostMapping("/admin/staff-branches") public void assign(@AuthenticationPrincipal Actor a,@Valid @RequestBody Assignment i){service.assign(a,i.userId(),i.branchId());}
+ @DeleteMapping("/admin/staff-branches") public BranchService.Unassigned unassign(@AuthenticationPrincipal Actor a,@RequestParam(required=false) String userId,@RequestParam(required=false) String branchId){return service.unassign(a,userId,branchId);}
 }

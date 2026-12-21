@@ -41,6 +41,10 @@ public class GeminiItineraryExplainer {
     static final int SUMMARY_MAX = 500;
     static final int NOTE_MAX = 300;
     static final Duration MINIMUM_REMAINING = Duration.ofSeconds(2);
+    /** DEMO-W2: pauses before the retries after a temporary Gemini server error (as the chat does since DEMO-H3). */
+    static final List<Duration> RETRY_PAUSES = List.of(Duration.ofSeconds(1), Duration.ofSeconds(2));
+    /** DEMO-W2: server errors Google answers while a model is briefly unavailable; other statuses are not retried. */
+    static final Set<Integer> RETRIED_STATUSES = Set.of(500, 502, 503, 504);
     private static final int CACHE_SIZE = 256;
     private static final int RESPONSE_MAX_BYTES = 32768;
 
@@ -172,6 +176,19 @@ public class GeminiItineraryExplainer {
                     case NONE -> { }
                 }
                 var response = LocalHttp.send(client, request, timeout, RESPONSE_MAX_BYTES, deadline);
+                // DEMO-W2: a temporary server error gets up to two more tries after growing pauses, each within the
+                // same daily and per-minute limits; a refused slot or a budget too short for pause plus call keeps it.
+                for (Duration pause : RETRY_PAUSES) {
+                    if (!RETRIED_STATUSES.contains(response.status())
+                        || deadline.remaining().compareTo(pause.plus(MINIMUM_REMAINING)) < 0) break;
+                    diagnostics.record(deadline.operation(), AiDiagnostics.Provider.GEMINI, model,
+                        AiDiagnostics.Cause.PROVIDER_HTTP, deadline.elapsedNanos());
+                    Thread.sleep(pause.toMillis());
+                    deadline.requireRemaining();
+                    if (daily.tryAcquire() != GeminiDailyLimit.Refusal.NONE) break;
+                    response = LocalHttp.send(client, HttpRequest.newBuilder(request, (name, value) -> true)
+                        .timeout(deadline.timeoutFor(timeout)).build(), timeout, RESPONSE_MAX_BYTES, deadline);
+                }
                 if (response.status() == 429) { cause = AiDiagnostics.Cause.QUOTA; return Outcome.failed(Fallback.QUOTA); }
                 if (response.status() != 200) { cause = AiDiagnostics.Cause.PROVIDER_HTTP; return Outcome.failed(Fallback.PROVIDER_ERROR); }
                 cause = AiDiagnostics.Cause.ENVELOPE_INVALID;
@@ -334,6 +351,15 @@ public class GeminiItineraryExplainer {
             + " và rời điểm cuối lúc " + last.departure() + ". Tổng thời gian di chuyển ước tính " + plan.travelMinutes()
             + " phút (" + plan.distanceKm() + " km) theo OSRM, chưa tính giao thông thực tế.");
         if (plan.waitMinutes() > 0) summary.append(" Có tổng cộng ").append(plan.waitMinutes()).append(" phút chờ địa điểm mở cửa.");
+        if (plan.lunchBreak() != null) {
+            var lunch = plan.lunchBreak();
+            summary.append(" Nghỉ trưa ").append(lunch.get("minutes")).append(" phút từ ").append(lunch.get("start"))
+                .append(" đến ").append(lunch.get("end"));
+            int after = (int) lunch.get("afterStops");
+            summary.append(after == 0 ? ", trước khi tham quan điểm đầu." : ", sau điểm thứ " + after + ".");
+        }
+        if (!plan.mustVisitNames().isEmpty())
+            summary.append(" Lịch gồm điểm bạn chọn phải ghé: ").append(String.join(", ", plan.mustVisitNames())).append('.');
         var notes = new ArrayList<StopNote>();
         for (var stop : plan.stops()) {
             var note = new StringBuilder("Đến lúc " + stop.arrival());
@@ -353,7 +379,7 @@ public class GeminiItineraryExplainer {
 
     record Plan(String startTime, String endTime, List<Stop> stops, int visitMinutes, int waitMinutes, int travelMinutes,
                 String distanceKm, Set<String> times, Set<String> numbers, Set<String> names,
-                List<Map<String, Object>> branchLegs) {
+                List<Map<String, Object>> branchLegs, Map<String, Object> lunchBreak, List<String> mustVisitNames) {
         static Plan of(ItineraryPreviewResponse response) {
             var stops = new ArrayList<Stop>();
             var items = response.items();
@@ -415,11 +441,34 @@ public class GeminiItineraryExplainer {
                         "branchName", leg.branchName(), "travelMinutes", leg.travelMinutes(), "distanceKm", distanceKm));
                 }
             }
+            // ITIN-Q-2: the lunch break is a fact of the plan the explanation may state.
+            Map<String, Object> lunchBreak = null;
+            var lunch = response.lunchBreak();
+            if (lunch != null) {
+                addTime(times, lunch.start()); addTime(times, lunch.end());
+                numbers.add(Integer.toString(lunch.minutes()));
+                numbers.add(Integer.toString(lunch.afterStops()));
+                if (lunch.idleMinutes() > 0) numbers.add(Integer.toString(lunch.idleMinutes()));
+                lunchBreak = new LinkedHashMap<>();
+                lunchBreak.put("afterStops", lunch.afterStops());
+                lunchBreak.put("start", lunch.start());
+                lunchBreak.put("end", lunch.end());
+                lunchBreak.put("minutes", lunch.minutes());
+                lunchBreak.put("idleMinutesBefore", lunch.idleMinutes());
+            }
             String distance = km(meters);
             for (int n : List.of(stops.size(), visit, wait, travel)) numbers.add(Integer.toString(n));
             numbers.add(number(distance));
             return new Plan(start, end, List.copyOf(stops), visit, wait, travel, distance, Set.copyOf(times),
-                Set.copyOf(numbers), Set.copyOf(names), List.copyOf(branchLegs));
+                Set.copyOf(numbers), Set.copyOf(names), List.copyOf(branchLegs),
+                lunchBreak == null ? null : Collections.unmodifiableMap(lunchBreak), mustVisitNames(response, stops));
+        }
+
+        /** ITIN-Q-3A: names of the stops the customer required, in plan order. */
+        private static List<String> mustVisitNames(ItineraryPreviewResponse response, List<Stop> stops) {
+            var must = response.criteria() == null ? null : response.criteria().mustVisitIds();
+            if (must == null || must.isEmpty()) return List.of();
+            return stops.stream().filter(s -> must.contains(s.locationId())).map(Stop::name).toList();
         }
 
         private static void addTime(Set<String> times, String value) {
@@ -460,6 +509,8 @@ public class GeminiItineraryExplainer {
             facts.put("stops", list);
             facts.put("totals", totals);
             if (!branchLegs.isEmpty()) facts.put("branchLegs", branchLegs);
+            if (lunchBreak != null) facts.put("lunchBreak", lunchBreak);
+            if (!mustVisitNames.isEmpty()) facts.put("mustVisitPlaces", mustVisitNames);
             return facts;
         }
     }

@@ -558,5 +558,59 @@ public class AccountAssignmentHttpServerTest {
             jdbc.update("update branches set status=? where id=?", status, id);
         }
     }
-}
 
+    // NV8: removing an assignment.
+    private ResponseEntity<Map> unassign(String query, String token) {
+        return restTemplate.exchange("/api/v1/admin/staff-branches" + query, HttpMethod.DELETE, new HttpEntity<>(authHeaders(token)), Map.class);
+    }
+
+    @Test
+    void adminRemovesOneAssignmentAndTheStaffLosesThatBranchAtOnce() {
+        String staff = "nv8-" + UUID.randomUUID().toString().substring(0, 12), other = "nv8-" + UUID.randomUUID().toString().substring(0, 12);
+        ensureUserExists(staff, "Staff NV8", staff + "@example.test", "STAFF");
+        ensureUserExists(other, "Staff NV8 other", other + "@example.test", "STAFF");
+        for (String id : List.of(staff, other)) for (String branch : List.of("hn", "dn"))
+            jdbc.update("insert into staff_branches(user_id,branch_id) values(?,?)", id, branch);
+        String token = "Bearer " + tokens.issue(accountService.require(staff));
+        String vehicle = jdbc.queryForList("select id from vehicles where current_branch_id='dn' and status='ACTIVE' order by id", String.class).getFirst();
+        java.util.function.Supplier<HttpStatusCode> operate = () -> restTemplate.exchange("/api/v1/vehicles/" + vehicle + "/operation", HttpMethod.PATCH,
+            new HttpEntity<>(Map.of("status", "ACTIVE", "version", jdbc.queryForObject("select version from vehicles where id=?", Long.class, vehicle)), authHeaders(token)), Map.class).getStatusCode();
+        assertEquals(HttpStatus.OK, operate.get(), "the staff can act before the removal");
+        String query = "?userId=" + staff + "&branchId=dn";
+
+        assertEquals(HttpStatus.UNAUTHORIZED, unassign(query, null).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, unassign(query, userToken).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, unassign(query, token).getStatusCode(), "a staff cannot remove even their own assignment");
+        assertEquals(2L, jdbc.queryForObject("select count(*) from staff_branches where user_id=?", Long.class, staff));
+        for (String bad : List.of("", "?userId=" + staff, "?branchId=dn", "?userId=&branchId=dn")) assertEquals(HttpStatus.BAD_REQUEST, unassign(bad, adminToken).getStatusCode(), bad);
+
+        long active = jdbc.queryForObject("select count(*) from staff_branches sb join users u on u.id=sb.user_id where sb.branch_id='dn' and u.status='ACTIVE'", Long.class);
+        var removed = unassign(query, adminToken);
+        assertEquals(HttpStatus.OK, removed.getStatusCode());
+        assertEquals(active - 1, ((Number) removed.getBody().get("remainingStaff")).longValue());
+        assertEquals(List.of("hn"), jdbc.queryForList("select branch_id from staff_branches where user_id=?", String.class, staff), "the other branch stays");
+        assertEquals(2L, jdbc.queryForObject("select count(*) from staff_branches where user_id=?", Long.class, other), "the other staff stays");
+        assertEquals(HttpStatus.FORBIDDEN, operate.get(), "the same session loses the branch at once");
+        assertEquals(HttpStatus.NOT_FOUND, unassign(query, adminToken).getStatusCode(), "already removed");
+
+        assertEquals(HttpStatus.OK, restTemplate.exchange("/api/v1/admin/staff-branches", HttpMethod.POST,
+            new HttpEntity<>(Map.of("userId", staff, "branchId", "dn"), authHeaders(adminToken)), Map.class).getStatusCode());
+        assertEquals(HttpStatus.OK, operate.get(), "assigning again restores the right");
+        jdbc.update("delete from staff_branches where user_id in (?,?)", staff, other);
+    }
+
+    @Test
+    void removalWorksForAClosedBranchAndALockedStaffAndCountsOnlyActiveStaff() {
+        String locked = "nv8-" + UUID.randomUUID().toString().substring(0, 12), active = "nv8-" + UUID.randomUUID().toString().substring(0, 12), branch = "nv8-" + UUID.randomUUID().toString().substring(0, 8);
+        ensureUserExists(locked, "Staff NV8 locked", locked + "@example.test", "STAFF");
+        ensureUserExists(active, "Staff NV8 active", active + "@example.test", "STAFF");
+        jdbc.update("update users set status='LOCKED' where id=?", locked);
+        jdbc.update("insert into branches(id,name,address,status,version) values(?,?,?,'INACTIVE',0)", branch, "NV8 " + branch, "Synthetic");
+        for (String id : List.of(locked, active)) jdbc.update("insert into staff_branches(user_id,branch_id) values(?,?)", id, branch);
+        var first = unassign("?userId=" + active + "&branchId=" + branch, adminToken);
+        assertEquals(HttpStatus.OK, first.getStatusCode());
+        assertEquals(0, ((Number) first.getBody().get("remainingStaff")).intValue(), "a locked staff cannot serve the branch");
+        assertEquals(HttpStatus.OK, unassign("?userId=" + locked + "&branchId=" + branch, adminToken).getStatusCode());
+        jdbc.update("delete from branches where id=?", branch);
+    }
+}

@@ -142,7 +142,8 @@ class ItineraryPreviewServiceTest {
         // Ngày hôm qua
         LocalDate pastDate = LocalDate.parse("2026-10-19");
         ItineraryPreviewRequest pastReq = new ItineraryPreviewRequest(pastDate, "08:00", "12:00", "loc-a", null);
-        assertThrows(DomainException.class, () -> service.preview(user, pastReq));
+        assertEquals("Ngày xuất phát không được ở trong quá khứ.",
+            assertThrows(DomainException.class, () -> service.preview(user, pastReq)).getMessage());
 
         // Ngày hôm nay nhưng giờ bắt đầu trước giờ hiện tại (clock là 07:00 VN)
         LocalDate validDate = LocalDate.parse("2026-10-20");
@@ -156,7 +157,8 @@ class ItineraryPreviewServiceTest {
         // Ngày vượt quá 90 ngày
         LocalDate farFuture = validDate.plusDays(95);
         ItineraryPreviewRequest farReq = new ItineraryPreviewRequest(farFuture, "08:00", "12:00", "loc-a", null);
-        assertThrows(DomainException.class, () -> service.preview(user, farReq));
+        assertEquals("Ngày xuất phát chỉ được chọn trong vòng 90 ngày tới.",
+            assertThrows(DomainException.class, () -> service.preview(user, farReq)).getMessage());
     }
 
     @Test
@@ -323,6 +325,8 @@ class ItineraryPreviewServiceTest {
         );
         assertEquals(HttpStatus.CONFLICT, ex.status);
         assertTrue(ex.getMessage().contains("đã thay đổi"));
+        assertTrue(ex.getMessage().contains("Lập lịch"), "the advice names the button the page shows");
+        assertFalse(ex.getMessage().contains("Stale"), "no English jargon reaches the customer");
     }
 
     /** G6.2 regression, G3 form: the chosen order does not depend on the catalog (name) order. */
@@ -337,7 +341,8 @@ class ItineraryPreviewServiceTest {
             when(locations.activeCatalog(user)).thenReturn(catalog);
             var res = service.preview(user, new ItineraryPreviewRequest(tripDate, "08:00", "14:00", "loc-a", null));
             assertEquals(ItineraryPreviewResponse.Status.VALIDATED, res.status());
-            assertEquals(List.of("loc-a", "loc-b", "loc-c"), res.candidateSet().candidateIds());
+            // ITIN-Q-1: candidates follow the straight-line distance from the start (loc-c ≈ 2.5 km, loc-b ≈ 7.3 km).
+            assertEquals(List.of("loc-a", "loc-c", "loc-b"), res.candidateSet().candidateIds());
             results.add(res);
         }
         // 08:00-14:00 fits all three; equal legs, so the IDs decide: a, b, c.

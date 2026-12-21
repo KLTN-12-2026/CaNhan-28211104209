@@ -38,6 +38,8 @@ AI hỗ trợ hiểu nhu cầu hoặc đề xuất phương án trên dữ liệ
 
 Dữ liệu demo và dữ liệu API tách biệt. Thông báo lỗi dịch vụ không được thay bằng kết quả demo mà không thông báo cho người dùng.
 
+Với hành trình một ngày, backend lấy địa điểm từ catalog, ước tính từng chặng bằng OSRM rồi xét thứ tự 2–4 điểm và chọn lịch khả thi. Khách xem trước và chủ động lưu; backend kiểm lại dữ liệu trước transaction lưu ngắn, không giữ khóa database trong lúc chờ dịch vụ ngoài. Thiếu tuyến kiểm chứng thì dừng/thử lại, không tự sinh khoảng cách hoặc thời gian. Gemini chỉ giải thích lịch đã kiểm; lỗi hoặc sai số liệu thì dùng lời giải thích mẫu và giữ nguyên lịch.
+
 ## Nguyên tắc kiểm thử
 
 Kiểm thử gồm unit, integration, quyền truy cập, trạng thái, transaction/concurrency MySQL và tương tác trình duyệt cho các luồng chính/ca âm. Build thành công, health endpoint hoặc kiểm thử H2 không thay thế kiểm chứng toàn luồng trên MySQL. Phạm vi kiểm thử và các điều kiện chạy được mô tả tại [hướng dẫn kiểm thử backend](../testing/backend.md). Các ca chuyên biệt chưa chạy hoặc chưa tương thích không được tính là đã đạt.

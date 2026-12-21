@@ -17,6 +17,13 @@ import java.util.*;
  public List<RouteView> routes(){return routes.findAll().stream().map(r->new RouteView(r.id,r.pickupBranchId,r.returnBranchId,r.fee,r.enabled,r.version)).toList();}
  /** One branch by id, whatever its status (contracts copy the address of a branch that may be closed later). */
  public BranchView view(String id){var b=branches.findById(id).orElseThrow(DomainException::missing);return new BranchView(b.id,b.name,b.address,b.status,b.version);}
+ /** NV6: lock an active branch inside the caller's transaction (a concurrent closure waits or wins first). */
+ @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+ public void lockActive(String id){
+  if(id==null||id.isBlank())throw DomainException.bad("Cần chọn chi nhánh đích.");
+  var b=branches.lock(id).orElseThrow(DomainException::missing);
+  if(!"ACTIVE".equals(b.status))throw DomainException.conflict("Chi nhánh không hoạt động.");
+ }
  public Branch active(String id){var b=branches.findById(id).orElseThrow(DomainException::missing);if(!"ACTIVE".equals(b.status))throw DomainException.conflict("Chi nhánh không hoạt động.");return b;}
  public long fee(String pickup,String destination){
   active(pickup);active(destination);
@@ -105,6 +112,18 @@ import java.util.*;
   accounts.requireStaff(userId);
   if(jdbc.queryForObject("select count(*) from staff_branches where user_id=? and branch_id=?",Long.class,userId,branch)==0)
    jdbc.update("insert into staff_branches(user_id,branch_id) values (?,?)",userId,branch);
+ }
+ public record Unassigned(long remainingStaff){}
+ /**
+  * NV8: remove one assignment. Staff rights are read from staff_branches on every request, so it applies at once; bookings and
+  * past records stay. Unlike assign, a closed branch or a locked account is fine. remainingStaff counts active staff left there.
+  */
+ @Transactional public Unassigned unassign(Actor actor,String userId,String branch){
+  actor.require("ADMIN");
+  if(userId==null||userId.isBlank()||branch==null||branch.isBlank())throw DomainException.bad("Cần chọn nhân viên và chi nhánh.");
+  if(jdbc.update("delete from staff_branches where user_id=? and branch_id=?",userId,branch)==0)
+   throw new DomainException(org.springframework.http.HttpStatus.NOT_FOUND,"Nhân viên không còn được phân công tại chi nhánh này. Vui lòng tải lại.");
+  return new Unassigned(jdbc.queryForObject("select count(*) from staff_branches sb join users u on u.id=sb.user_id where sb.branch_id=? and u.role='STAFF' and u.status='ACTIVE'",Long.class,branch));
  }
  public List<String> assignments(Actor actor){return jdbc.queryForList("select branch_id from staff_branches where user_id=?",String.class,actor.id());}
  public record StaffBranchView(String userId,String branchId){}

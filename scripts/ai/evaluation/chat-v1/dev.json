@@ -6,6 +6,48 @@
   "split": "dev",
   "cases": [
     {
+      "id": "kn-d07",
+      "category": "knowledge",
+      "turns": [
+        {
+          "message": "Muốn ghé một vài chỗ tham quan trên tuyến thì xem danh mục chỗ nào vậy?",
+          "expect": {
+            "anyOf": [
+              {
+                "intents": [
+                  "ANSWER"
+                ],
+                "citationsAny": [
+                  "K-D07"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "kn-d08",
+      "category": "knowledge",
+      "turns": [
+        {
+          "message": "Đi giữa hai chi nhánh, làm sao biết chỗ bơm xăng dọc đường?",
+          "expect": {
+            "anyOf": [
+              {
+                "intents": [
+                  "ANSWER"
+                ],
+                "citationsAny": [
+                  "K-D08"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "kn-a01",
       "category": "knowledge",
       "turns": [

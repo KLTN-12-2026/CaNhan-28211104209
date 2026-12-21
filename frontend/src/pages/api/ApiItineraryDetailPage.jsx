@@ -98,6 +98,9 @@ export default function ApiItineraryDetailPage() {
                     <div>
                       <h3 className="text-base font-bold text-slate-900">{item.locationName}</h3>
                       <p className="text-xs text-slate-500">{item.categoryName}</p>
+                      {plan.criteria?.mustVisitIds?.includes(item.locationId) && (
+                        <p className="text-xs font-medium text-emerald-700" data-testid="must-visit-tag">Điểm bạn chọn phải ghé</p>
+                      )}
                     </div>
                   </div>
                   <div className="text-right text-sm">

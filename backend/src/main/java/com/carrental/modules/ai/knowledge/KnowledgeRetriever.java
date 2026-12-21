@@ -188,7 +188,15 @@ public class KnowledgeRetriever {
         new String[] {"phu thu", "phi"},
         new String[] {"hoan coc", "tra lai coc"},
         new String[] {"lay lai coc", "tra lai coc"},
-        new String[] {"nhan lai coc", "tra lai coc"});
+        new String[] {"nhan lai coc", "tra lai coc"},
+        // DEMO-H2 (06/12/2026): everyday wordings of the same acts; whole phrases only ("lấy" alone is not "nhận").
+        new String[] {"lay xe", "nhan xe"},
+        new String[] {"bot tien", "giam tien"},
+        new String[] {"ve som", "tra som"},
+        new String[] {"con han", "con hieu luc"},
+        new String[] {"het han", "het hieu luc"},
+        new String[] {"ban chinh", "ban goc"},
+        new String[] {"tai len", "gui"});
 
     static List<String> canonical(List<String> syllables) {
         String s = " " + String.join(" ", syllables) + " ";

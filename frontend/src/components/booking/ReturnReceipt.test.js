@@ -4,7 +4,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { act, createElement } from 'react';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
-let dom, vite, Form, Summary, client, createRoot, root, container, handler, requests, refreshes;
+let dom, vite, Form, Summary, client, createRoot, root, container, handler, requests, refreshes, maintenanceCalls;
 const globals = new Map();
 const booking = {id:'receipt/fixture',version:3};
 const assessment = {bookedReturnDate:'2026-10-28',actualReturnDate:'2026-10-31',actualReturnedAt:'2026-10-31T03:00:00Z',timing:'LATE',lateDays:3,dailyPriceVnd:650000,amountVnd:1950000,collectionStatus:'UNPAID'};
@@ -30,7 +30,8 @@ async function mount(custom){
   handler=custom||(c=>c.url.endsWith('/return-preview')?{version:3,assessment}:c.method==='post'?{}:{booking:{...booking,status:'RETURNED',returnAssessment:assessment}});
   client.defaults.adapter=async config=>{const body=typeof config.data==='string'?JSON.parse(config.data):config.data;requests.push({...config,body});return {config,data:await handler({...config,body}),status:200,statusText:'OK',headers:{}};};
   container=document.createElement('div');document.body.append(container);root=createRoot(container);
-  await act(async()=>root.render(createElement(Form,{booking,onSaved:()=>{refreshes++;}})));
+  maintenanceCalls=0;
+  await act(async()=>root.render(createElement(Form,{booking,onSaved:()=>{refreshes++;},onMaintenance:()=>{maintenanceCalls++;}})));
 }
 const button=name=>[...container.querySelectorAll('button')].find(e=>e.textContent.trim()===name);
 async function note(text='Xe đã nhận thực tế trong fixture'){
@@ -104,4 +105,15 @@ test('v2 preview renders backend breakdown including rounded penalty without rec
  await note();await click('Xem trước nhận trả');
  assert.match(container.textContent,/Tiền thuê ngày trễ/);assert.match(container.textContent,/Phạt trả muộn 10%/);
  assert.match(container.textContent,/666[.,]666/);assert.match(container.textContent,/66[.,]667/);assert.match(container.textContent,/733[.,]333/);
+});
+
+// NV5 (21/12/2026): a return flagged for maintenance tells the page, which then lists the trips the car cannot serve.
+test('a maintenance return reports to the page once after success; a normal or refused return does not',async()=>{
+  await mount();await note();await act(async()=>container.querySelector('input[type="checkbox"]').click());await click('Xem trước nhận trả');
+  await click('Xác nhận đã nhận xe');
+  assert.equal(requests.filter(r=>r.method==='post')[0].body.maintenance,true);assert.equal(maintenanceCalls,1);
+  await mount();await note();await click('Xem trước nhận trả');await click('Xác nhận đã nhận xe');assert.equal(maintenanceCalls,0);
+  await mount(c=>{if(c.url.endsWith('/return-preview'))return {version:3,assessment};if(c.method==='post')throw failure(409);return {booking:{status:'IN_PROGRESS'}};});
+  await note();await act(async()=>container.querySelector('input[type="checkbox"]').click());await click('Xem trước nhận trả');await click('Xác nhận đã nhận xe');
+  assert.equal(maintenanceCalls,0,'no list for a return that did not happen');
 });

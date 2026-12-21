@@ -1,4 +1,4 @@
-# Kho kiến thức 2026-12-04-v8 — mã dùng để gắn nhãn chat-v4
+# Kho kiến thức 2026-12-14-v12 — mã dùng để gắn nhãn chat-v4
 
 Sinh tự động bởi `compile_heldout.py index`; không sửa tay. Mỗi dòng: mã, nhóm, một câu hỏi mẫu của mục.
 Chỉ dùng để chọn mã cho nhãn `knowledge`/`followUps`; không chép câu mẫu vào heldout.
@@ -26,6 +26,8 @@ Chỉ dùng để chọn mã cho nhãn `knowledge`/`followUps`; không chép câ
 | K-D04 | D | Nhận xe khi nào? |
 | K-D05 | D | Trả xe sớm có được giảm tiền không? Trả muộn bị tính thế nào? |
 | K-D06 | D | Có gia hạn thuê được không? |
+| K-D07 | D | Có điểm tham quan nào dọc tuyến đường? |
+| K-D08 | D | Trên tuyến đường có bao nhiêu trạm đổ xăng? |
 | K-E01 | E | Tôi có tự hủy đơn được không? |
 | K-E02 | E | Hủy đơn có được hoàn tiền không? |
 | K-F01 | F | Tôi xem hợp đồng và hóa đơn ở đâu? |

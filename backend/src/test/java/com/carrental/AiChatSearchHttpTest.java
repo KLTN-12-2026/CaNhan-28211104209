@@ -174,6 +174,35 @@ class AiChatSearchHttpTest {
         assertTrue(tooLow.path("reply").asText().contains("2.400.000 đ"));
     }
 
+    @Test void p3ShortDailyAndTotalBudgetsFilterLikeTheLongUnits() throws Exception {
+        for (String budget : List.of(", dưới 1000k/ngày", ", 1tr mỗi ngày")) {
+            var daily = searchWithWrongModelLabel(budget);
+            assertEquals("DAILY", daily.path("criteria").path("budgetPeriod").asText(), budget);
+            assertEquals(1_000_000L, daily.path("criteria").path("budgetVndTotal").asLong(), budget);
+            assertEquals(2, daily.path("cards").size(), daily.toString());
+        }
+        var total = searchWithWrongModelLabel(", 3tr");
+        assertEquals("TOTAL", total.path("criteria").path("budgetPeriod").asText());
+        assertEquals(3_000_000L, total.path("criteria").path("budgetVndTotal").asLong());
+        assertEquals("v1", total.path("cards").get(0).path("vehicleId").asText());
+        var halves = searchWithWrongModelLabel(", 2tr6");
+        assertEquals(2_600_000L, halves.path("criteria").path("budgetVndTotal").asLong());
+    }
+
+    @Test void p4DayRangeBecomesPickupAndReturnEvenWhenTheModelMisplacesIt() throws Exception {
+        String wrongModel = "Tìm xe nhận tại " + DN + " từ 22 đến 26/10/2026";
+        draft(wrongModel, "SEARCH_VEHICLES", "2026-10-26", null, DN, null, null, null, null);
+        var corrected = chat(wrongModel, null).getBody();
+        assertEquals("2026-10-22", corrected.path("criteria").path("pickupDate").asText(), corrected.toString());
+        assertEquals("2026-10-26", corrected.path("criteria").path("returnDate").asText(), corrected.toString());
+        var noModelDates = searchWithWrongModelLabel("").path("criteria");
+        String rangeOnly = "Tìm xe nhận tại " + DN + " 22-26/10/2026";
+        SCRIPT.put(rangeOnly, JSON.writeValueAsString(Map.of("intent", "OUT_OF_SCOPE", "reply", "NGOAI_LE", "citations", List.of())));
+        var fromText = chat(rangeOnly, null).getBody();
+        assertEquals(noModelDates.path("pickupDate").asText(), fromText.path("criteria").path("pickupDate").asText(), fromText.toString());
+        assertEquals(noModelDates.path("returnDate").asText(), fromText.path("criteria").path("returnDate").asText());
+    }
+
     @Test void ts7DailyBudgetSurvivesFollowUpAndNewUnqualifiedAmountBecomesTotal() throws Exception {
         String message = "Tôi có 1 triệu mỗi ngày, gợi ý xe";
         SCRIPT.put(message, JSON.writeValueAsString(Map.of("intent", "OUT_OF_SCOPE", "reply", "NGOAI_LE", "citations", List.of())));
@@ -422,5 +451,108 @@ class AiChatSearchHttpTest {
         var out = new ArrayList<String>();
         array.forEach(n -> out.add(n.isNull() ? null : n.asText()));
         return out;
+    }
+
+    // P8: a quality wish puts cars carrying the approved tag first, hides none, stays in the search and is explained.
+    @Test void p8QualityWishSortsTaggedCarsFirstWithoutHidingOthers() throws Exception {
+        var baseline = searchWithWrongModelLabel("");
+        var order = new java.util.ArrayList<String>();
+        baseline.path("cards").forEach(c -> order.add(c.path("vehicleId").asText()));
+        assertTrue(order.size() >= 2, baseline.toString());
+        String tagged = order.get(order.size() - 1);
+        jdbc.update("insert into amenities(id,name) values('p8-fuel','Tiết kiệm nhiên liệu')");
+        jdbc.update("insert into vehicle_amenities(vehicle_id,amenity_id) values(?, 'p8-fuel')", tagged);
+        try {
+            var wished = wishSearch(", xe tiết kiệm xăng");
+            var ids = new java.util.ArrayList<String>();
+            wished.path("cards").forEach(c -> ids.add(c.path("vehicleId").asText()));
+            assertEquals(tagged, ids.get(0), "the tagged car comes first: " + wished);
+            assertEquals(new java.util.HashSet<>(order), new java.util.HashSet<>(ids), "no car is hidden for lacking the tag");
+            assertTrue(texts(wished.path("cards").get(0).path("reasonCodes")).contains("QUALITY_MATCH:Tiết kiệm nhiên liệu"));
+            assertFalse(texts(wished.path("cards").get(1).path("reasonCodes")).stream().anyMatch(c -> c.startsWith("QUALITY_MATCH:")));
+            assertEquals(List.of("Tiết kiệm nhiên liệu"), texts(wished.path("criteria").path("qualityTags")));
+            assertTrue(wished.path("reply").asText().endsWith("Xe có nhãn \"Tiết kiệm nhiên liệu\" được xếp trước; xe chưa có nhãn vẫn hiện để bạn so sánh."),
+                wished.path("reply").asText());
+
+            String again = "Tìm xe nhận tại " + DN + " từ 22/10/2026 đến 26/10/2026";
+            var kept = chat(again, wished.path("criteria")).getBody();
+            assertEquals(tagged, kept.path("cards").get(0).path("vehicleId").asText(), "the wish stays with the search: " + kept);
+
+            // NEWFEATURES: declining the wish later takes it out of the search and says so.
+            String drop = "Tìm xe nhận tại " + DN + " từ 22/10/2026 đến 26/10/2026, không cần tiết kiệm xăng nữa";
+            SCRIPT.put(drop, JSON.writeValueAsString(Map.of("intent", "OUT_OF_SCOPE", "reply", "NGOAI_LE", "citations", List.of())));
+            var dropped = chat(drop, kept.path("criteria")).getBody();
+            assertTrue(dropped.path("criteria").path("qualityTags").isMissingNode(), dropped.path("criteria").toString());
+            var back = new java.util.ArrayList<String>();
+            dropped.path("cards").forEach(c -> back.add(c.path("vehicleId").asText()));
+            assertEquals(order, back, "the plain order is back");
+            assertTrue(dropped.path("reply").asText().endsWith("Mình đã bỏ ưu tiên \"Tiết kiệm nhiên liệu\"."), dropped.path("reply").asText());
+
+            var unknown = wishSearch(", cần cốp rộng và chạy êm không xóc");
+            var plain = new java.util.ArrayList<String>();
+            unknown.path("cards").forEach(c -> plain.add(c.path("vehicleId").asText()));
+            assertEquals(order, plain, "a tag Admin has not created changes nothing");
+            assertTrue(unknown.path("reply").asText().endsWith("Hệ thống chưa có dữ liệu nhãn \"Cốp rộng\" nên chưa ưu tiên được theo ý này. "
+                + "Mình chưa lọc được theo: chạy êm, ít xóc."), unknown.path("reply").asText());
+            assertTrue(baseline.path("criteria").path("qualityTags").isMissingNode(), "no wish, no field: " + baseline.path("criteria"));
+        } finally {
+            jdbc.update("delete from vehicle_amenities where amenity_id='p8-fuel'");
+            jdbc.update("delete from amenities where id='p8-fuel'");
+        }
+    }
+
+    // P8-MODEL: a wish the rules cannot read ("legroom") is taken from the model's answer; the model's decline drops a
+    // kept tag; a model naming another wish gets the general sentence, never its own words.
+    @Test void p8ModelReadsWishesTheRulesMiss() throws Exception {
+        var baseline = searchWithWrongModelLabel("");
+        var order = new java.util.ArrayList<String>();
+        baseline.path("cards").forEach(c -> order.add(c.path("vehicleId").asText()));
+        String tagged = order.get(order.size() - 1);
+        jdbc.update("insert into amenities(id,name) values('p8m-seat','Ghế êm, rộng')");
+        jdbc.update("insert into vehicle_amenities(vehicle_id,amenity_id) values(?, 'p8m-seat')", tagged);
+        try {
+            String m = "Tìm xe nhận tại " + DN + " từ 22/10/2026 đến 26/10/2026, legroom thoải mái nha";
+            draftWithQuality(m, List.of("Ghế êm, rộng"), List.of(), true);
+            var wished = chat(m, null).getBody();
+            assertEquals("SEARCH_VEHICLES", wished.path("intent").asText(), wished.toString());
+            assertEquals(tagged, wished.path("cards").get(0).path("vehicleId").asText(), wished.toString());
+            assertEquals(List.of("Ghế êm, rộng"), texts(wished.path("criteria").path("qualityTags")));
+            assertTrue(wished.path("reply").asText().endsWith("Mình chưa lọc được theo: các mong muốn khác của bạn."),
+                wished.path("reply").asText());
+            assertEquals(order.size(), wished.path("cards").size(), "no car is hidden for lacking the tag");
+
+            String drop = "Tìm xe nhận tại " + DN + " từ 22/10/2026 đến 26/10/2026, thôi khoản đó bỏ đi";
+            draftWithQuality(drop, List.of(), List.of("Ghế êm, rộng"), false);
+            var dropped = chat(drop, wished.path("criteria")).getBody();
+            assertTrue(dropped.path("criteria").path("qualityTags").isMissingNode(), dropped.path("criteria").toString());
+            assertTrue(dropped.path("reply").asText().endsWith("Mình đã bỏ ưu tiên \"Ghế êm, rộng\"."), dropped.path("reply").asText());
+        } finally {
+            jdbc.update("delete from vehicle_amenities where amenity_id='p8m-seat'");
+            jdbc.update("delete from amenities where id='p8m-seat'");
+        }
+    }
+
+    private static void draftWithQuality(String message, List<String> wanted, List<String> declined, boolean other) throws Exception {
+        var c = new LinkedHashMap<String, Object>();
+        c.put("pickupDate", "2026-10-22");
+        c.put("returnDate", "2026-10-26");
+        c.put("pickupBranchName", DN);
+        c.put("returnBranchName", null);
+        c.put("passengers", null);
+        c.put("budgetVndTotal", null);
+        c.put("transmission", null);
+        c.put("unresolvedFields", List.of());
+        c.put("qualityWanted", wanted);
+        c.put("qualityDeclined", declined);
+        c.put("qualityOther", other);
+        SCRIPT.put(message, JSON.writeValueAsString(Map.of("intent", "SEARCH_VEHICLES", "reply", "Model text", "criteria", c)));
+    }
+
+    private JsonNode wishSearch(String extra) throws Exception {
+        String message = "Tìm xe nhận tại " + DN + " từ 22/10/2026 đến 26/10/2026" + extra;
+        SCRIPT.put(message, JSON.writeValueAsString(Map.of("intent", "OUT_OF_SCOPE", "reply", "NGOAI_LE", "citations", List.of())));
+        var result = chat(message, null).getBody();
+        assertEquals("SEARCH_VEHICLES", result.path("intent").asText(), result.toString());
+        return result;
     }
 }
