@@ -1,5 +1,10 @@
 import useConfirmAction from "../../hooks/useConfirmAction";
 import { roleLabels, accountStatusLabels, vehicleStatusLabels } from "../../utils/uiLabels";
+import VehicleSpecCorrectionEditor from "../../components/vehicle/VehicleSpecCorrectionEditor";
+import VehicleTransferEditor from "../../components/vehicle/VehicleTransferEditor";
+import VehicleDocumentsEditor, { VehicleDocumentsOverview } from "../../components/vehicle/VehicleDocumentsEditor";
+import { MaintenanceImpactPanel, confirmMaintenance } from "../../components/vehicle/MaintenanceImpact";
+import { FleetConditionUpload } from "../../components/booking/ConditionPhotos";
 import VehicleImageEditor from "../../components/vehicle/VehicleImageEditor";
 import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import apiClient from "../../api/client";
@@ -120,6 +125,44 @@ export function ApiAccountsPage() {
         return next;
       });
       setBusyId((prev) => (prev === key ? "" : prev));
+    }
+  }
+
+  // NV8: the staff loses the branch at once; the server reads the assignment on every request.
+  async function unassignBranch(account, branchId) {
+    const branchName = branchNameMap.get(branchId) || branchId;
+    const othersActive = accounts.some(
+      (other) =>
+        other.id !== account.id &&
+        other.role === "STAFF" &&
+        other.status === "ACTIVE" &&
+        assignedBranchIdsByUser.get(other.id)?.includes(branchId),
+    );
+    const key = account.id;
+    if (inFlightRef.current.has(key)) return;
+    if (!(await confirm(
+      `Gỡ ${account.fullName} khỏi ${branchName}? Nhân viên sẽ không xử lý được đơn và xe của chi nhánh này nữa.${othersActive ? "" : " Sau khi gỡ, chi nhánh không còn nhân viên đang hoạt động nào để xác nhận, giao hoặc nhận xe."}`,
+    ))) return;
+    if (inFlightRef.current.has(key)) return;
+    inFlightRef.current.add(key);
+    setBusyIds((prev) => new Set(prev).add(key));
+    setError("");
+    setNotice("");
+    try {
+      await apiClient.delete("/admin/staff-branches", {
+        params: { userId: account.id, branchId },
+      });
+      setNotice(`Đã gỡ ${account.fullName} khỏi ${branchName}.`);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, "Không thể gỡ phân công."));
+    } finally {
+      inFlightRef.current.delete(key);
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+      staffBranchesRequest.reload();
     }
   }
 
@@ -258,12 +301,20 @@ export function ApiAccountsPage() {
                                 const isInactive =
                                   branch && branch.status !== "ACTIVE";
                                 return (
-                                  <Badge
-                                    key={branchId}
-                                    tone={isInactive ? "warning" : "default"}
-                                  >
-                                    {branchName}{isInactive ? " (tạm ngừng)" : ""}
-                                  </Badge>
+                                  <span key={branchId} className="inline-flex items-center gap-1">
+                                    <Badge tone={isInactive ? "warning" : "default"}>
+                                      {branchName}{isInactive ? " (tạm ngừng)" : ""}
+                                    </Badge>
+                                    <button
+                                      type="button"
+                                      className="px-1 text-sm text-red-700 underline disabled:opacity-50"
+                                      aria-label={`Gỡ ${account.fullName} khỏi ${branchName}`}
+                                      disabled={isBusy(account.id)}
+                                      onClick={() => unassignBranch(account, branchId)}
+                                    >
+                                      Gỡ
+                                    </button>
+                                  </span>
                                 );
                               });
                             })()}
@@ -564,7 +615,14 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
   const catalogRequest = useApiData("/vehicles/catalog");
   const branchesRequest = useApiData("/branches");
   const assignmentsRequest = useApiData("/me/branches", fleet);
+  const documentsRequest = useApiData("/admin/vehicles/documents", !fleet);
+  const [documentsAffected, setDocumentsAffected] = useState(null);
+  const [impactVehicle, setImpactVehicle] = useState(null);
+  const impactSeq = useRef(0);
+  // NV5: every opening or new lock reads the list again (new key); leaving maintenance closes it.
+  const showImpact = (vehicle) => setImpactVehicle({ id: vehicle.id, name: vehicle.name, key: `${vehicle.id}-${++impactSeq.current}` });
   const [form, setForm] = useState(initialVehicleForm);
+  const [registrationChecked, setRegistrationChecked] = useState(false);
   const [vehicleQuery, setVehicleQuery] = useState("");
   const [branchFilter, setBranchFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -656,6 +714,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
   }
 
   function resetVehicleForm() {
+    setRegistrationChecked(false);
     setForm({
       ...initialVehicleForm,
       brandId: "",
@@ -691,6 +750,8 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
 
   async function saveVehicle(event) {
     event.preventDefault();
+    if (busy) return;
+    if (!form.id && !registrationChecked) { setError("Vui lòng đối chiếu thông số với giấy đăng ký xe."); return; }
     setError("");
     setNotice("");
     setBusy(true);
@@ -702,10 +763,20 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
     };
     try {
       if (form.id) {
+        // NV5: putting an available car into maintenance confirms the bookings it affects.
+        const before = vehicles.find((item) => item.id === form.id);
+        let impactRevision;
+        if (payload.status === "MAINTENANCE" && before?.status !== "MAINTENANCE") {
+          impactRevision = await confirmMaintenance(apiClient, confirm, { ...before, ...form });
+          if (impactRevision === null) return;
+        }
         const response = await apiClient.put(
           `/admin/vehicles/${encodeURIComponent(form.id)}`,
           payload,
+          impactRevision ? { params: { impactRevision } } : undefined,
         );
+        if (impactRevision) showImpact(form);
+        else if (payload.status !== "MAINTENANCE") setImpactVehicle((current) => (current?.id === form.id ? null : current));
         const updated = response?.data;
         const targetId = form.id;
         setForm((current) => {
@@ -751,13 +822,21 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
     setNotice("");
     setBusy(true);
     try {
+      let impactRevision = null;
+      if (status === "MAINTENANCE") {
+        impactRevision = await confirmMaintenance(apiClient, confirm, vehicle);
+        if (impactRevision === null) return;
+      }
       await apiClient.patch(
         `/vehicles/${encodeURIComponent(vehicle.id)}/operation`,
         {
           status,
           version: vehicle.version,
+          impactRevision,
         },
       );
+      if (status === "MAINTENANCE") showImpact(vehicle);
+      else setImpactVehicle((current) => (current?.id === vehicle.id ? null : current));
       setNotice(`Đã cập nhật tình trạng vận hành xe ${vehicle.name}.`);
       vehiclesRequest.reload();
     } catch (requestError) {
@@ -788,6 +867,12 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
       {confirmation}
       {notice ? <Notice toast={!fleet}>{notice}</Notice> : null}
       {error ? <Notice error toast={!fleet}>{error}</Notice> : null}
+      {impactVehicle ? <MaintenanceImpactPanel key={impactVehicle.key} vehicleId={impactVehicle.id} vehicleName={impactVehicle.name}
+        onClose={() => setImpactVehicle(null)} /> : null}
+      {!fleet ? <VehicleDocumentsOverview request={documentsRequest} onPick={id => {
+        const vehicle = vehicles.find(item => item.id === id);
+        if (vehicle) { editVehicle(vehicle); setActiveTab("documents"); }
+      }} /> : null}
       {loading ? (
         <LoadingSkeleton rows={3} />
       ) : loadError ? (
@@ -892,11 +977,13 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                           >
                             Bảo trì
                           </button>
+                          {vehicle.status === "MAINTENANCE" ? <button type="button" className="btn-secondary" onClick={() => showImpact(vehicle)}>Đơn bị ảnh hưởng</button> : null}
+                          <FleetConditionUpload vehicle={vehicle} />
                         </>
                       )}
                     </>
                   ) : (
-                    <><button
+                    <>{vehicle.status === "MAINTENANCE" ? <button type="button" className="btn-secondary" onClick={() => showImpact(vehicle)}>Đơn bị ảnh hưởng</button> : null}<button
                       className="btn-secondary"
                       disabled={busy}
                       onClick={() => editVehicle(vehicle)}
@@ -958,7 +1045,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
           {!fleet ? (
             <div className="space-y-4">
               {form.id ? (
-                <div className="flex border-b border-slate-200 gap-2 pb-2" role="tablist" aria-label="Nhóm biên tập xe">
+                <div className="flex flex-wrap border-b border-slate-200 gap-2 pb-2" role="tablist" aria-label="Nhóm biên tập xe">
                   <button
                     type="button"
                     role="tab"
@@ -998,6 +1085,15 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                   >
                     Tiện nghi
                   </button>
+                  <button type="button" role="tab" aria-selected={activeTab === "correction"}
+                    className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${activeTab === "correction" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                    onClick={() => setActiveTab("correction")}>Đính chính</button>
+                  <button type="button" role="tab" aria-selected={activeTab === "transfer"}
+                    className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${activeTab === "transfer" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                    onClick={() => setActiveTab("transfer")}>Điều chuyển</button>
+                  <button type="button" role="tab" aria-selected={activeTab === "documents"}
+                    className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${activeTab === "documents" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+                    onClick={() => setActiveTab("documents")}>Giấy tờ</button>
                 </div>
               ) : null}
 
@@ -1020,10 +1116,12 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                       }
                     />
                   </Field>
+                  {form.id ? <p className="text-sm text-slate-500">Theo giấy đăng ký xe; muốn sửa hãy dùng Đính chính thông số</p> : null}
                   <Field label="Biển số">
                     <input
                       required
                       maxLength={20}
+                      disabled={Boolean(form.id)}
                       value={form.plate}
                       onChange={(event) =>
                         setForm({ ...form, plate: event.target.value })
@@ -1033,6 +1131,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Hãng xe">
                       <select required
+                        disabled={Boolean(form.id)}
                         value={form.brandId}
                         onChange={(event) =>
                           setForm({ ...form, brandId: event.target.value })
@@ -1048,6 +1147,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                     </Field>
                     <Field label="Loại xe">
                       <select required
+                        disabled={Boolean(form.id)}
                         value={form.categoryId}
                         onChange={(event) =>
                           setForm({ ...form, categoryId: event.target.value })
@@ -1087,6 +1187,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                         min="2"
                         max="9"
                         required
+                        disabled={Boolean(form.id)}
                         value={form.seats}
                         onChange={(event) =>
                           setForm({ ...form, seats: event.target.value })
@@ -1095,6 +1196,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                     </Field>
                     <Field label="Hộp số">
                       <select
+                        disabled={Boolean(form.id)}
                         value={form.transmission}
                         onChange={(event) =>
                           setForm({ ...form, transmission: event.target.value })
@@ -1138,6 +1240,10 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                       }
                     />
                   </Field>
+                  {!form.id ? <label className="flex items-start gap-2 text-sm">
+                    <input type="checkbox" required checked={registrationChecked} onChange={event => setRegistrationChecked(event.target.checked)} />
+                    Đã đối chiếu thông số với giấy đăng ký xe
+                  </label> : null}
                   <div className="flex flex-wrap gap-2">
                     <button className="btn" disabled={busy}>
                       {busy ? "Đang lưu..." : form.id ? "Lưu thay đổi" : "Tạo xe"}
@@ -1154,6 +1260,7 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                         <button
                           type="button"
                           className="btn-secondary"
+                          disabled={busy}
                           onClick={resetVehicleForm}
                         >
                           Hủy
@@ -1163,6 +1270,35 @@ export function ApiVehiclesAdminPage({ fleet = false }) {
                   </div>
                 </form>
               </div>
+              {form.id && activeTab === "correction" ? <div className="space-y-4">
+                <VehicleSpecCorrectionEditor key={form.id} vehicle={form} brands={brands} categories={categories}
+                  active={activeTab === "correction"} busy={busy} setBusy={setBusy}
+                  onSaved={updated => {
+                    setForm(current => current.id !== updated.id ? current : {
+                      ...current, plate: updated.plate, brandId: updated.brandId, categoryId: updated.categoryId,
+                      seats: String(updated.seats), transmission: updated.transmission, version: updated.version,
+                    });
+                    setError(""); setNotice("Đã đính chính thông số xe."); vehiclesRequest.reload();
+                  }} />
+              </div> : null}
+              {form.id && activeTab === "transfer" ? <div className="space-y-4">
+                <VehicleTransferEditor key={form.id} vehicle={form} branches={branchesRequest.data || []}
+                  active={activeTab === "transfer"} busy={busy} setBusy={setBusy}
+                  onSaved={updated => {
+                    setForm(current => current.id !== updated.id ? current : { ...current, currentBranchId: updated.currentBranchId, version: updated.version });
+                    setError(""); setNotice("Đã ghi nhận điều chuyển xe."); vehiclesRequest.reload();
+                  }} />
+              </div> : null}
+              {form.id && activeTab === "documents" ? <div className="space-y-4">
+                <VehicleDocumentsEditor key={`documents-${form.id}`} vehicle={form}
+                  documents={(documentsRequest.data || []).find(row => row.id === form.id)}
+                  affected={documentsAffected?.vehicleId === form.id ? documentsAffected.items : null} busy={busy} setBusy={setBusy}
+                  onSaved={(updated, items) => {
+                    setDocumentsAffected({ vehicleId: updated.id, items });
+                    setForm(current => current.id !== updated.id ? current : { ...current, version: updated.version });
+                    setError(""); setNotice("Đã lưu hạn đăng kiểm và bảo hiểm."); documentsRequest.reload(); vehiclesRequest.reload();
+                  }} />
+              </div> : null}
               {form.id ? (
                 <div className={activeTab === "images" ? "space-y-4" : "hidden"}>
                   <VehicleImageEditor key={`images-${form.id}`} vehicleId={form.id} />

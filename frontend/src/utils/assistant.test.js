@@ -4,9 +4,9 @@ import { assistantCriteria, assistantDraft, assistantQuota, assistantQuotaExhaus
 const branches=[{id:'dn',status:'ACTIVE'},{id:'hn',status:'ACTIVE'},{id:'closed',status:'INACTIVE'}];
 const valid={...assistantDraft(),start:'2100-10-20',end:'2100-10-24',pickupBranchId:'dn',returnBranchId:'hn',passengers:'4',budget:'3000000'};
 test('USER assistant main routes exclude roles, auth and documents',()=>{
- for(const path of ['/','/vehicles','/vehicles/v1','/user/bookings','/user/bookings/order','/user/bookings/new','/user/profile'])assert.equal(assistantVisible('USER',path),true,path);
+ for(const path of ['/','/vehicles','/vehicles/v1','/user/bookings','/user/bookings/order','/user/bookings/new','/user/profile','/ai/itinerary'])assert.equal(assistantVisible('USER',path),true,path);
  for(const role of ['ADMIN','STAFF',undefined])assert.equal(assistantVisible(role,'/'),false);
- for(const path of ['/admin','/staff/queue','/login','/register','/unauthorized','/user/bookings/id/contract','/ai/recommend'])assert.equal(assistantVisible('USER',path),false,path);
+ for(const path of ['/admin','/staff/queue','/login','/register','/unauthorized','/user/bookings/id/contract','/ai/recommend','/ai/itinerary/x','/ai/itineraries'])assert.equal(assistantVisible('USER',path),false,path);
 });
 test('Criteria validate dates, budget, capacity and active branches; links preserve trip fields',()=>{
  const c=assistantCriteria(valid,branches);assert.equal(c.passengers,4);assert.equal(assistantCriteria({...valid,passengers:'1'},branches).passengers,1);assert.equal(c.budgetVndTotal,3000000);assert.equal(c.preferences.transmission,null);

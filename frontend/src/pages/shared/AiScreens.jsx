@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useDemo } from "../../context/DemoContext";
 import { useAuth } from "../../context/AuthContext";
 import { available } from "../../demo/model";
@@ -287,9 +287,16 @@ function Timeline({ plan }) {
 export function ItineraryScreen() {
   const { data, update } = useDemo();
   const { user } = useAuth();
-  const [start, setStart] = useState(() =>
-    new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
-  );
+  const [query] = useSearchParams();
+  // NV4: opened from a booking ("Gợi ý lộ trình cho chuyến thuê"), the plan starts on that trip's day.
+  const [start, setStart] = useState(() => {
+    const day = query.get("date");
+    const parsed = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN;
+    // A real calendar day only: 2027-02-30 is ignored, not rolled over.
+    return Number.isFinite(parsed) && new Date(parsed).toISOString().slice(0, 10) === day
+      ? day
+      : new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  });
   const [days, setDays] = useState(2),
     [people, setPeople] = useState(4),
     [budget, setBudget] = useState(3000000),
@@ -391,7 +398,7 @@ export function ItineraryScreen() {
   }
   return (
     <Page
-      title="Một hành trình, đúng sở thích"
+      title="Gợi ý lộ trình cho chuyến thuê"
       description="Thử bố cục kế hoạch theo ngày với bộ địa điểm Đà Nẵng và Hội An mẫu."
     >
       <AiDisclaimer />

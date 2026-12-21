@@ -26,9 +26,12 @@ public class RentalWorkflowController {
     }
 
     @PostMapping("/{id}/contract/accept")
-    public Object acceptContract(@AuthenticationPrincipal Actor a, @PathVariable String id) {
-        return workflow.acceptContract(a, id);
+    public Object acceptContract(@AuthenticationPrincipal Actor a, @PathVariable String id, @RequestBody(required = false) Accept body) {
+        return workflow.acceptContract(a, id, body == null ? null : body.revision());
     }
+
+    /** NV5c: the contract revision the customer is looking at (optional for pages that predate reissued contracts). */
+    public record Accept(Integer revision) {}
 
     @GetMapping("/{id}/invoice")
     public Object invoice(@AuthenticationPrincipal Actor a, @PathVariable String id) {

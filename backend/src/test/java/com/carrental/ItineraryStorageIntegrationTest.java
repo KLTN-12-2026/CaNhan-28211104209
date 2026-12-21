@@ -222,6 +222,61 @@ public class ItineraryStorageIntegrationTest {
         org.mockito.Mockito.verifyNoInteractions(osrmRoutingClient);
     }
 
+    /** ITIN-Q-2: a plan with a lunch break is preview only, whether the flag or only the fingerprint gives it away. */
+    @Test
+    void lunchPreviewCannotBeSavedAndWritesNothing() throws Exception {
+        var before = List.of(jdbc.queryForObject("select count(*) from itineraries", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_days", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_items", Long.class));
+        for (boolean stripFlag : List.of(false, true)) {
+            var request = new CreateItineraryRequest("Chuyến đi", stripFlag ? "preview-lunch:checked" : "checked", LocalDate.now().plusDays(3),
+                "08:00", "17:00", locAId, null, List.of(locAId, locBId), null, false, !stripFlag);
+            mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                    .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Hành trình có nghỉ trưa hiện chỉ xem trước, chưa lưu được."));
+        }
+        assertEquals(before, List.of(jdbc.queryForObject("select count(*) from itineraries", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_days", Long.class),
+            jdbc.queryForObject("select count(*) from itinerary_items", Long.class)));
+        org.mockito.Mockito.verifyNoInteractions(osrmRoutingClient);
+    }
+
+    /** ITIN-Q-3A: a plan with a must-visit place saves, keeps the constraint in its criteria and needs it at save. */
+    @Test
+    void mustVisitPlanSavesWithItsConstraint() throws Exception {
+        String tripDate = LocalDate.now().plusDays(3).toString();
+        var previewReq = new ItineraryPreviewRequest(LocalDate.parse(tripDate), "08:00", "17:00", locAId, null,
+            null, false, false, List.of(locBId), null);
+        JsonNode preview = json.readTree(mvc.perform(post(PREVIEW_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(previewReq)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VALIDATED"))
+            .andExpect(jsonPath("$.criteria.mustVisitIds[0]").value(locBId))
+            .andReturn().getResponse().getContentAsString());
+        String fingerprint = preview.path("fingerprint").asText();
+        List<String> order = ordered(preview);
+        assertTrue(order.contains(locBId));
+        int before = jdbc.queryForObject("SELECT count(*) FROM itineraries", Integer.class);
+
+        var stripped = new CreateItineraryRequest("Phải ghé", fingerprint, LocalDate.parse(tripDate), "08:00", "17:00",
+            locAId, null, order, null, false, false, null, null);
+        mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(stripped)))
+            .andExpect(status().isConflict());
+        assertEquals(before, jdbc.queryForObject("SELECT count(*) FROM itineraries", Integer.class));
+
+        var save = new CreateItineraryRequest("Phải ghé", fingerprint, LocalDate.parse(tripDate), "08:00", "17:00",
+            locAId, null, order, null, false, false, List.of(locBId), null);
+        String id = json.readTree(mvc.perform(post(ITINERARIES_URL).header("Authorization", "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(save)))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        String criteria = jdbc.queryForObject("SELECT criteria FROM itineraries WHERE id = ?", String.class, id);
+        assertTrue(criteria.contains("\"mustVisitIds\":[\"" + locBId + "\"]"), criteria);
+        assertFalse(criteria.contains("excludedIds"), "an empty list is not stored: " + criteria);
+        mvc.perform(get(ITINERARIES_URL + "/" + id).header("Authorization", "Bearer " + userToken))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.criteria.mustVisitIds[0]").value(locBId));
+    }
+
     @Test
     void saveAndRetrieveItineraryFlow() throws Exception {
 

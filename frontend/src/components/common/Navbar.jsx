@@ -11,7 +11,6 @@ const publicLinks = [
   ...(DEMO_MODE
     ? [
         { to: "/ai/recommend", label: "Gợi ý AI" },
-        { to: "/ai/itinerary", label: "Lập lịch trình AI" },
       ]
     : []),
 ];
@@ -22,10 +21,12 @@ const userMenuLinks = [
   { to: "/user/profile", label: "Hồ sơ & GPLX" },
 ];
 
-/** Customer work in the top bar; personal pages (profile, licence) stay in the avatar menu. */
+/**
+ * Customer work in the top bar; personal pages (profile, licence) stay in the avatar menu. NV4: the itinerary planner
+ * is not a menu item; it opens from a booking ("Gợi ý lộ trình cho chuyến thuê") with that trip's day and branch.
+ */
 const userNavLinks = [
   { to: "/user/bookings", label: "Đơn thuê của tôi" },
-  { to: "/ai/itinerary", label: "Lập hành trình" },
 ].filter((link) => !publicLinks.some((shown) => shown.to === link.to));
 
 function navClass({ isActive }) {

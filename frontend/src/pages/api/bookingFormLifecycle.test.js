@@ -262,6 +262,42 @@ test('licence load failure is reported without guessing, can be retried and does
   await act(async () => button('Tải lại hồ sơ GPLX').click());
   assert.equal(readinessBox().dataset.state, 'PENDING_REVIEW');
 });
+test('"Tải lại trang" shows the staff licence review without losing the trip; the old quote must be checked again', async () => {
+  let status = 'PENDING';
+  await mount('', c => c.url === '/me/license' ? { ...license, photos: { front: true, back: true, status } } : defaults(c));
+  await change('Ngày nhận (giờ Việt Nam)', '2030-11-10');
+  await change('Ngày trả (giờ Việt Nam)', '2030-11-12');
+  await change('Chi nhánh trả xe', 'hn');
+  await getQuote(); await act(async () => checkbox('Tôi xác nhận thời gian').click());
+  assert.equal(readinessBox().dataset.state, 'PENDING_REVIEW');
+  status = 'APPROVED';
+  requests.length = 0;
+  await act(async () => button('Tải lại trang').click());
+  assert.deepEqual(requests.map(c => c.url).sort(), ['/branch-routes', '/branches', '/me/license', '/vehicles/v1']);
+  assert.equal(readinessBox().dataset.state, 'APPROVED');
+  assert.equal(field('Ngày nhận (giờ Việt Nam)').value, '2030-11-10');
+  assert.equal(field('Ngày trả (giờ Việt Nam)').value, '2030-11-12');
+  assert.equal(field('Chi nhánh nhận xe').value, 'dn');
+  assert.equal(field('Chi nhánh trả xe').value, 'hn');
+  assert.equal(button('Gửi yêu cầu thuê'), undefined, 'the price and schedule are checked again after a reload');
+  await getQuote();
+  assert.equal(checkbox('Tôi xác nhận thời gian').checked, false);
+});
+test('"Tải lại trang" is locked while loading and while the request is being sent', async () => {
+  let finish;
+  await mount('', c => c.url === '/branches' ? new Promise(resolve => { finish = resolve; }) : defaults(c));
+  assert.equal(button('Đang tải lại...').disabled, true);
+  await act(async () => finish(branches));
+  assert.equal(button('Tải lại trang').disabled, false);
+  let sent;
+  handler = c => c.url === '/bookings' ? new Promise((resolve, reject) => { sent = reject; }) : defaults(c);
+  await getQuote(); await act(async () => checkbox('Tôi xác nhận thời gian').click());
+  await act(async () => button('Gửi yêu cầu thuê').click());
+  assert.equal(button('Tải lại trang').disabled, true);
+  await act(async () => sent(Error('offline')));
+  assert.equal(button('Tải lại trang').disabled, false);
+  assert.equal(requests.filter(c => c.url === '/bookings').length, 1);
+});
 test('backend GPLX refusal still links to the profile with the return path', async () => {
   await mount('', c => { if (c.url === '/bookings') throw { response: { status: 400, data: { message: 'Vui lòng tải đủ ảnh hai mặt GPLX trong Hồ sơ & GPLX trước khi gửi yêu cầu thuê.' } } }; return defaults(c); });
   await getQuote(); await act(async () => checkbox('Tôi xác nhận thời gian').click());

@@ -65,6 +65,7 @@ class ConcurrencyAndRaceTest {
 
     @Autowired BookingService bookingService;
     @Autowired VehicleService vehicleService;
+    @Autowired com.carrental.modules.operation.service.VehicleMaintenanceService maintenance;
     @Autowired LicenseService licenseService;
     @Autowired RentalWorkflow rentalWorkflow;
     @Autowired IncidentService incidentService;
@@ -402,7 +403,9 @@ class ConcurrencyAndRaceTest {
                     throw new RuntimeException("Reader ready latch timed out");
                 }
                 var veh = vehicleService.get("v2");
-                vehicleService.operation(staffHn, "v2", "MAINTENANCE", veh.version);
+                // NV5: b1 is a live hold, so planned maintenance confirms the affected list it was shown.
+                String revision = maintenance.impact(staffHn, "v2").revision();
+                vehicleService.operation(staffHn, "v2", "MAINTENANCE", veh.version, revision);
                 writerCommitted.countDown();
             } catch (Throwable t) {
                 writerError.set(t);

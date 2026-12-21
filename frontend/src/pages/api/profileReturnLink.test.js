@@ -86,16 +86,16 @@ test('physical check label is separated from the photo review', async () => {
   assert.match(container.textContent, /Chưa đủ ảnh/);
 });
 
-// RT-TABS: the profile page is split into "Hồ sơ", "GPLX" and "Bảo mật".
+// RT-TABS: the profile page is split into "Hồ sơ", "GPLX" and "Đổi mật khẩu".
 const selectedTab = () => container.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
 const panelHolding = (selector) => container.querySelector(selector)?.closest('[role="tabpanel"]');
 test('profile tabs: Hồ sơ first, GPLX when coming back from a quote, ?tab picks a known tab only', async () => {
   await mount('');
-  assert.deepEqual([...container.querySelectorAll('[role="tab"]')].map(t => t.textContent), ['Hồ sơ', 'GPLX', 'Bảo mật']);
+  assert.deepEqual([...container.querySelectorAll('[role="tab"]')].map(t => t.textContent), ['Hồ sơ', 'GPLX', 'Đổi mật khẩu']);
   assert.equal(selectedTab(), 'Hồ sơ');
   assert.equal(panelHolding('input[name="fullName"]').hidden, false);
   assert.equal(panelHolding('input[name="licenseNumber"]').hidden, true);
-  assert.equal(panelHolding('input[name="current"]').hidden, true, 'password change sits in Bảo mật');
+  assert.equal(panelHolding('input[name="current"]').hidden, true, 'password change sits in Đổi mật khẩu');
   await mount(`?returnTo=${encodeURIComponent(backPath)}`);
   assert.equal(selectedTab(), 'GPLX', 'arriving from a quote opens the licence tab');
   assert.equal(panelHolding('input[name="licenseNumber"]').hidden, false);
@@ -103,7 +103,7 @@ test('profile tabs: Hồ sơ first, GPLX when coming back from a quote, ?tab pic
   await mount('?tab=license');
   assert.equal(selectedTab(), 'GPLX');
   await mount('?tab=security');
-  assert.equal(selectedTab(), 'Bảo mật');
+  assert.equal(selectedTab(), 'Đổi mật khẩu');
   await mount('?tab=admin');
   assert.equal(selectedTab(), 'Hồ sơ', 'an unknown tab falls back to Hồ sơ');
 });

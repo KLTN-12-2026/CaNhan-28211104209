@@ -30,7 +30,8 @@ public class GeminiCriteriaParser implements CriteriaParser {
     private final GeminiDailyLimit daily;
     private final AiProviderCapacity capacity;
     private final AiDiagnostics diagnostics;
-    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+    // DEMO-H3b: same 5 s as the chat; the first connection to Google after start-up can exceed 2 s.
+    private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
     @Autowired

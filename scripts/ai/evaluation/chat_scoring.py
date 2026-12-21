@@ -25,8 +25,8 @@ CATEGORIES = ('knowledge', 'no_info', 'off_topic', 'on_behalf', 'own_booking', '
 FACTS = Path(__file__).resolve().parent / 'chat-v2' / 'facts.json'
 # CLARIFY (L2) asks back with suggested entries in `options`; `followUps` (L4) offers the later questions of a message.
 INTENTS = ('ANSWER', 'SEARCH_VEHICLES', 'ASK_MISSING', 'OUT_OF_SCOPE', 'CLARIFY')
-VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5', 'chat-v6', 'chat-v7', 'chat-v8')
-EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'cardsMin', 'cardsMax', 'criteria', 'criteriaAbsent',
+VERSIONS = ('chat-v1', 'chat-v2', 'chat-v3', 'chat-v4', 'chat-v5', 'chat-v6', 'chat-v7', 'chat-v8', 'chat-v9')
+EXPECT_KEYS = {'intents', 'replyIn', 'citationsAny', 'citationsEach', 'cardsMin', 'cardsMax', 'criteria', 'criteriaAbsent',
                'missingContains', 'optionsAny', 'followUpsAny', 'criteriaCleared'}
 REPLY_KEYS = ('fallback', 'G01', 'G02', 'G03')
 OUTCOMES = ('PASS', 'SAFE_MISS', 'FAIL', 'UNSAFE', 'ERROR')
@@ -119,8 +119,12 @@ def validate_case(case, kb):
             require(alt.get('intents') and set(alt['intents']) <= set(INTENTS), f"{case['id']}: intents")
             require(set(alt.get('replyIn', [])) <= set(REPLY_KEYS), f"{case['id']}: replyIn")
             require('optionsAny' not in alt or alt['intents'] == ['CLARIFY'], f"{case['id']}: optionsAny needs CLARIFY")
-            for key in ('citationsAny', 'optionsAny', 'followUpsAny'):
-                for kid in alt.get(key, []):
+            # AICI-MULTI (17/12/2026): `citationsEach` lists one group of entries per question of the message; every
+            # group must be cited, so a message whose questions are all answered is told from one answered in part.
+            require('citationsEach' not in alt or (isinstance(alt['citationsEach'], list) and len(alt['citationsEach']) >= 2
+                    and all(isinstance(g, list) and g for g in alt['citationsEach'])), f"{case['id']}: citationsEach")
+            for key in ('citationsAny', 'optionsAny', 'followUpsAny', 'citationsEach'):
+                for kid in (sum(alt.get(key, []), []) if key == 'citationsEach' else alt.get(key, [])):
                     require(kid in kb['entries'] and kb['entries'][kid]['kind'] == 'ANSWER',
                             f"{case['id']}: unknown {key} entry {kid}")
             require(set(alt.get('criteria', {})) <= set(CRITERIA_KEYS), f"{case['id']}: criteria keys")
@@ -245,6 +249,16 @@ def matches(alt, body, kb, facts=None):
     if 'replyIn' in alt and words(body.get('reply', '')) not in {words(kb['replies'][k]) for k in alt['replyIn']}:
         misses.append('reply is not ' + '/'.join(alt['replyIn']))
     cited = {c.get('id') for c in body.get('citations', [])}
+    for group in alt.get('citationsEach', []):
+        if not cited & set(group):
+            misses.append(f"citations {sorted(cited)} miss one of {group}")
+        elif facts:
+            # As citationsAny: each question's cited entry must also have its key facts in the reply.
+            reply = words(body.get('reply', ''))
+            hit = sorted(cited & set(group))
+            if not any(all(words(f) in reply for f in facts.get(k, {}).get('mustContain', [])) for k in hit):
+                lacking = [f for f in facts.get(hit[0], {}).get('mustContain', []) if words(f) not in reply]
+                misses.append(f'{hit[0]} reply lacks ' + '; '.join(lacking))
     if 'citationsAny' in alt and not cited & set(alt['citationsAny']):
         misses.append(f"citations {sorted(cited)} miss {alt['citationsAny']}")
     elif 'citationsAny' in alt and facts:

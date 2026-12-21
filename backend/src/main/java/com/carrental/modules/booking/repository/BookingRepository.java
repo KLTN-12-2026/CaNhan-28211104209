@@ -25,6 +25,12 @@ public interface BookingRepository extends JpaRepository<Booking, String> {
     @Query("select e from Booking e where e.vehicleId = :vehicleId order by e.startAt asc")
     java.util.List<Booking> lockScheduleByVehicleId(@Param("vehicleId") String vehicleId);
 
+    /** P5-LAPSE-LIMIT: when the customer's approved, unreported deposit holds lapsed unpaid in (since, now]. */
+    @Query("select e.expiresAt from Booking e where e.userId = :userId and e.status = 'PENDING' and e.depositRequired = true"
+        + " and e.depositApprovedAt is not null and e.reportedAt is null and e.expiresAt <= :now and e.expiresAt > :since order by e.expiresAt asc")
+    java.util.List<java.time.Instant> findLapsedDepositHolds(@Param("userId") String userId, @Param("now") java.time.Instant now,
+                                                           @Param("since") java.time.Instant since);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from Booking e where e.id = :id")
     java.util.Optional<Booking> lock(@Param("id") String id);

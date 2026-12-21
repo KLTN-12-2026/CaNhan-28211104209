@@ -5,6 +5,12 @@ export async function listActiveLocations(signal) {
   return data;
 }
 
+/** C-ITIN-AREA: the active places within 30 km (straight line) of one branch, nearest first. */
+export async function listAreaLocations(branchId, signal) {
+  const { data } = await apiClient.get(`/ai/locations/near-branch/${encodeURIComponent(branchId)}`, { signal });
+  return data;
+}
+
 export async function previewItinerary(payload, signal) {
   const { data } = await apiClient.post("/ai/itineraries/preview", payload, { signal, timeout: 65000 });
   return data;

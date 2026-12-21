@@ -9,8 +9,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.util.*;
 @Service
 public class AccountService {
- private final AccountRepository repo; private final PasswordEncoder passwords;
- public AccountService(AccountRepository repo,PasswordEncoder passwords){this.repo=repo;this.passwords=passwords;}
+ private final AccountRepository repo; private final PasswordEncoder passwords;private final com.carrental.security.OpenBookingGuard openBookings;
+ public AccountService(AccountRepository repo,PasswordEncoder passwords,com.carrental.security.OpenBookingGuard openBookings){this.repo=repo;this.passwords=passwords;this.openBookings=openBookings;}
  /** emailCodeSentAt (EV1 R3): when the current code was last sent, only while the email still needs verifying, so the code page can resume the resend wait after a reload. */
  public record Profile(String id,String fullName,String email,String phone,String role,String status,boolean emailVerified,java.time.Instant emailCodeSentAt,long version){}
  public Profile view(Account a){boolean verified=!a.emailVerificationRequired||a.emailVerifiedAt!=null;return new Profile(a.id,a.fullName,a.email,a.phone,a.role,a.status,verified,verified?null:a.emailOtpSentAt,a.version);}
@@ -44,11 +44,17 @@ public class AccountService {
   return a;
  }
  @Transactional public void revoke(String id){Account a=repo.lock(id).orElseThrow(DomainException::missing);a.tokenVersion++;}
- @Transactional public Profile update(Actor actor,String name,String phone,long version){
+ @Transactional public Profile update(Actor actor,String name,String phone,String currentPassword,long version){
   Account a=repo.lock(actor.id()).orElseThrow(DomainException::missing);
   if(a.version!=version)throw DomainException.conflict("Hồ sơ đã thay đổi.");
   String normalizedPhone=phone==null||phone.isBlank()?null:phone.strip().replaceAll("[\\s-]","");
   if(normalizedPhone!=null&&!normalizedPhone.matches("\\+?[0-9]{7,15}"))throw DomainException.bad("Số điện thoại cần 7–15 chữ số, có thể bắt đầu bằng +.");
+  if(!Objects.equals(normalizedPhone,a.phone)){
+   if(currentPassword==null||currentPassword.isBlank())throw DomainException.bad("Nhập mật khẩu hiện tại để đổi số điện thoại.");
+   if(!passwords.matches(currentPassword,a.passwordHash))throw DomainException.bad("Mật khẩu hiện tại không đúng.");
+  }
+  if(!name.strip().equals(a.fullName)&&openBookings.hasUnfinishedBooking(a.id))
+   throw DomainException.conflict("Bạn còn đơn thuê chưa kết thúc nên chưa thể đổi họ tên. Liên hệ chi nhánh nếu cần đính chính.");
   a.fullName=name.strip();a.phone=normalizedPhone;repo.flush();return view(a);
  }
  @Transactional public void password(Actor actor,String current,String next){

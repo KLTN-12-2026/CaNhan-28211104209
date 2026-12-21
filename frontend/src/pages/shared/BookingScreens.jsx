@@ -3,6 +3,7 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { useDemo } from "../../context/DemoContext";
 import { useAuth } from "../../context/AuthContext";
 import useNow from "../../hooks/useNow";
+import TripPlanEntry from "../../components/booking/TripPlanEntry";
 import {
   canCancel,
   canReadBooking,
@@ -265,6 +266,7 @@ export function BookingDetailScreen({ area = "user" }) {
               mẫu.
             </p>
           </section>
+          {area === "user" ? <TripPlanEntry booking={{ ...booking, status }} now={new Date(now)} /> : null}
           <section className="panel">
             <h2 className="mb-4 text-lg font-semibold">Hợp đồng & hóa đơn</h2>
             <div className="flex flex-wrap gap-3">

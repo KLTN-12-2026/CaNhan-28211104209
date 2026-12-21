@@ -46,6 +46,57 @@ public class BookingService {
         repo = r; vehicles = v; branches = b; licenses = l; accounts = a; jdbc = j; clock = c; this.returnPolicies = returnPolicies;
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean blocksVehicleSpecCorrection(String vehicleId) {
+        Instant now = clock.instant();
+        return repo.lockScheduleByVehicleId(vehicleId).stream().anyMatch(booking -> UnfinishedBookings.unfinished(booking, now));
+    }
+
+    /** NV6: any booking still holding the car's schedule (on trip, confirmed, live hold, or a day kept after an early return). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean blocksVehicleTransfer(String vehicleId) {
+        Instant now = clock.instant();
+        return repo.lockScheduleByVehicleId(vehicleId).stream().anyMatch(booking -> SchedulePolicy.occupies(slot(booking), now));
+    }
+
+    public record MaintenanceImpact(String bookingId, String status, Instant startAt, Instant endAt,
+                                    String pickupBranchId, String returnBranchId, Instant holdExpiresAt) {}
+    /**
+     * NV5: bookings a car in maintenance cannot serve — live PENDING holds and CONFIRMED trips not handed over yet
+     * (also when the pickup time has passed). Latest first, the order Staff cancels a chain in. Locks the schedule.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<MaintenanceImpact> maintenanceImpact(String vehicleId) {
+        Instant now = clock.instant();
+        return repo.lockScheduleByVehicleId(vehicleId).stream()
+            .filter(b -> "CONFIRMED".equals(b.status) || ("PENDING".equals(b.status) && b.expiresAt != null && b.expiresAt.isAfter(now)))
+            .sorted(Comparator.comparing((Booking b) -> b.startAt).reversed().thenComparing(b -> b.id))
+            .map(b -> new MaintenanceImpact(b.id, b.status, b.startAt, b.endAt, b.pickupBranchId, b.returnBranchId,
+                "PENDING".equals(b.status) ? b.expiresAt : null)).toList();
+    }
+
+    public record DocumentsGap(String bookingId, String status, Instant startAt, Instant endAt) {}
+    /** NV7: confirmed or live-held bookings of the car whose return day falls after the given papers expire (caller locked the car). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<DocumentsGap> bookingsBeyondDocuments(String vehicleId, LocalDate inspection, LocalDate insurance) {
+        Instant now = clock.instant();
+        return repo.lockScheduleByVehicleId(vehicleId).stream()
+            .filter(b -> "CONFIRMED".equals(b.status) || ("PENDING".equals(b.status) && b.expiresAt.isAfter(now)))
+            .filter(b -> vehicles.documentIssue(inspection, insurance, b.endAt) != null)
+            .sorted(Comparator.comparing((Booking b) -> b.startAt))
+            .map(b -> new DocumentsGap(b.id, b.status, b.startAt, b.endAt)).toList();
+    }
+
+    /** NV3: the vehicle is out with a customer (handed over, not yet received back). Caller holds the vehicle lock. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean vehicleOnTrip(String vehicleId) {
+        return repo.lockScheduleByVehicleId(vehicleId).stream().anyMatch(booking -> "IN_PROGRESS".equals(booking.status));
+    }
+
+    /** NV3: store the booking's condition photo set; the caller locked the booking with lockDepositBooking. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void storeConditionSet(Booking b, String json) { b.conditionSet = json; repo.flush(); }
+
     public record Input(String vehicleId, String pickupBranchId, String returnBranchId, Instant startAt, Instant endAt, Long expectedTotal, LocalDate pickupDate, LocalDate returnDate, String returnPolicyVersion, Boolean returnPolicyAccepted) {
         public Input(String vehicleId, String pickupBranchId, String returnBranchId, Instant startAt, Instant endAt, Long expectedTotal, LocalDate pickupDate, LocalDate returnDate) {
             this(vehicleId, pickupBranchId, returnBranchId, startAt, endAt, expectedTotal, pickupDate, returnDate, null, null);
@@ -66,7 +117,9 @@ public class BookingService {
                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                        QrReconciliationPolicy.Summary qrReconciliation,
                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                       RentalBalanceService.Summary rentalBalance) {}
+                       RentalBalanceService.Summary rentalBalance,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                       java.util.Map<String, Object> vehicleSwap) {}
 
     public record ScheduleWarnings(Instant checkedAt, List<ScheduleRiskPolicy.Risk> items) {}
 
@@ -112,7 +165,8 @@ public class BookingService {
                 b.reportedAt, b.depositReceiverSnapshot, b.depositTxnRef, b.cancellationKind,
                 applied, received, missing, excess
             ), returnPolicies.view(b.returnPolicyVersion, b.returnPolicySnapshot, b.returnPolicyAcceptedAt), returnPolicies.assessment(b.returnAssessment), settlements.summary(b.id, returnPolicies.assessment(b.returnAssessment)), warnings, qr,
-            rentalBalances.summary(b, staffView)
+            rentalBalances.summary(b, staffView),
+            VehicleSwapPolicy.view(b.vehicleSwapProposal, now)
         );
     }
 
@@ -250,19 +304,21 @@ public class BookingService {
     public SchedulePolicy.Slot slot(Booking b) {
         boolean calendar = RentalTerms.CALENDAR_POLICY.equals(b.policyVersion);
         boolean received = calendar && Set.of("RETURNED", "COMPLETED").contains(b.status);
-        return new SchedulePolicy.Slot(b.id, received ? b.returnBranchId : b.pickupBranchId, b.returnBranchId, b.startAt, b.endAt, b.status, b.expiresAt, calendar);
+        return new SchedulePolicy.Slot(b.id, received ? b.returnBranchId : b.pickupBranchId, b.returnBranchId, b.startAt, b.endAt, b.status, b.expiresAt, calendar, b.userId);
     }
 
     public void schedule(Vehicle v, Booking added, String excluded) {
         var existing = repo.lockScheduleByVehicleId(v.id);
         var rows = new ArrayList<>(existing.stream().filter(b -> !b.id.equals(excluded)).map(this::slot).toList());
-        if (added != null) rows.add(slot(added));
-        SchedulePolicy.validate(v.currentBranchId, rows, clock.instant());
+        var addedSlot = added == null ? null : slot(added);
+        if (addedSlot != null) rows.add(addedSlot);
+        SchedulePolicy.validate(v.currentBranchId, rows, clock.instant(), addedSlot);
     }
 
     private Booking prepare(Actor a, Input i, Vehicle v, boolean quote) {
         a.require("USER");
         Instant now = clock.instant();
+        ensureNotPausedForLapses(a.id(), now);
         boolean calendar = i.pickupDate() != null || i.returnDate() != null;
         if (calendar && (i.startAt() != null || i.endAt() != null))
             throw DomainException.bad("Không trộn ngày thuê với thời gian thuê cũ.");
@@ -271,6 +327,7 @@ public class BookingService {
         Instant end = calendar ? period.end() : i.endAt();
         int rentalDays = calendar ? period.days() : RentalTerms.days(start, end, now);
         if (!"ACTIVE".equals(v.status)) throw DomainException.conflict("Xe không hoạt động.");
+        vehicles.requireDocuments(v, end);
         licenses.eligible(a.id(), v.transmission, v.seats, end);
         Booking b = new Booking();
         b.userId = a.id();
@@ -308,8 +365,9 @@ public class BookingService {
         }
         if (quote) {
             var rows = new ArrayList<>(repo.findByVehicleIdOrderByStartAtAsc(v.id).stream().map(this::slot).toList());
-            rows.add(slot(b));
-            SchedulePolicy.validate(v.currentBranchId, rows, now);
+            var addedSlot = slot(b);
+            rows.add(addedSlot);
+            SchedulePolicy.validate(v.currentBranchId, rows, now, addedSlot);
         } else {
             schedule(v, b, null);
         }
@@ -444,6 +502,7 @@ public class BookingService {
                     schedule(vehicle, null, b.id);
                 } else {
                     if (!"ACTIVE".equals(vehicle.status)) throw DomainException.conflict("Xe không hoạt động.");
+                    vehicles.requireDocuments(vehicle, b.endAt);
                     licenses.eligible(b.userId, vehicle.transmission, vehicle.seats, b.endAt);
                     licenses.requirePhotos(b.userId, true);
                     schedule(vehicle, null, null);
@@ -459,6 +518,7 @@ public class BookingService {
                     throw DomainException.conflict("Chỉ xác nhận giao xe trong ngày nhận đã đặt.");
                 if (!"ACTIVE".equals(vehicle.status) || !vehicle.currentBranchId.equals(b.pickupBranchId))
                     throw DomainException.conflict("Xe không sẵn sàng tại chi nhánh nhận.");
+                vehicles.requireDocuments(vehicle, b.endAt);
                 if (repo.lockScheduleByVehicleId(vehicle.id).stream().anyMatch(x -> !x.id.equals(b.id) && "IN_PROGRESS".equals(x.status)))
                     throw DomainException.conflict("Xe còn đang được thuê.");
                 if (b.depositRequired) {
@@ -521,6 +581,15 @@ public class BookingService {
         "BRANCH", "Tại chi nhánh", "OTHER", "Khác");
     private static final java.time.format.DateTimeFormatter REPORT_TIME = java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy");
     private static final java.time.format.DateTimeFormatter VN_DATE = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    /** P5-LAPSE-LIMIT: a customer who let two approved deposit holds lapse within 24 hours waits before a new request. */
+    private void ensureNotPausedForLapses(String userId, Instant now) {
+        var until = DepositPolicy.requestsPausedUntil(repo.findLapsedDepositHolds(userId, now, now.minus(DepositPolicy.LAPSE_WINDOW)));
+        if (until != null && until.isAfter(now))
+            throw DomainException.conflict("Bạn đã để quá hạn đóng cọc " + DepositPolicy.LAPSE_LIMIT
+                + " lần trong 24 giờ qua nên tạm thời chưa thể gửi yêu cầu thuê mới. Bạn có thể đặt lại sau "
+                + REPORT_TIME.format(DepositPolicy.nextMinute(until).atZone(RentalTerms.VIETNAM)) + ".");
+    }
 
     private void ensureNoActiveUserOverlap(String userId, Instant start, Instant end, String excludedId, Instant now, boolean customerFacing) {
         for (Booking other : repo.findActiveByUserId(userId, now)) {
@@ -744,6 +813,7 @@ public class BookingService {
 
         var v = vehicles.lock(b.vehicleId);
         if (!"ACTIVE".equals(v.status)) throw DomainException.conflict("Xe không còn sẵn sàng.");
+        vehicles.requireDocuments(v, b.endAt);
         licenses.eligible(b.userId, v.transmission, v.seats, b.endAt);
         licenses.requirePhotos(b.userId, true);
         schedule(v, null, null);
@@ -803,6 +873,7 @@ public class BookingService {
             throw DomainException.conflict("Đơn chưa được duyệt đóng cọc hoặc đã hết hạn.");
         var v = vehicles.lock(b.vehicleId);
         if (!"ACTIVE".equals(v.status)) throw DomainException.conflict("Xe không còn sẵn sàng.");
+        vehicles.requireDocuments(v, b.endAt);
         licenses.eligible(b.userId, v.transmission, v.seats, b.endAt);
         licenses.requirePhotos(b.userId, true);
         if (!Objects.equals(b.depositLicenseVersion, licenses.forBooking(b.userId).version()))
@@ -879,6 +950,10 @@ public class BookingService {
             throw DomainException.conflict("Đơn đã ghi nhận phần tiền thuê còn lại (khách đã thanh toán tại chi nhánh); không ghi nhận khách không đến nhận. Nếu không giao được xe, hủy đơn theo nguyên nhân phù hợp.");
         if (jdbc.queryForObject("select count(*) from vehicle_handover_records where booking_id=? and kind='HANDOVER'", Long.class, id) > 0)
             throw DomainException.conflict("Đã có biên bản giao xe; không xử lý no-show.");
+        // NV5c: when the shop could not supply a car (car in maintenance, swap not accepted) it is a business cancellation, never a no-show.
+        var swap = VehicleSwapPolicy.read(b.vehicleSwapProposal);
+        if ("MAINTENANCE".equals(vehicles.get(b.vehicleId).status) || (swap != null && !VehicleSwapPolicy.ACCEPTED.equals(swap.get("status"))))
+            throw DomainException.conflict("Xe của đơn đang bảo trì hoặc việc đổi xe chưa được khách đồng ý; không ghi nhận khách không đến. Hủy đơn theo nguyên nhân kinh doanh.");
         schedule(vehicles.lock(b.vehicleId), null, b.id);
         b.cancellationKind = "NO_SHOW";
         b.status = "CANCELLED";

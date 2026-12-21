@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-04-v8",
-  "approvedOn": "2026-12-04",
+  "version": "2026-12-21-v13",
+  "approvedOn": "2026-12-21",
   "answersUnchangedSince": "2026-11-11-v1",
   "answerChanges": [
     {
@@ -12,6 +12,21 @@
       "version": "2026-12-04-v8",
       "entries": ["K-A02"],
       "reason": "Chủ dự án 04/12/2026: hạn mức hỏi trợ lý tăng từ 6 lên 10 câu mỗi ngày cho mỗi tài khoản."
+    },
+    {
+      "version": "2026-12-11-v10",
+      "entries": ["K-E02"],
+      "reason": "Chủ dự án 11/12/2026: câu trả lời theo chính sách cọc của đơn mới (chốt 12/11/2026): hủy sát giờ qua nhân viên hoàn toàn bộ cọc, không đến nhận và không báo thì không hoàn phần cọc đã áp dụng; đơn cũ theo quy tắc lưu trên đơn."
+    },
+    {
+      "version": "2026-12-14-v12",
+      "entries": ["K-D07"],
+      "reason": "C-ITIN-CHAT 14/12/2026: bỏ câu \"trợ lý chat chưa tự liệt kê\" vì chat đã liệt kê điểm gần tuyến cho người đã đăng nhập (P7b); phần hướng dẫn mục Lập hành trình giữ nguyên."
+    },
+    {
+      "version": "2026-12-21-v13",
+      "entries": ["K-C05", "K-D07", "K-D09", "K-H05"],
+      "reason": "Đợt 4 sau bảo vệ 21/12/2026: K-D07 theo NV4 (trang gợi ý lộ trình mở từ đơn thuê, không còn trên menu chính); K-H05 thêm quy tắc NV7 (chỉ cho thuê xe có đăng kiểm và bảo hiểm bắt buộc còn hiệu lực đến hết chuyến); thêm K-D09 (NV5c đổi xe khi xe của đơn phải bảo trì, giá giữ nguyên, khách đồng ý) và K-C05 (NV2 hồ sơ: email không đổi, đổi số điện thoại cần mật khẩu hiện tại)."
     }
   ],
   "hotline": {
@@ -88,7 +103,9 @@
         "Cuộc trò chuyện có bị lưu lại không?",
         "Trợ lý có giữ tin nhắn của tôi không?",
         "Trợ lý có nhớ đoạn chat sau khi tôi tải lại trang không?",
-        "Lịch sử chat có được lưu trên máy chủ không?"
+        "Lịch sử chat có được lưu trên máy chủ không?",
+        "Đóng trình duyệt rồi mở lại thì đoạn chat cũ còn không?",
+        "Tắt tab thì tin nhắn với trợ lý có mất không?"
       ],
       "answer": "Không. Nội dung chỉ được giữ trong lúc bạn đang mở trò chuyện; tải lại trang, đăng xuất hoặc đổi tài khoản sẽ xóa. Đừng nhập số điện thoại, email hay số giấy tờ vào ô chat.",
       "sources": [
@@ -108,7 +125,9 @@
         "Muốn thuê xe thì làm sao?",
         "Các bước thuê một chiếc xe gồm những gì?",
         "Thủ tục thuê xe tự lái ra sao?",
-        "Hướng dẫn cách đặt thuê xe?"
+        "Hướng dẫn cách đặt thuê xe?",
+        "Chọn xe xong thì phải làm gì tiếp theo?",
+        "Lần đầu thuê xe thì cần làm những bước nào để nhận được xe?"
       ],
       "answer": "(1) Chọn xe, ngày nhận/trả và chi nhánh nhận/trả để xem báo giá; (2) khai báo GPLX và tải ảnh hai mặt; (3) gửi yêu cầu thuê — đơn ở trạng thái chờ xác nhận; (4) nhân viên chi nhánh nhận kiểm tra hồ sơ và xác nhận, hợp đồng được phát hành khi xác nhận; (5) nhận xe tại chi nhánh trong ngày nhận; (6) trả xe tại chi nhánh trả đã chọn; (7) đơn hoàn tất và có hóa đơn.",
       "sources": [
@@ -230,7 +249,9 @@
         "Thuê xe cần giấy tờ gì?",
         "Cần những giấy tờ gì để thuê xe?",
         "Thuê xe tự lái cần bằng lái gì?",
-        "Hồ sơ thuê xe cần chuẩn bị những gì?"
+        "Hồ sơ thuê xe cần chuẩn bị những gì?",
+        "GPLX sắp hết hạn trong thời gian thuê thì có thuê được không?",
+        "Bằng lái phải còn hạn đến ngày nào?"
       ],
       "answer": "Bạn cần khai báo GPLX còn hiệu lực đến hết ngày trả xe, phù hợp số chỗ và hộp số của xe, và tải ảnh hai mặt GPLX (JPEG/PNG, tối đa 5 MB mỗi mặt) trước khi gửi yêu cầu thuê. Nhân viên kiểm tra hồ sơ trước khi xác nhận và đối chiếu bản gốc khi giao xe.",
       "sources": [
@@ -263,7 +284,9 @@
       "questions": [
         "Ảnh GPLX có được gửi cho AI không?",
         "Ảnh bằng lái của tôi có bị đưa cho AI không?",
-        "Ai xem ảnh GPLX của tôi?"
+        "Ai xem ảnh GPLX của tôi?",
+        "Trợ lý AI có tự đọc ảnh bằng lái tôi tải lên không?",
+        "Ảnh GPLX tải lên web có được máy đọc tự động không?"
       ],
       "answer": "Không. Ảnh là dữ liệu riêng tư, chỉ nhân viên chi nhánh nhận xem khi kiểm tra đơn; không gửi cho AI.",
       "sources": [
@@ -286,6 +309,22 @@
       "answer": "Thay ảnh hoặc sửa thông tin GPLX sẽ làm hồ sơ phải được kiểm tra lại.",
       "sources": [
         "license-photos.md"
+      ]
+    },
+    {
+      "id": "K-C05",
+      "group": "C",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Đổi email đăng nhập được không?",
+        "Muốn đổi số điện thoại trong hồ sơ thì làm sao?",
+        "Sao tôi không sửa được họ tên trong hồ sơ?"
+      ],
+      "answer": "Email là tên đăng nhập nên không đổi được. Bạn sửa họ tên và số điện thoại trong trang Hồ sơ; đổi số điện thoại phải nhập mật khẩu hiện tại. Khi còn đơn chờ xác nhận chưa hết hạn, đã xác nhận, đang thuê hoặc đã trả xe nhưng chưa hoàn tất thì chưa đổi được họ tên.",
+      "sources": [
+        "docs/ui/customer-experience.md (Hồ sơ, NV2)"
       ]
     },
     {
@@ -366,7 +405,8 @@
       "questions": [
         "Trả xe sớm có được giảm tiền không? Trả muộn bị tính thế nào?",
         "Trả xe trễ bị phạt bao nhiêu?",
-        "Trả xe sớm có được hoàn tiền không?"
+        "Trả xe sớm có được hoàn tiền không?",
+        "Kết thúc chuyến sớm hơn lịch thì tiền thuê có giảm không?"
       ],
       "answer": "KDrive đang thử nghiệm chính sách trả xe cho đơn theo ngày nhận và trả cùng một chi nhánh; nếu áp dụng, chính sách hiện trong báo giá và bạn xác nhận khi đặt. Theo chính sách này: trả sớm không tự giảm tiền và xe vẫn giữ lịch đến ngày trả đã đặt; trả muộn tính thêm theo số ngày (lịch Việt Nam) vượt quá ngày trả, nhân với giá thuê/ngày đã lưu trong đơn, không có tiền phạt thêm.",
       "sources": [
@@ -390,6 +430,56 @@
       "answer": "Hiện chưa hỗ trợ gia hạn hoặc dời lịch trong hệ thống; liên hệ chi nhánh để được hướng dẫn.",
       "sources": [
         "decisions.md OP-04 \"chưa hỗ trợ gia hạn\""
+      ]
+    },
+    {
+      "id": "K-D07",
+      "group": "D",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Có điểm tham quan nào dọc tuyến đường?",
+        "Dọc tuyến đường có chỗ ghé chơi nào?",
+        "Xem địa điểm tham quan trên tuyến đi ở đâu?"
+      ],
+      "answer": "Bạn mở đơn thuê (chờ xác nhận, đã xác nhận hoặc đang thuê), tab \"Lộ trình chuyến đi\" để xem tuyến giữa chi nhánh nhận và chi nhánh trả cùng các điểm trong danh mục gần tuyến. Khi chuyến chưa qua ngày trả, tab có nút \"Gợi ý lộ trình cho chuyến thuê\" để lập lịch tham quan một ngày (trong 90 ngày tới). Khi đã đăng nhập, bạn cũng có thể hỏi trợ lý chat \"từ chi nhánh nhận đến chi nhánh trả có chỗ nào tham quan\"; kết quả còn tùy dữ liệu tuyến đường lúc hỏi.",
+      "sources": [
+        "docs/modules/ai-chat.md"
+      ]
+    },
+    {
+      "id": "K-D08",
+      "group": "D",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Trên tuyến đường có bao nhiêu trạm đổ xăng?",
+        "Tìm cây xăng dọc đường ở đâu?",
+        "Có trạm sạc xe trên đường đi không?"
+      ],
+      "answer": "KDrive chưa có dữ liệu trạm xăng, cây xăng hoặc trạm sạc trên đường, nên chưa thể liệt kê, đếm hay ước lượng số trạm. Bạn hãy xem ứng dụng bản đồ để tìm nơi đổ xăng hoặc sạc phù hợp trên tuyến. Thông tin này khác với quy định mức nhiên liệu khi giao và nhận xe.",
+      "sources": [
+        "docs/modules/ai-chat.md"
+      ]
+    },
+    {
+      "id": "K-D09",
+      "group": "D",
+      "kind": "ANSWER",
+      "status": "APPROVED",
+      "experimental": false,
+      "questions": [
+        "Xe tôi đã đặt phải đi bảo trì thì sao?",
+        "Xe trong đơn bị hỏng trước ngày nhận thì có xe thay thế không?",
+        "KDrive đề xuất xe thay thế thì giá thuê có thay đổi không?",
+        "Tôi không đồng ý nhận xe thay thế thì đơn xử lý thế nào?"
+      ],
+      "answer": "Nếu xe của đơn đã xác nhận đang bảo trì trước khi giao, nhân viên chi nhánh nhận có thể đề xuất xe thay thế cùng hộp số, số chỗ không ít hơn, hợp GPLX và giấy tờ còn hạn. Giá thuê, tổng tiền và cọc giữ nguyên. Bạn đồng ý hoặc từ chối trên trang đơn trước hạn của đề xuất (tối đa 24 giờ). Đồng ý thì hợp đồng được phát hành lại, bạn bấm \"Đồng ý\" bản mới trước khi nhận xe. Nếu không đổi được xe, nhân viên liên hệ bạn và hủy đơn do phía KDrive, hoàn toàn bộ cọc đã ghi nhận.",
+      "sources": [
+        "docs/modules/vehicle-management.md (Đổi xe khi khách đồng ý, NV5c)",
+        "booking-deposit.md (Hủy và hoàn)"
       ]
     },
     {
@@ -424,7 +514,7 @@
         "Hủy chuyến thì tiền giữ chỗ bao lâu được trả lại?",
         "Hủy rồi thì tiền cọc được hoàn về như thế nào?"
       ],
-      "answer": "Với đơn có cọc giữ chỗ: chưa có khoản nào được ghi nhận thì không có gì để hoàn; bạn hủy trước mốc nhận ít nhất 24 giờ hoặc KDrive từ chối/không cung cấp được xe → hoàn toàn bộ; hủy sát giờ hoặc không đến nhận xe → quản trị viên quyết định mức hoàn từ 0–100% và ghi lý do; tiền đến muộn, đơn không xác nhận được hoặc chuyển thừa → hoàn toàn bộ phần không áp dụng. Yêu cầu hoàn đã được duyệt hay đang xử lý chưa có nghĩa là đã hoàn xong.",
+      "answer": "Với đơn mới có cọc giữ chỗ: hủy trước mốc nhận ít nhất 24 giờ, hủy sát giờ qua nhân viên, hoặc KDrive từ chối/không giao được xe → hoàn toàn bộ cọc; không đến nhận xe và không báo trước khi hết ngày nhận → không hoàn phần cọc đã áp dụng vào đơn. Tiền đến muộn, đơn không xác nhận được hoặc chuyển thừa → hoàn toàn bộ phần không áp dụng. Chưa có khoản nào được ghi nhận thì không có gì để hoàn. Đơn cũ theo quy tắc ghi ở phần Cọc giữ chỗ của đơn. Yêu cầu hoàn đã được duyệt hay đang xử lý chưa có nghĩa là đã hoàn xong.",
       "sources": [
         "booking-deposit.md (Hủy và hoàn)"
       ]
@@ -440,7 +530,8 @@
         "Hóa đơn của tôi ở đâu?",
         "Xem hợp đồng thuê xe ở đâu?",
         "Có hóa đơn rồi có nghĩa là tôi đã trả tiền chưa?",
-        "Hóa đơn có chứng minh tôi đã trả tiền không?"
+        "Hóa đơn có chứng minh tôi đã trả tiền không?",
+        "Thấy hóa đơn trên web có nghĩa là đã thanh toán đủ chưa?"
       ],
       "answer": "Trong mục đơn thuê của bạn: hợp đồng có khi đơn được xác nhận, hóa đơn có khi đơn hoàn tất. Hóa đơn thể hiện giá trị dịch vụ, không phải chứng từ đã thanh toán.",
       "sources": [
@@ -561,12 +652,16 @@
       "questions": [
         "Nhận xe cần mang theo gì?",
         "Đi nhận xe cần mang gì?",
-        "Có cần mang bằng lái bản gốc không?"
+        "Có cần mang bằng lái bản gốc không?",
+        "Cho xem ảnh bằng lái trên điện thoại thay bản gốc được không?",
+        "Ra chi nhánh nhận xe thì cần mang theo giấy tờ gì?",
+        "Xem tình trạng xe trước khi nhận ở đâu?"
       ],
-      "answer": "Bạn mang giấy phép lái xe bản gốc (đúng GPLX đã khai báo trên hệ thống) để nhân viên đối chiếu khi giao xe; nhân viên và bạn cùng kiểm tra tình trạng xe và ký biên bản giao xe.",
+      "answer": "Bạn mang giấy phép lái xe bản gốc (đúng GPLX đã khai báo trên hệ thống) để nhân viên đối chiếu khi giao xe. Trước khi giao, chi nhánh chụp 6 ảnh hiện trạng xe; bạn xem ảnh trên trang đơn thuê và bấm xác nhận đúng hiện trạng hoặc ghi điểm khác biệt, chưa xác nhận thì chưa giao được xe.",
       "sources": [
         "chính sách chủ dự án chốt 11/11/2026",
-        "hệ thống đã có đối chiếu GPLX bản gốc và biên bản giao/nhận"
+        "hệ thống đã có đối chiếu GPLX bản gốc và biên bản giao/nhận",
+        "docs/modules/condition-photos.md"
       ]
     },
     {
@@ -635,7 +730,7 @@
         "Xe có bảo hiểm không?",
         "Gặp tai nạn thì bảo hiểm có chi trả không?"
       ],
-      "answer": "Xe được chi nhánh hỗ trợ bảo hiểm; chi tiết quyền lợi và mức chi trả vui lòng hỏi chi nhánh hoặc hotline mẫu 10008888. Khi có sự cố, nhân viên thẩm định và tách phần bảo hiểm/bên khác chi trả; hệ thống không tự trừ tiền của bạn.",
+      "answer": "KDrive chỉ cho thuê xe có đăng kiểm và bảo hiểm bắt buộc còn hiệu lực đến hết ngày trả đã đặt. Xe được chi nhánh hỗ trợ bảo hiểm; chi tiết quyền lợi và mức chi trả vui lòng hỏi chi nhánh hoặc hotline mẫu 10008888. Khi có sự cố, nhân viên thẩm định và tách phần bảo hiểm/bên khác chi trả; hệ thống không tự trừ tiền của bạn.",
       "sources": [
         "chính sách chủ dự án chốt 11/11/2026 (ghi rõ chi nhánh hỗ trợ bảo hiểm, không cần chi tiết cho khóa luận)",
         "use-cases §12"

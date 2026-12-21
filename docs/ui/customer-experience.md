@@ -16,7 +16,7 @@ USER có thể mở [hành trình một ngày](../modules/ai-itinerary.md) từ 
 
 Đăng ký gồm họ tên, email, mật khẩu và tạo role USER. Email chuẩn hóa/kiểm trùng tại backend. Mật khẩu mới ít nhất 8 ký tự, có hoa/thường/số/ký tự đặc biệt, tối đa 72 byte UTF-8 và không thuộc danh sách phổ biến; tài khoản cũ giữ mật khẩu hiện có. Form có autocomplete, hiện/ẩn mật khẩu và giới hạn gửi request.
 
-Hồ sơ sửa họ tên, số điện thoại và GPLX; email chỉ đọc. Điện thoại 7–15 chữ số, có thể bắt đầu bằng +; đây là kiểm tra định dạng, không xác minh sở hữu số. GPLX theo hệ/hạng/hộp số, còn hạn đến hết thuê; Staff đối chiếu bản gốc trước giao.
+Hồ sơ sửa họ tên, số điện thoại và GPLX; email là tên đăng nhập nên chỉ hiển thị. Đổi số điện thoại phải nhập mật khẩu hiện tại; không đổi được họ tên khi còn đơn chờ xác nhận chưa hết hạn, đã xác nhận, đang thuê hoặc đã nhận trả chưa hoàn tất. Điện thoại 7–15 chữ số, có thể bắt đầu bằng +; đây là kiểm tra định dạng, không xác minh sở hữu số. GPLX theo hệ/hạng/hộp số, còn hạn đến hết thuê; Staff đối chiếu bản gốc trước giao.
 
 Hồ sơ API có khu vực tải hai mặt ảnh GPLX sau khi lưu thông tin bằng. Thiếu ảnh không gửi được yêu cầu thuê; báo giá vẫn kiểm tra tương thích như trước. Khách xem lại ảnh riêng tư và nhận xét yêu cầu bổ sung. Staff chi nhánh nhận kiểm tra ảnh qua chi tiết đơn trước xác nhận; kết quả này không thay đối chiếu bản gốc. Thay ảnh/thông tin đặt lại kết quả kiểm tra. Xem [quy tắc ảnh GPLX](../modules/license-photos.md).
 
@@ -36,10 +36,10 @@ Form có label/focus rõ, thao tác bàn phím và thông báo dễ hiểu. Ch�
 
 Trang dài được chia tab (component `components/common/Tabs.jsx`: tablist/tab/tabpanel có aria, phím mũi tên/Home/End; tab ẩn vẫn giữ nội dung đã nhập; tab đang mở được giữ khi trang tải lại sau thao tác, về mặc định khi mở lại trang; chỉ còn một phần thì không hiện thanh tab):
 
-- Chi tiết đơn của khách: "Thông tin đơn thuê" và "Lộ trình chuyến đi" (chỉ khi đơn chờ xác nhận/đã xác nhận/đang thuê).
+- Chi tiết đơn của khách: "Thông tin đơn thuê" và "Lộ trình chuyến đi" (chỉ khi đơn chờ xác nhận/đã xác nhận/đang thuê). Tab "Lộ trình chuyến đi" có nút **Gợi ý lộ trình cho chuyến thuê** mở trang tham quan một ngày, điền sẵn ngày và chi nhánh nhận (NV4); trang này không còn trên menu chính.
 - Chi tiết đơn của Staff/Admin: "Tổng quan", "Thanh toán", "Giao–nhận & GPLX" (khi có GPLX khách hoặc biên bản), "Sự cố". Trạng thái, cảnh báo lịch và cột thao tác (chuyển trạng thái, biên nhận trả, thông báo phân công) luôn hiển thị ngoài tab.
-- Hồ sơ: "Hồ sơ", "GPLX", "Bảo mật"; mở từ báo giá (`returnTo`) hoặc `?tab=license` vào thẳng GPLX, `?tab=security` vào Bảo mật.
-- Lập hành trình: "Kế hoạch tham quan" và "Lộ trình chuyến đi".
+- Hồ sơ: "Hồ sơ", "GPLX", "Đổi mật khẩu"; mở từ báo giá (`returnTo`) hoặc `?tab=license` vào thẳng GPLX, `?tab=security` vào Đổi mật khẩu.
+- Gợi ý lộ trình cho chuyến thuê (`/ai/itinerary`): "Kế hoạch tham quan" và "Lộ trình chuyến đi".
 
 ## Hủy đơn và quy tắc hoàn cọc
 
@@ -55,6 +55,8 @@ Hợp đồng cần khách đồng ý (lập từ 12/11/2026, L8) có khung cu�
 
 Form bàn giao (Staff chi nhánh nhận) và nhận trả (Staff chi nhánh trả, kể cả form nhận trả theo chính sách) có ô **Mức nhiên liệu / pin (thang 8 vạch)** và **Số km trên đồng hồ**. Khi giao: bắt buộc. Khi nhận trả: hiện số liệu lúc giao, bắt buộc nếu biên bản giao có số liệu và số km không được nhỏ hơn lúc giao; đơn giao trước khi có tính năng thì không bắt buộc nhưng nếu nhập phải đủ cả hai. Chi tiết đơn (mọi vai trò được đọc đơn) hiện số liệu trong mục Biên bản giao nhận và dòng "Đã chạy … km · nhiên liệu a/8 → b/8 vạch". Chỉ để đối chiếu, chưa tính phí. API: `POST /bookings/{id}/actions` nhận thêm `fuelLevel` (số nguyên 0–8) và `odometerKm` (số nguyên ≥ 0); `GET /bookings/{id}` trả `fuel_level`, `odometer_km` trong `records`.
 
+Ảnh hiện trạng (21/12/2026): trang chi tiết xe hiện bộ ảnh hiện trạng gần nhất cho người đã đăng nhập; trang chi tiết đơn có mục "Ảnh hiện trạng xe" để khách xác nhận trước khi nhận xe và xem ảnh lúc giao/nhận trả. Xem [Ảnh hiện trạng xe](../modules/condition-photos.md).
+
 ## Hàng đợi đơn thuê trên website
 
 Danh sách đơn sắp theo thời điểm tạo mới nhất trước; API trả `createdAt` theo UTC, giao diện hiển thị giờ Việt Nam. Bộ lọc trạng thái dùng nhãn tiếng Việt và giữ nguyên mã gửi/nhận qua API.
@@ -66,5 +68,7 @@ Bộ lọc **Hàng đợi** mặc định **Tất cả** để không bỏ sót 
 Ở chế độ API, form đặt xe chưa có lựa chọn chuyến mặc định dùng chi nhánh hiện tại đang hoạt động của xe. Điểm trả theo điểm nhận khi có tuyến cùng chi nhánh đang mở. Nếu không có tuyến phù hợp, khách phải chọn điểm trả; hệ thống không tự chọn tuyến khác có phí. Lựa chọn trả khác trong chuyến tìm kiếm được giữ nếu còn hợp lệ; khi đổi điểm nhận làm tuyến đó không hợp lệ, form yêu cầu chọn lại.
 
 Trang đặt xe đọc `GET /me/license` và hiển thị khối **Điều kiện GPLX** trước báo giá: đang tải, chưa tải được (không suy luận, có nút tải lại), chưa khai báo GPLX, thiếu ảnh hai mặt, nhân viên yêu cầu bổ sung (kèm nhận xét), đã đủ ảnh chờ kiểm tra, hoặc đạt kiểm tra hồ sơ. Báo giá vẫn chạy khi chưa đủ ảnh. Nút **Gửi yêu cầu thuê** bị khóa kèm lý do khi chắc chắn backend sẽ từ chối (chưa khai báo hoặc thiếu ảnh) và khi đang tải hồ sơ; lỗi tải hồ sơ không khóa vì backend vẫn kiểm tra khi tạo đơn. Gửi yêu cầu không cần Staff duyệt ảnh trước; duyệt ảnh là điều kiện của xác nhận và giao xe. Liên kết sang hồ sơ mang `returnTo` theo xe, ngày và chi nhánh đang chọn trên form; quay lại phải kiểm tra lại báo giá và xác nhận lại.
+
+Nút **Tải lại trang** ở đầu trang đặt xe lấy lại xe, chi nhánh, tuyến và hồ sơ GPLX (ví dụ khi nhân viên vừa kiểm tra ảnh) mà không cần tải lại trình duyệt. Ngày và chi nhánh đang chọn được giữ; báo giá và các ô xác nhận bị bỏ, khách kiểm tra lại báo giá trước khi gửi. Nút bị khóa khi đang tải hoặc đang gửi yêu cầu. Đơn đã gửi dùng nút **Tải lại đơn** ở trang chi tiết đơn.
 
 Báo giá hiển thị tiền thuê, phí tuyến và tổng. Nếu backend yêu cầu cọc, form hiển thị số cọc từ báo giá và số còn lại bằng tổng trừ cọc; cọc đã nằm trong tổng, không cộng thêm lần nữa. Cọc chỉ được yêu cầu thanh toán sau khi nhân viên kiểm tra hồ sơ. QR DEMO ghi rõ không chuyển tiền thật. Khi báo giá không yêu cầu cọc, giao diện chỉ có một câu "Báo giá này không yêu cầu cọc giữ chỗ." và lời nhắc chung không nhắc lại cọc; khi có cọc, lời nhắc nói số cọc được kiểm tra lại khi gửi. Chi tiết đơn còn hiệu lực có khối **Lịch thanh toán** tóm tắt: tổng tiền thuê và phí tuyến; cọc giữ chỗ (không yêu cầu / đóng sau khi nhân viên kiểm tra hồ sơ / chờ đóng / đã ghi nhận vào đơn, chỉ khi cọc đã áp dụng đủ); phần còn lại (theo `rentalBalance`: thanh toán tại chi nhánh nhận trước khi nhận xe hoặc đã được ghi nhận; đơn không áp dụng ghi rõ hệ thống không ghi nhận khoản này). Khối nhắc hóa đơn không chứng minh đã thanh toán; không hiện cho đơn đã hủy/từ chối/hết hạn. Báo giá thêm một câu về nơi và thời điểm thanh toán phần còn lại, không nhắc lại cọc. Đơn tạo khi bật ghi nhận phần còn lại có khối **Phần tiền thuê còn lại** trên chi tiết đơn: khách thấy khoản cần thanh toán tại chi nhánh nhận trước khi nhận xe và khoản đã được nhân viên ghi nhận (mô phỏng), xem [ghi nhận phần còn lại](../modules/rental-balance.md). Báo giá không giữ chỗ hoặc chứng minh đã thanh toán; thay ngày/xe/nhánh làm mất hiệu lực báo giá và xác nhận trước đó.

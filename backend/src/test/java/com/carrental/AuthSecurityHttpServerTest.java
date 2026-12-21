@@ -76,7 +76,50 @@ class AuthSecurityHttpServerTest {
   for(String phone:List.of("abc","123","+1234567890123456")){
    assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone",phone,"version",version),token).getStatusCode());assertEquals(before,jdbc.queryForList("select full_name,phone,version from users where id=?",id));
   }
-  var updated=call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone","+84 901-234-567","version",version),token);
+  var updated=call(HttpMethod.PUT,"/me/profile",Map.of("fullName","Fixture name","phone","+84 901-234-567","currentPassword",password,"version",version),token);
   assertEquals(HttpStatus.OK,updated.getStatusCode());assertEquals("+84901234567",updated.getBody().get("phone"));
+ }
+ // NV2: the phone is what staff call before a handover; a session left open must not be enough to change it.
+ Map<String,Object> edit(String name,String phone,String current,long version){var m=new HashMap<String,Object>();m.put("fullName",name);m.put("phone",phone);if(current!=null)m.put("currentPassword",current);m.put("version",version);return m;}
+ List<Map<String,Object>> person(String id){return jdbc.queryForList("select full_name,phone,version from users where id=?",id);}
+ @Test void phoneChangeNeedsTheCurrentPasswordAndNameAloneDoesNot(){
+  Map created=register("nv2-"+UUID.randomUUID()+"@example.test");String token=(String)created.get("token"),id=(String)((Map)created.get("user")).get("id");
+  long v=((Number)((Map)created.get("user")).get("version")).longValue();var before=person(id);
+  for(String missing:Arrays.asList(null,""," ")){var r=call(HttpMethod.PUT,"/me/profile",edit("Fixture name","0901234567",missing,v),token);assertEquals(HttpStatus.BAD_REQUEST,r.getStatusCode());assertEquals("Nhập mật khẩu hiện tại để đổi số điện thoại.",r.getBody().get("message"));}
+  var wrong=call(HttpMethod.PUT,"/me/profile",edit("Other name","0901234567","Wrong current 2026!",v),token);assertEquals(HttpStatus.BAD_REQUEST,wrong.getStatusCode());assertEquals("Mật khẩu hiện tại không đúng.",wrong.getBody().get("message"));
+  assertEquals(before,person(id),"a refused change saves nothing, the name included");
+  var ok=call(HttpMethod.PUT,"/me/profile",edit("Fixture name","0901234567",password,v),token);assertEquals(HttpStatus.OK,ok.getStatusCode());v=((Number)ok.getBody().get("version")).longValue();
+  var renamed=call(HttpMethod.PUT,"/me/profile",edit("Renamed","090 123-4567",null,v),token);assertEquals(HttpStatus.OK,renamed.getStatusCode());assertEquals("Renamed",renamed.getBody().get("fullName"));assertFalse(renamed.getBody().toString().contains(password));
+  v=((Number)renamed.getBody().get("version")).longValue();
+  assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.PUT,"/me/profile",edit("Renamed","",null,v),token).getStatusCode(),"clearing the phone is a change too");
+  assertEquals(HttpStatus.CONFLICT,call(HttpMethod.PUT,"/me/profile",edit("Renamed","0901234567",null,v-1),token).getStatusCode());
+ }
+ @Test void passwordGuessesThroughTheProfileShareThePasswordLimit(){
+  Map created=register("nv2-"+UUID.randomUUID()+"@example.test");String token=(String)created.get("token"),id=(String)((Map)created.get("user")).get("id");long v=((Number)((Map)created.get("user")).get("version")).longValue();var before=person(id);
+  for(int i=0;i<3;i++)assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.PUT,"/me/profile",edit("Fixture name","0901234567","Wrong current 2026!",v),token).getStatusCode());
+  for(int i=0;i<2;i++)assertEquals(HttpStatus.BAD_REQUEST,call(HttpMethod.PUT,"/me/password",Map.of("current","Wrong current 2026!","next","A valid newer password 2026!"),token).getStatusCode());
+  assertEquals(HttpStatus.TOO_MANY_REQUESTS,call(HttpMethod.PUT,"/me/profile",edit("Fixture name","0901234567",password,v),token).getStatusCode());assertEquals(before,person(id));
+  assertEquals(HttpStatus.OK,call(HttpMethod.PUT,"/me/profile",edit("New name","",null,v),token).getStatusCode(),"a name edit does not use the allowance");
+ }
+ @Test void nameStaysFixedWhileABookingIsUnfinished(){
+  Map created=register("nv2-"+UUID.randomUUID()+"@example.test");String token=(String)created.get("token"),id=(String)((Map)created.get("user")).get("id"),booking=UUID.randomUUID().toString();
+  long v=((Number)((Map)created.get("user")).get("version")).longValue();var future=java.sql.Timestamp.from(clock.now.plusSeconds(3600));var past=java.sql.Timestamp.from(clock.now.minusSeconds(1));
+  jdbc.update("insert into bookings(id,user_id,vehicle_id,pickup_branch_id,return_branch_id,start_at,end_at,created_at,expires_at,status,daily_price,rental_days,rental_total,one_way_fee,total,customer_name,vehicle_name,pickup_name,return_name,policy_version) select ?,?,v.id,v.current_branch_id,v.current_branch_id,?,?,?,?,'PENDING',1,1,1,0,1,'Snapshot name',v.name,'P','R','calendar-2026-10-17' from vehicles v order by v.id limit 1",
+   booking,id,java.sql.Timestamp.from(clock.now.plusSeconds(864000)),java.sql.Timestamp.from(clock.now.plusSeconds(950400)),java.sql.Timestamp.from(clock.now),future);
+  assertEquals(1,jdbc.queryForObject("select count(*) from bookings where id=?",Integer.class,booking));
+  try{
+   for(String open:List.of("PENDING","CONFIRMED","IN_PROGRESS","RETURNED")){
+    jdbc.update("update bookings set status=? where id=?",open,booking);
+    var r=call(HttpMethod.PUT,"/me/profile",edit("Someone else","",null,v),token);assertEquals(HttpStatus.CONFLICT,r.getStatusCode(),open);assertTrue(r.getBody().get("message").toString().contains("chưa kết thúc"),open);
+    assertEquals("Fixture name",person(id).getFirst().get("full_name"),open);
+   }
+   var phoneOnly=call(HttpMethod.PUT,"/me/profile",edit(" Fixture name ","0901234567",password,v),token);assertEquals(HttpStatus.OK,phoneOnly.getStatusCode(),"the phone can still be corrected");v=((Number)phoneOnly.getBody().get("version")).longValue();
+   jdbc.update("update bookings set status='PENDING',expires_at=? where id=?",past,booking);
+   int n=0;for(String closed:List.of("PENDING","COMPLETED","CANCELLED","REJECTED","EXPIRED")){
+    jdbc.update("update bookings set status=? where id=?",closed,booking);
+    var r=call(HttpMethod.PUT,"/me/profile",edit("Name "+(++n),"0901234567",null,v),token);assertEquals(HttpStatus.OK,r.getStatusCode(),closed);v=((Number)r.getBody().get("version")).longValue();
+   }
+   assertEquals("Snapshot name",jdbc.queryForObject("select customer_name from bookings where id=?",String.class,booking));
+  }finally{jdbc.update("delete from bookings where id=?",booking);}
  }
 }

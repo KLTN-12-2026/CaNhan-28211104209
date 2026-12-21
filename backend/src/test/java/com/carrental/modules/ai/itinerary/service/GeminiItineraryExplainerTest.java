@@ -32,6 +32,8 @@ class GeminiItineraryExplainerTest {
     private final AtomicInteger calls = new AtomicInteger();
     private HttpServer server;
     private String requestBody, requestKey;
+    /** DEMO-W2: statuses answered before the stub's own status, one per request. */
+    private final Deque<Integer> earlierStatuses = new ArrayDeque<>();
 
     @AfterEach void stop() { if (server != null) { server.stop(0); server = null; } }
 
@@ -43,7 +45,8 @@ class GeminiItineraryExplainerTest {
             requestKey = exchange.getRequestHeaders().getFirst("x-goog-api-key");
             if (response.equals("SLOW")) Thread.sleep(400);
             byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes);
+            Integer earlier = earlierStatuses.poll();
+            exchange.sendResponseHeaders(earlier != null ? earlier : status, bytes.length); exchange.getResponseBody().write(bytes);
         } catch (Exception ignored) { } finally { exchange.close(); } });
         server.start();
         return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/model");
@@ -222,6 +225,50 @@ class GeminiItineraryExplainerTest {
         assertTemplate(slow.explain(validated(), deadline()), "TIMEOUT");
         assertTrue(causes().containsAll(List.of(AiDiagnostics.Cause.QUOTA, AiDiagnostics.Cause.PROVIDER_HTTP,
             AiDiagnostics.Cause.PROVIDER_BLOCKED, AiDiagnostics.Cause.PROVIDER_TIMEOUT)), causes().toString());
+    }
+
+    @Test void temporaryServerErrorsAreRetriedAfterGrowingPausesAndTheThirdAnswerIsUsed() throws Exception {
+        earlierStatuses.addAll(List.of(503, 500));
+        var p = explainer(200, answer(GOOD_SUMMARY, GOOD_NOTES), Duration.ofSeconds(2),
+            new GeminiDailyLimit(Clock.systemUTC(), 450, 1000), KEY, "gemini");
+        var before = validated();
+        long started = System.nanoTime();
+        var result = p.explain(before, deadline());
+        var waited = Duration.ofNanos(System.nanoTime() - started);
+        assertEquals("GEMINI", result.explanation().source());
+        assertNull(result.explanation().fallbackReason());
+        assertEquals(GOOD_SUMMARY, result.explanation().summary());
+        assertPlanUnchanged(before, result);
+        assertEquals(3, calls.get());
+        assertTrue(waited.compareTo(GeminiItineraryExplainer.RETRY_PAUSES.get(0)
+            .plus(GeminiItineraryExplainer.RETRY_PAUSES.get(1))) >= 0, "both pauses: " + waited);
+        var recorded = new TreeMap<AiDiagnostics.Cause, Long>();
+        diagnostics.snapshot().forEach(e -> recorded.merge(e.cause(), e.count(), Long::sum));
+        assertEquals(Map.of(AiDiagnostics.Cause.PROVIDER_HTTP, 2L, AiDiagnostics.Cause.SUCCESS, 1L), recorded);
+    }
+
+    @Test void threeServerErrorsGiveTheTemplateAndNoFourthRequest() throws Exception {
+        earlierStatuses.addAll(List.of(503, 502));
+        var result = explainer(504, "{}").explain(validated(), deadline());
+        assertTemplate(result, "PROVIDER_ERROR");
+        assertEquals(3, calls.get());
+    }
+
+    @Test void clientErrorsAndQuotaAreNotRetried() throws Exception {
+        assertTemplate(explainer(400, "{}").explain(validated(), deadline()), "PROVIDER_ERROR");
+        assertEquals(1, calls.get());
+        stop();
+        assertTemplate(explainer(429, "{}").explain(validated(), deadline()), "QUOTA");
+        assertEquals(2, calls.get());
+    }
+
+    @Test void aRetryRefusedByTheDailyLimitSendsNoMoreRequests() throws Exception {
+        earlierStatuses.add(503);
+        var day = new GeminiDailyLimit(Clock.systemUTC(), 1, 1000);
+        var result = explainer(200, answer(GOOD_SUMMARY, GOOD_NOTES), Duration.ofSeconds(2), day, KEY, "gemini")
+            .explain(validated(), deadline());
+        assertTemplate(result, "PROVIDER_ERROR");
+        assertEquals(1, calls.get());
     }
 
     @Test void spentDailyOrMinuteBudgetSendsNothing() throws Exception {

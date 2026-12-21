@@ -158,7 +158,7 @@ class ChatServiceTest {
     @Test
     void outOfScopeForAnInDomainQuestionBecomesTheApprovedFallback() throws Exception {
         model("OUT_OF_SCOPE", answer("K-G01"));
-        var key = ask("Tôi làm mất chìa khóa xe thì phải làm sao?");
+        var key = ask("Mất chìa khóa xe thì đền bao nhiêu tiền?");
         assertEquals("ANSWER", key.intent());
         assertEquals(KB.fallbackReply(), key.reply());
         assertEquals(List.of(), key.citations());
@@ -218,7 +218,7 @@ class ChatServiceTest {
         assertEquals(List.of(), own.citations(), "a refusal never shows sources");
 
         model("ANSWER", answer("K-G01"));
-        var key = ask("Tôi làm mất chìa khóa xe thì phải làm sao?");
+        var key = ask("Mất chìa khóa xe thì đền bao nhiêu tiền?");
         assertEquals("ANSWER", key.intent(), "the in-domain rule still applies after relabelling");
         assertEquals(KB.fallbackReply(), key.reply());
         assertEquals(List.of(Guard.REFUSAL_RELABELLED, Guard.OUT_OF_SCOPE_IN_DOMAIN, Guard.SUGGESTIONS_OFFERED), key.guards());
@@ -531,5 +531,14 @@ class ChatServiceTest {
         var written = new ChatContract.Criteria("2026-12-06", null, null, null, null, null, null, List.of());
         assertSame(written, ChatVehicleSearch.withTextDates(written, text));
         assertSame(swapped, ChatVehicleSearch.withTextDates(swapped, "Thuê xe ngày 06/12/2026"));
+        // P4-DAY-RANGE: the second written day taken as the pickup, or the first as the return, is put back in order.
+        for (var reversed : List.of(new ChatContract.Criteria("2026-12-08", null, null, null, 4, null, null, List.of()),
+                new ChatContract.Criteria("2026-12-08", "2026-12-06", null, null, 4, null, null, List.of()),
+                new ChatContract.Criteria(null, "2026-12-06", null, null, 4, null, null, List.of()))) {
+            var put = ChatVehicleSearch.withTextDates(reversed, "Thuê xe từ 6 đến 8/12/2026");
+            assertEquals("2026-12-06", put.pickupDate(), reversed.toString());
+            assertEquals("2026-12-08", put.returnDate(), reversed.toString());
+            assertEquals(4, put.passengers());
+        }
     }
 }

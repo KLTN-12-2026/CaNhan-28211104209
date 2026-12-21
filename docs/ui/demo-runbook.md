@@ -59,7 +59,7 @@ Seed tạo bốn vai trò: khách (`user@example.test`), Staff Đà Nẵng (`sta
    - hỏi một quy định, ví dụ về cọc hoặc hủy đơn → câu trả lời kèm nguồn trong kho kiến thức;
    - nói nhu cầu thuê xe có số người, ngày và chi nhánh → trợ lý tìm xe hoặc hỏi thêm thông tin còn thiếu → mở xe được gợi ý → kiểm tra giá;
    - ca từ chối: nhờ đặt hộ, hỏi chuyện ngoài lề, hoặc gửi kèm số điện thoại → trợ lý từ chối hoặc chặn.
-7. **Hành trình một ngày (cần OSRM):** chọn các điểm tham quan và khung giờ, xem trước lộ trình (thời gian, quãng đường từng chặng), lưu, rồi mở lại trong danh sách. Khung giờ quá ngắn → hệ thống báo không lập được lịch, không có nút lưu.
+7. **Hành trình một ngày (cần OSRM):** chọn ngày, khung giờ và điểm tham quan đầu tiên, không chọn trạm → hệ thống tự chọn và sắp các điểm còn lại → xem trước lộ trình (thời gian, quãng đường từng chặng), lưu, rồi mở lại trong danh sách. Nếu chọn trạm nhận xe, lộ trình tính thêm chặng từ trạm (và quay về nếu chọn) nhưng chỉ xem trước, không lưu được. Bật "Có nghỉ trưa" trong Tùy chọn thêm → timeline có dòng nghỉ trưa 60 phút, cũng chỉ xem trước. Trong Tùy chọn thêm có thể đặt "Phải ghé" (tối đa 2) hoặc "Bỏ qua" cho từng địa điểm → lịch chứa đủ điểm phải ghé (được đánh dấu) và vẫn lưu được. Ô điểm đầu có lựa chọn "Để hệ thống chọn" → lịch ghi "Điểm đầu do hệ thống chọn: …" kèm các điểm đã thử. Khung giờ quá ngắn → hệ thống báo không lập được lịch, không có nút lưu.
 
 ## 5. Sự cố thường gặp
 

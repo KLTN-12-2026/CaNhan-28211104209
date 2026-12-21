@@ -232,6 +232,35 @@ class LocationIntegrationTest {
         mvc.perform(authorized(post("/api/v1/ai/routes/preview"),staff).contentType("application/json").content(route)).andExpect(status().isForbidden());
         mvc.perform(authorized(post("/api/v1/ai/routes/preview"),user).contentType("application/json").content(route)).andExpect(status().isServiceUnavailable());
     }
+    /** C-ITIN-AREA: near-branch/{branchId} lists the branch's 30 km area nearest first; without it the whole catalog, as before. */
+    @Test void branchAreaListsActivePlacesWithin30KmNearestFirstAndRefusesUnusableBranches() throws Exception {
+        String admin=token("admin@example.test"), user=token("user@example.test"), staff=token("staff.dn@example.test");
+        String category=createCategory(admin), tag=UUID.randomUUID().toString().substring(0,8);
+        // Far from every other fixture (those sit near 16,108).
+        jdbc.update("insert into branches(id,name,address,status,version,latitude,longitude) values (?,?,?,?,0,?,?)",
+            "area-"+tag,"Khu "+tag,"x","ACTIVE",new BigDecimal("10.5"),new BigDecimal("106.5"));
+        jdbc.update("insert into branches(id,name,address,status,version,latitude,longitude) values (?,?,?,?,0,?,?)",
+            "shut-"+tag,"Ngừng "+tag,"x","INACTIVE",new BigDecimal("10.5"),new BigDecimal("106.5"));
+        jdbc.update("insert into branches(id,name,address,status,version) values (?,?,?,?,0)","nopt-"+tag,"Thiếu "+tag,"x","ACTIVE");
+        var ids=new java.util.LinkedHashMap<String,String>();
+        for(String[] p:new String[][]{{"near","10.55","ACTIVE"},{"nearer","10.51","ACTIVE"},{"far","10.9","ACTIVE"},{"hidden","10.52","INACTIVE"}}){
+            String body=mvc.perform(authorized(post(LOCATIONS),admin).contentType("application/json")
+                .content(body(input(category,p[0]+" "+tag,p[1],"106.5",p[2])))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+            ids.put(p[0],json.readTree(body).path("id").asText());
+        }
+        String url="/api/v1/ai/locations/near-branch/area-"+tag;
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(authorized(get(url),staff)).andExpect(status().isForbidden());
+        var listed=new java.util.ArrayList<String>();
+        for(JsonNode row:json.readTree(mvc.perform(authorized(get(url),user)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()))
+            listed.add(row.path("id").asText());
+        assertEquals(java.util.List.of(ids.get("nearer"),ids.get("near")),listed,"inside 30 km, ACTIVE only, nearest first");
+        for(String bad:java.util.List.of("shut-"+tag,"nopt-"+tag,"none-"+tag))
+            mvc.perform(authorized(get("/api/v1/ai/locations/near-branch/"+bad),user)).andExpect(status().isBadRequest());
+        String all=mvc.perform(authorized(get("/api/v1/ai/locations"),user)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(all.contains(ids.get("far")),"the plain list is still the whole catalog");
+    }
+
     @Test void visitMetadataIsCuratedRevisionedAndVisibleOnlyThroughAllowedCatalog() throws Exception {
         String admin=token("admin@example.test"), user=token("user@example.test"), staff=token("staff.dn@example.test");
         String category=createCategory(admin);

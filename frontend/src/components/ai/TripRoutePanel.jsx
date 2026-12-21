@@ -135,11 +135,12 @@ export function TripRouteResult({ plan, selected, onToggle, onRecalculate, busy,
 }
 
 /** "Gợi ý lộ trình": an own booking (bookingId) or two branches and a date chosen here. */
-export default function TripRoutePanel({ bookingId = null }) {
+export default function TripRoutePanel({ bookingId = null, initialPickupBranchId = '', initialReturnBranchId = '' }) {
   const manual = !bookingId;
   const branchesRequest = useApiData('/branches', manual);
   const branches = (Array.isArray(branchesRequest.data) ? branchesRequest.data : []).filter((b) => b.status === 'ACTIVE');
-  const [form, setForm] = useState({ pickupBranchId: '', returnBranchId: '', date: '', departureTime: '' });
+  // P7b: a chat link fills in both branches; the customer still picks the date and asks for the route.
+  const [form, setForm] = useState({ pickupBranchId: initialPickupBranchId || '', returnBranchId: initialReturnBranchId || '', date: '', departureTime: '' });
   const [plan, setPlan] = useState(null), [selected, setSelected] = useState(new Set()), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const request = useRef(null), generation = useRef(0);
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);

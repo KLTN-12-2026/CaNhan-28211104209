@@ -32,8 +32,20 @@ const EARLY_STOP_EXPLANATION =
  * NO_FEASIBLE_PLAN from BACKEND_SEARCH with a candidate set. An early stop (e.g. the start location is
  * closed that day) carries no plan context and is explained by its notices instead.
  */
+/** DEMO-H1: the backend starts this notice when the chosen branch has no drive to the start location. */
+const BRANCH_OUT_OF_REGION_PREFIX = 'Không có đường lái xe từ trạm ';
+const BRANCH_OUT_OF_REGION_EXPLANATION =
+  'Trạm xuất phát không có đường lái xe tới điểm bắt đầu, nên chưa lập được kế hoạch. Xem lý do bên dưới.';
+
+export function branchOutOfRegion(result) {
+  return result?.status === 'NO_FEASIBLE_PLAN'
+    && Array.isArray(result.notices)
+    && result.notices.some((notice) => typeof notice === 'string' && notice.startsWith(BRANCH_OUT_OF_REGION_PREFIX));
+}
+
 export function previewExplanation(result) {
   const status = result?.status;
+  if (branchOutOfRegion(result)) return BRANCH_OUT_OF_REGION_EXPLANATION;
   if (status === 'NO_FEASIBLE_PLAN') {
     const searched = result.planSource === 'BACKEND_SEARCH' && Boolean(result.candidateSet);
     return searched ? STATUS_EXPLANATIONS.NO_FEASIBLE_PLAN : EARLY_STOP_EXPLANATION;
@@ -72,6 +84,9 @@ export function suggestionButtons(result, namesById) {
 /** Hint under a result without a plan; null when checked suggestions are shown instead. */
 export function noPlanHint(result) {
   if (suggestionButtons(result).length > 0) return null;
+  if (branchOutOfRegion(result)) {
+    return 'Gợi ý: Chọn trạm gần các điểm tham quan hoặc bỏ chọn trạm xuất phát rồi xem lại kế hoạch.';
+  }
   const searched = result?.status === 'NO_FEASIBLE_PLAN' && result.planSource === 'BACKEND_SEARCH' && Boolean(result.candidateSet);
   if (searched) {
     return 'Hệ thống chưa tìm được khung giờ hoặc điểm xuất phát khác đã kiểm tuyến cho kết quả khả thi. Bạn có thể thử ngày khác.';
@@ -171,7 +186,96 @@ export function branchJourneyView(journey) {
 
 export const BRANCH_PREVIEW_ONLY = 'Hành trình xuất phát từ chi nhánh hiện chỉ xem trước, chưa lưu được. Bỏ chọn chi nhánh để lưu hành trình.';
 
+/** ITIN-Q-2 (Q4, 17/12/2026): optional 60-minute lunch break starting between 11:00 and 13:30; preview only. */
+export const LUNCH_OPTION_LABEL = 'Có nghỉ trưa 60 phút (bắt đầu trong 11:00–13:30)';
+export const LUNCH_PREVIEW_ONLY = 'Hành trình có nghỉ trưa hiện chỉ xem trước, chưa lưu được. Bỏ chọn nghỉ trưa để lưu hành trình.';
+
+/** The timeline row of a lunch break, or null. afterStops: stops visited before it (0 = before the first). */
+export function lunchView(lunch) {
+  if (!lunch) return null;
+  return {
+    afterStops: lunch.afterStops,
+    time: `${lunch.start}–${lunch.end}`,
+    text: `Nghỉ trưa ${lunch.minutes} phút`,
+    idle: lunch.idleMinutes > 0 ? `Chờ đến giờ nghỉ trưa: ${lunch.idleMinutes} phút` : null,
+  };
+}
+
+/** Why a VALIDATED plan cannot be saved (branch first), or null when it can. */
+export function previewOnlyMessage(plan) {
+  if (!plan) return null;
+  if (plan.branchJourney) return BRANCH_PREVIEW_ONLY;
+  if (plan.lunchBreak) return LUNCH_PREVIEW_ONLY;
+  return null;
+}
+
+/** When the visits begin: a break before the first stop starts the day. */
+export function planStart(plan) {
+  const lunch = plan.lunchBreak;
+  if (lunch && lunch.afterStops === 0) return lunch.start;
+  return plan.items[0]?.arrival;
+}
+
+/** When the day ends: back at the branch, else after a break taken after the last stop, else the last departure. */
+export function planFinish(plan) {
+  if (plan.branchJourney?.finishTime) return plan.branchJourney.finishTime;
+  const lunch = plan.lunchBreak;
+  if (lunch && lunch.afterStops === plan.items.length) return lunch.end;
+  return plan.items.at(-1)?.departure;
+}
+
 /** The branch fields of a preview request: none without a branch; returning needs a branch. */
 export function branchFields(startBranchId, returnToBranch) {
   return startBranchId ? { startBranchId, returnToBranch: Boolean(returnToBranch) } : { startBranchId: null, returnToBranch: false };
+}
+
+/** ITIN-Q-3A (17/12/2026): at most two places the plan must hold; left-out places are never planned. */
+export const MAX_MUST_VISIT = 2;
+export const MUST = 'must';
+export const SKIP = 'skip';
+
+/**
+ * The constraint fields of a preview request from the per-place choices: sorted IDs, never the start and only
+ * places still offered (a place of another branch area or a former start is dropped).
+ */
+export function constraintFields(choices, startLocationId, locations) {
+  const offered = new Set((locations || []).map((l) => l.id));
+  const pick = (kind) => Object.entries(choices || {})
+    .filter(([id, choice]) => choice === kind && id !== startLocationId && offered.has(id))
+    .map(([id]) => id).sort();
+  return { mustVisitIds: pick(MUST), excludedIds: pick(SKIP) };
+}
+
+/**
+ * Review 17/12/2026: the choices once a place becomes the start. Its must-visit or left-out choice is dropped, so it
+ * cannot come back as a third must-visit place when the start changes again (the backend refuses more than two).
+ */
+export function withoutChoice(choices, startLocationId) {
+  if (!choices || !Object.hasOwn(choices, startLocationId)) return choices;
+  const rest = { ...choices };
+  delete rest[startLocationId];
+  return rest;
+}
+
+/** Whether "Phải ghé" can still be chosen for this place: it already is, or fewer than two are. */
+export function canMarkMust(choices, startLocationId, locations, id) {
+  if (choices?.[id] === MUST) return true;
+  return constraintFields(choices, startLocationId, locations).mustVisitIds.length < MAX_MUST_VISIT;
+}
+
+/** ITIN-Q-3B: the start select value that lets the backend pick the start (sent as null). */
+export const AUTO_START = 'auto';
+export const AUTO_START_LABEL = 'Để hệ thống chọn (thử 3 điểm, giữ lịch tốt nhất)';
+
+/** The startLocationId to send: null when the customer lets the backend choose. */
+export function startField(startLocationId) {
+  return startLocationId === AUTO_START || !startLocationId ? null : startLocationId;
+}
+
+/** ITIN-Q-3B: one line naming the start the backend chose and the starts it tried; empty for a given start. */
+export function autoStartLine(criteria, namesById) {
+  const tried = criteria?.autoStartTriedIds;
+  if (!Array.isArray(tried) || tried.length === 0 || !criteria.startLocationId) return '';
+  const chosen = criteria.startLocationName || nameOf(criteria.startLocationId, namesById);
+  return `Điểm đầu do hệ thống chọn: ${chosen} (đã thử ${tried.length} điểm: ${tried.map((id) => nameOf(id, namesById)).join(', ')}; giữ lịch tốt nhất).`;
 }

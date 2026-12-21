@@ -56,7 +56,7 @@ Script nạp các biến được hỗ trợ từ file env, ưu tiên biến đ�
 
 ## Migration
 
-- SQL V1–V8 và V10–V20: `backend/src/main/resources/db/migration/`.
+- SQL V1–V8 và V10–V25: `backend/src/main/resources/db/migration/`.
 - Java V9: `backend/src/main/java/db/migration/`.
 - Hai loại cùng dùng `classpath:db/migration` và bảng `flyway_schema_history`.
 - V1 tạo 25 bảng nghiệp vụ. V6 bổ sung ba bảng giao dịch cọc/hoàn/audit (29 bảng tính cả history); V12 thêm `booking_return_settlements`, tổng 30 bảng tính cả history, bằng giới hạn thiết kế.
@@ -70,7 +70,12 @@ Script nạp các biến được hỗ trợ từ file env, ưu tiên biến đ�
 - V18 thêm các cột thông báo phạt nguội vào `incident_cases` (số thông báo, cơ quan, hành vi, số tiền, hạn nộp, trạng thái và căn cứ nộp, thời điểm gửi email), có CHECK.
 - V19 thêm các cột thanh toán yêu cầu bồi thường vào `incident_cases` (hạn, trạng thái, căn cứ, thời điểm tất toán, thời điểm gửi email), có CHECK.
 - V20 thêm `latitude`/`longitude` cho `branches`, có CHECK; chi nhánh cũ giữ NULL.
-- V18–V20 không thêm bảng hay khóa ngoại: vẫn 30 bảng tính cả history và 51 khóa ngoại.
+- V21 thêm `vehicles.spec_history` để lưu lịch sử hiệu chỉnh thông số.
+- V22 thêm `vehicles.condition_photos`, `bookings.condition_set` và `vehicle_handover_records.condition_photos` để lưu bộ ảnh hiện trạng và bản sao lúc giao/nhận.
+- V23 thêm `vehicles.transfer_history` để lưu lịch sử điều chuyển chi nhánh.
+- V24 thêm `vehicles.inspection_expires_on` và `vehicles.insurance_expires_on` để lưu hạn đăng kiểm và bảo hiểm bắt buộc; xe cũ giữ NULL đến khi bổ sung giấy tờ.
+- V25 thêm `bookings.vehicle_swap_proposal`, `bookings.vehicle_swap_history`, `contracts.revision` (mặc định 1, không NULL) và `contracts.revision_history` để lưu đề nghị đổi xe và phiên bản hợp đồng.
+- V18–V25 không thêm bảng hay khóa ngoại: theo source vẫn 30 bảng tính cả history và 51 khóa ngoại. Các cột mới V21–V25 giữ NULL cho dữ liệu cũ, trừ `contracts.revision`.
 
 Giữ Hibernate `validate`, Flyway validation, `clean-disabled=true` và `baseline-on-migrate=false`. Không sửa migration đã áp dụng, không tự clean/repair. Trước nâng cấp database có dữ liệu, kiểm tra history/checksum và sao lưu; MySQL DDL có thể tồn tại một phần sau lỗi.
 

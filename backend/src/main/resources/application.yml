@@ -7,7 +7,8 @@ spring:
   servlet:
     multipart:
       max-file-size: 5MB
-      max-request-size: 11MB
+      # NV3: six condition photos of up to 5 MB each travel in one request.
+      max-request-size: 32MB
   datasource:
     url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/kdrive?connectionTimeZone=UTC}
     username: ${DB_USER:kdrive}
@@ -52,6 +53,11 @@ app:
   vnpay-hash-secret: ${VNPAY_HASH_SECRET:}
   vnpay-return-url: ${VNPAY_RETURN_URL:http://localhost:5173/user/payment-return}
   license-photo-directory: ${LICENSE_PHOTO_DIRECTORY:../.runtime/private-license-photos}
+  # NV3: private condition photos of cars; handover and return need them (user decision 21/12/2026).
+  condition-photo-directory: ${CONDITION_PHOTO_DIRECTORY:../.runtime/private-condition-photos}
+  condition-photos-required: ${CONDITION_PHOTOS_REQUIRED:true}
+  # NV7: cars without valid inspection/insurance dates are not rented (user decision 21/12/2026).
+  vehicle-documents-required: ${VEHICLE_DOCUMENTS_REQUIRED:true}
   jwt-secret: ${JWT_SECRET:}
   token-minutes: ${TOKEN_MINUTES:30}
   cors-origin: ${FRONTEND_ORIGIN:http://127.0.0.1:5173}
@@ -60,6 +66,7 @@ app:
   ai-recommendation-enabled: ${AI_RECOMMENDATION_ENABLED:false}
   # G1 (RT-GEM-CHAT): Gemini is the default chat model (free tier); AI_CHAT_PROVIDER=none turns the chat model off.
   ai-chat-provider: ${AI_CHAT_PROVIDER:gemini}
+  ai-chat-fallback-enabled: ${AI_CHAT_FALLBACK_ENABLED:false}
   # Read here (not only by @Value) so launchers that pass application.yml variables also pass the key.
   gemini-api-key: ${GEMINI_API_KEY:}
   gemini-chat-model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}

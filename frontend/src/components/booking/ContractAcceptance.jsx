@@ -35,7 +35,8 @@ export default function ContractAcceptance({ bookingId, acceptance, canAccept, o
     setBusy(true);
     setError("");
     try {
-      await apiClient.post(`/bookings/${encodeURIComponent(bookingId)}/contract/accept`);
+      await apiClient.post(`/bookings/${encodeURIComponent(bookingId)}/contract/accept`,
+        acceptance.revision == null ? undefined : { revision: acceptance.revision });
       onAccepted?.();
     } catch (acceptError) {
       setError(getErrorMessage(acceptError, "Chưa ghi nhận được việc đồng ý hợp đồng."));

@@ -161,6 +161,56 @@ class OneActiveBookingHttpTest {
     }
 
     @Test
+    void otherCustomersHoldNoticeIsPrivateAndExpiryReleasesQuoteAndCreate() throws Exception {
+        var pickup = LocalDate.of(2026, 10, 26);
+        var ret = LocalDate.of(2026, 10, 28);
+        JsonNode first = createCalendarBooking(userToken, "v1", pickup, ret);
+        String firstId = first.path("id").asText();
+        String ownerName = jdbc.queryForObject("select customer_name from bookings where id=?", String.class, firstId);
+        assertNotNull(ownerName);
+        assertFalse(ownerName.isBlank());
+        int count = bookingCount();
+        String notice = "Xe đang được giữ tạm cho một yêu cầu khác trong thời gian này. Lượt giữ có thể hết hạn trong tối đa 2 giờ; bạn có thể thử lại sau hoặc chọn xe khác.";
+        for (String path : List.of("/api/v1/bookings/quote", "/api/v1/bookings")) {
+            JsonNode error = postJson(path, otherUserToken,
+                calendarInput("v1", pickup, ret, first.path("total").asLong()), 409);
+            assertEquals(notice, error.path("message").asText());
+            String body = error.toString();
+            assertFalse(body.contains(firstId));
+            assertFalse(body.contains(ownerName));
+            assertFalse(body.contains(user.id()));
+            assertFalse(body.contains(first.path("expiresAt").asText()));
+        }
+        assertEquals(count, bookingCount(), "Rejected requests must not insert bookings");
+        assertEquals("PENDING", jdbc.queryForObject("select status from bookings where id=?", String.class, firstId));
+        jdbc.update("update bookings set expires_at=? where id=?",
+            java.time.LocalDateTime.ofInstant(clock.instant().minusSeconds(1), ZoneOffset.UTC), firstId);
+        JsonNode replacement = createCalendarBooking(otherUserToken, "v1", pickup, ret);
+        assertEquals("PENDING", replacement.path("status").asText());
+        assertNotEquals(firstId, replacement.path("id").asText());
+        assertEquals(otherUserId, jdbc.queryForObject("select user_id from bookings where id=?",
+            String.class, replacement.path("id").asText()));
+        assertEquals(count + 1, bookingCount());
+    }
+
+    @Test
+    void otherCustomersConfirmedBookingKeepsGenericQuoteAndCreateConflict() throws Exception {
+        var pickup = LocalDate.of(2026, 10, 26);
+        var ret = LocalDate.of(2026, 10, 28);
+        JsonNode first = createCalendarBooking(userToken, "v1", pickup, ret);
+        JsonNode confirmed = postJson("/api/v1/bookings/" + first.path("id").asText() + "/actions", staffDnToken,
+            Map.of("next", "CONFIRMED", "version", first.path("version").asLong()), 200);
+        assertEquals("CONFIRMED", confirmed.path("status").asText());
+        int count = bookingCount();
+        for (String path : List.of("/api/v1/bookings/quote", "/api/v1/bookings")) {
+            JsonNode error = postJson(path, otherUserToken,
+                calendarInput("v1", pickup, ret, first.path("total").asLong()), 409);
+            assertEquals("Xe đã có đơn trùng khoảng thuê.", error.path("message").asText());
+        }
+        assertEquals(count, bookingCount());
+    }
+
+    @Test
     void activePendingBlocksOverlappingQuoteAndCreateOnDifferentVehicleWithoutIncrementingBookings() throws Exception {
         JsonNode first = createCalendarBooking(userToken, "v1", LocalDate.of(2026, 10, 26), LocalDate.of(2026, 10, 28));
         String firstId = first.path("id").asText();
@@ -411,4 +461,79 @@ class OneActiveBookingHttpTest {
         }
     }
 
+
+    /** P5-LAPSE-LIMIT: an approved, unreported deposit hold of this customer that lapsed {@code agoSeconds} ago. */
+    private void lapsedHold(String userId, long agoSeconds, boolean approved, boolean reported, String status) {
+        String id = java.util.UUID.randomUUID().toString();
+        Instant start = LocalDate.of(2026, 11, 2).atStartOfDay(RentalTerms.VIETNAM).toInstant();
+        jdbc.update(
+            "insert into bookings(id,user_id,vehicle_id,customer_name,vehicle_name,pickup_branch_id,return_branch_id,pickup_name,return_name,start_at,end_at,expires_at,daily_price,rental_days,rental_total,one_way_fee,total,status,policy_version,created_at,version,deposit_required,deposit_amount,deposit_approved_at,reported_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            id, userId, "v2", "Khách", "Xe", "dn", "dn", "DN", "DN",
+            java.time.LocalDateTime.ofInstant(start, ZoneOffset.UTC), java.time.LocalDateTime.ofInstant(start.plusSeconds(86399), ZoneOffset.UTC),
+            java.time.LocalDateTime.ofInstant(clock.instant().minusSeconds(agoSeconds), ZoneOffset.UTC),
+            650000L, 1, 650000L, 0L, 650000L, status, RentalTerms.CALENDAR_POLICY,
+            java.time.LocalDateTime.ofInstant(clock.instant().minusSeconds(agoSeconds + 3600), ZoneOffset.UTC), 0L, true, 195000L,
+            approved ? java.time.LocalDateTime.ofInstant(clock.instant().minusSeconds(agoSeconds + 1800), ZoneOffset.UTC) : null,
+            reported ? java.time.LocalDateTime.ofInstant(clock.instant().minusSeconds(agoSeconds + 600), ZoneOffset.UTC) : null);
+    }
+
+    @Test
+    void twoLapsedDepositHoldsIn24HoursPauseQuoteAndCreateForEveryCar() throws Exception {
+        var pickup = LocalDate.of(2026, 10, 26);
+        var ret = LocalDate.of(2026, 10, 28);
+        lapsedHold(user.id(), 5 * 3600, true, false, "PENDING");
+        assertEquals(650000L * 2, postJson("/api/v1/bookings/quote", userToken, calendarInput("v1", pickup, ret, null), 200).path("rentalTotal").asLong(),
+            "one lapse does not pause requests");
+        lapsedHold(user.id(), 3600, true, false, "PENDING");
+        String until = java.time.format.DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")
+            .format(clock.instant().minusSeconds(5 * 3600).plus(java.time.Duration.ofHours(24)).atZone(RentalTerms.VIETNAM));
+        String expected = "Bạn đã để quá hạn đóng cọc 2 lần trong 24 giờ qua nên tạm thời chưa thể gửi yêu cầu thuê mới. Bạn có thể đặt lại sau " + until + ".";
+        int count = bookingCount();
+        for (String vehicle : List.of("v1", "v3"))
+            for (String path : List.of("/api/v1/bookings/quote", "/api/v1/bookings"))
+                assertEquals(expected, postJson(path, userToken, calendarInput(vehicle, pickup, ret, 1300000L), 409).path("message").asText(), vehicle + path);
+        assertEquals(count, bookingCount(), "paused requests write nothing");
+        assertNotNull(createCalendarBooking(otherUserToken, "v1", pickup, ret).path("id").asText(), "another customer is not paused");
+    }
+
+    /** FINALTEST (Codex): the window is (now-24h, now]; the pause ends exactly when the older lapse leaves it. */
+    @Test
+    void lapseWindowBoundariesAndSeveralLapsesUseTheSecondMostRecent() throws Exception {
+        var pickup = LocalDate.of(2026, 10, 26);
+        var ret = LocalDate.of(2026, 10, 28);
+        var quote = calendarInput("v1", pickup, ret, 1300000L);
+        String prefix = "Bạn đã để quá hạn đóng cọc 2 lần trong 24 giờ qua nên tạm thời chưa thể gửi yêu cầu thuê mới. Bạn có thể đặt lại sau ";
+        // A lapse exactly 24 hours ago is outside the window; one lapsing exactly now is inside: one counts, no pause.
+        lapsedHold(user.id(), 24 * 3600, true, false, "PENDING");
+        lapsedHold(user.id(), 0, true, false, "PENDING");
+        postJson("/api/v1/bookings/quote", userToken, quote, 200);
+        // One second inside the window: two count; the pause ends one second from now, shown rounded up (10:01 VN).
+        lapsedHold(user.id(), 24 * 3600 - 1, true, false, "PENDING");
+        assertEquals(prefix + "10:01 20/10/2026.", postJson("/api/v1/bookings/quote", userToken, quote, 409).path("message").asText());
+        Instant base = clock.value;
+        clock.value = base.plusSeconds(1); // that lapse leaves the window: requests reopen
+        postJson("/api/v1/bookings/quote", userToken, quote, 200);
+        clock.value = base;
+        // Four lapses in the window (24h-1s, 10h, 5h ago and now): the pause follows the second most recent, 5 hours
+        // ago, not the oldest; it still holds once the oldest has left the window.
+        lapsedHold(user.id(), 5 * 3600, true, false, "PENDING");
+        lapsedHold(user.id(), 10 * 3600, true, false, "PENDING");
+        String later = prefix + "05:00 21/10/2026."; // 5 hours before 10:00 20/10 VN, plus 24 hours
+        assertEquals(later, postJson("/api/v1/bookings/quote", userToken, quote, 409).path("message").asText());
+        clock.value = base.plusSeconds(1);
+        assertEquals(later, postJson("/api/v1/bookings/quote", userToken, quote, 409).path("message").asText(),
+            "with four lapses the second most recent, 5 hours ago, sets the reopening time");
+    }
+
+    @Test
+    void holdsNotApprovedReportedOrNoLongerPendingAndOldLapsesDoNotCount() throws Exception {
+        lapsedHold(user.id(), 3600, false, false, "PENDING");   // Staff never approved the deposit
+        lapsedHold(user.id(), 3600, true, true, "PENDING");     // the customer reported a transfer
+        lapsedHold(user.id(), 3600, true, false, "CANCELLED");  // cancelled, not lapsed
+        lapsedHold(user.id(), 3600, true, false, "CONFIRMED");  // paid and confirmed
+        lapsedHold(user.id(), 25 * 3600, true, false, "PENDING"); // outside the 24-hour window
+        lapsedHold(user.id(), 2 * 3600, true, false, "PENDING");  // the only lapse that counts
+        JsonNode created = createCalendarBooking(userToken, "v1", LocalDate.of(2026, 10, 26), LocalDate.of(2026, 10, 28));
+        assertEquals("PENDING", created.path("status").asText());
+    }
 }

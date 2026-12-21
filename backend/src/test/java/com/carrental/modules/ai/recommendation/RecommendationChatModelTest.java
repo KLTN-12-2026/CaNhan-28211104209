@@ -60,4 +60,23 @@ class RecommendationChatModelTest {
         assertEquals(List.of("v2", "v3", "v1"), free.stream().map(RecommendationModels.Item::vehicleId).toList());
         assertTrue(free.stream().allMatch(i -> i.reasonCodes().isEmpty()));
     }
+    @Test
+    void theChatCatalogWithAPickupBranchPricesOnlyTheCarsNowThere() {
+        var search = mock(VehicleSearchService.class);
+        var dn = new VehicleService.View("dn1", "Ford Everest", "p1", "b", "suv", "dn", "dn", 7, "AUTO", 1_400_000, "ACTIVE",
+            "", 0, List.of(), List.of(), Instant.EPOCH);
+        var moved = new VehicleService.View("dn2", "Ford Territory", "p2", "b", "suv", "dn", "hcm", 5, "AUTO", 1_300_000, "ACTIVE",
+            "", 0, List.of(), List.of(), Instant.EPOCH);
+        var hcm = new VehicleService.View("hcm1", "Toyota Vios", "p3", "b", "sedan", "hcm", "hcm", 5, "AUTO", 650_000, "ACTIVE",
+            "", 0, List.of(), List.of(), Instant.EPOCH);
+        when(search.activeCatalog()).thenReturn(List.of(dn, moved, hcm));
+        var service = new RecommendationService(search, Clock.fixed(Instant.parse("2026-12-07T03:00:00Z"), ZoneOffset.UTC), true);
+        assertEquals(List.of("dn1"), service.chatCatalog(RENTER, 3_000_000, false, 4, "dn").stream()
+            .map(RecommendationService.CatalogPrice::vehicleId).toList(), "the current branch counts, not the home branch");
+        assertEquals(List.of("dn2", "hcm1"), service.chatCatalog(RENTER, 3_000_000, false, 4, "hcm").stream()
+            .map(RecommendationService.CatalogPrice::vehicleId).toList());
+        assertEquals(List.of(), service.chatCatalog(RENTER, 3_000_000, false, 4, "hn"));
+        assertEquals(List.of("dn1", "dn2", "hcm1"), service.chatCatalog(RENTER, 3_000_000, false, 4).stream()
+            .map(RecommendationService.CatalogPrice::vehicleId).toList(), "no branch keeps the whole catalog");
+    }
 }

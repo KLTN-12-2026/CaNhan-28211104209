@@ -17,7 +17,7 @@ public final class LocalHttp {
         }
     }
     public static Response send(HttpClient client,HttpRequest request,Duration timeout,int maxBytes) throws Exception {
-        return sendInternal(client, request, timeout, maxBytes, null, false);
+        return sendInternal(client, request, timeout, maxBytes, null, false, status -> {});
     }
     public static Response send(
             HttpClient client,
@@ -25,7 +25,12 @@ public final class LocalHttp {
             Duration providerMaximum,
             int maxBytes,
             AiRequestDeadline deadline) throws Exception {
-        return sendInternal(client, request, providerMaximum, maxBytes, deadline, true);
+        return send(client, request, providerMaximum, maxBytes, deadline, status -> {});
+    }
+    /** Observe the HTTP status as soon as headers arrive, even if reading the body later fails. */
+    public static Response send(HttpClient client, HttpRequest request, Duration providerMaximum, int maxBytes,
+                                AiRequestDeadline deadline, java.util.function.IntConsumer onStatus) throws Exception {
+        return sendInternal(client, request, providerMaximum, maxBytes, deadline, true, onStatus);
     }
     private static Response sendInternal(
             HttpClient client,
@@ -33,7 +38,8 @@ public final class LocalHttp {
             Duration timeout,
             int maxBytes,
             AiRequestDeadline deadline,
-            boolean boundedByDeadline) throws Exception {
+            boolean boundedByDeadline,
+            java.util.function.IntConsumer onStatus) throws Exception {
         Duration effectiveTimeout = timeout;
         boolean requestDeadlineLimits = false;
         if (boundedByDeadline) {
@@ -53,6 +59,7 @@ public final class LocalHttp {
             var response=client.send(request,HttpResponse.BodyHandlers.ofInputStream());
             var responseBody = response.body();
             try(var input=responseBody){
+                onStatus.accept(response.statusCode());
                 stream.set(input);
                 if(Thread.currentThread().isInterrupted())throw new InterruptedException();
                 byte[] bytes=input.readNBytes(maxBytes+1);

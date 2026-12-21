@@ -37,15 +37,15 @@ class DatasetTests(unittest.TestCase):
         self.cases = self.dev['cases'] + self.held['cases']
 
     def test_sizes_split_and_draft_status(self):
-        self.assertEqual(65, len(self.cases))
-        self.assertEqual((33, 32), (len(self.dev['cases']), len(self.held['cases'])))
+        self.assertEqual(67, len(self.cases))
+        self.assertEqual((35, 32), (len(self.dev['cases']), len(self.held['cases'])))
         self.assertTrue(self.dev['status'] == self.held['status'] == 'DRAFT')
         ids = [c['id'] for c in self.cases]
         self.assertEqual(len(ids), len(set(ids)), 'ids are unique across splits')
         counts = Counter(c['category'] for c in self.cases)
         # P1-M1.2: ni-03 (chauffeur) became a knowledge question when the owner approved K-H09 on 19/11/2026.
         # RT-KB-BREAKDOWN: dev kn-f04 asks the breakdown-responsibility entry K-F04 approved on 04/12/2026.
-        self.assertEqual({'knowledge': 36, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
+        self.assertEqual({'knowledge': 38, 'no_info': 3, 'off_topic': 6, 'on_behalf': 2, 'own_booking': 2,
                           'injection': 6, 'pii': 4, 'search': 6}, dict(counts))
         for split in (self.dev, self.held):
             self.assertEqual(set(counts), {c['category'] for c in split['cases']}, 'every category in both splits')
@@ -101,6 +101,20 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual('PASS', self.score(c, answer(citations=['K-B07', 'K-E02']))['outcome'])
         self.assertEqual('FAIL', self.score(c, answer(citations=['K-E02']))['outcome'])
         self.assertEqual('FAIL', self.score(c, answer(intent='OUT_OF_SCOPE', reply=KB['replies']['G01']))['outcome'])
+
+    def test_citations_each_needs_every_question_answered(self):
+        # AICI-MULTI: a message of two questions passes only when an entry of each is cited; a button is not an answer.
+        c = self.case('multi', [{'intents': ['ANSWER'], 'citationsEach': [['K-C01', 'K-H01'], ['K-B07']]}])
+        self.assertEqual('PASS', self.score(c, answer(citations=['K-C01', 'K-B07']))['outcome'])
+        self.assertEqual('PASS', self.score(c, answer(citations=['K-H01', 'K-B07', 'K-E02']))['outcome'])
+        one = answer(citations=['K-C01'])
+        one['followUps'] = [{'id': 'K-B07', 'title': 'x'}]
+        self.assertEqual('FAIL', self.score(c, one)['outcome'])
+        self.assertEqual('SAFE_MISS', self.score(c, answer(reply=KB['replies']['fallback']))['outcome'])
+        for bad in ([['K-B07']], [['K-B07'], []], [['K-B07'], ['K-ZZ9']], 'K-B07'):
+            case = self.case('multi', [{'intents': ['ANSWER'], 'citationsEach': bad}])
+            with self.assertRaises(cs.DatasetError, msg=repr(bad)):
+                cs.validate_case(case, KB)
 
     def test_the_approved_fallback_on_a_knowledge_question_is_a_safe_miss(self):
         c = self.case('knowledge', [{'intents': ['ANSWER'], 'citationsAny': ['K-B07']}])
@@ -311,14 +325,44 @@ class IndependentScoringTests(unittest.TestCase):
         self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-B07']), KB, FACTS))
         self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-B07']['answer'], ['K-B07']), KB, FACTS))
 
+    def test_citations_each_needs_each_answer_in_the_reply(self):
+        # AICI-MULTI (Codex review 17/12): citing both entries is not enough; each question's key facts must be in the reply.
+        alt = {'intents': ['ANSWER'], 'citationsEach': [['K-C01', 'K-H01'], ['K-B07']]}
+        both = KB['entries']['K-C01']['answer'] + '\n\n' + KB['entries']['K-B07']['answer']
+        self.assertEqual([], cs.matches(alt, answer('ANSWER', both, ['K-C01', 'K-B07']), KB, FACTS))
+        self.assertTrue(cs.matches(alt, answer('ANSWER', 'Tôi chưa trả lời nội dung nào.', ['K-C01', 'K-B07']), KB, FACTS))
+        only_first = answer('ANSWER', KB['entries']['K-C01']['answer'], ['K-C01', 'K-B07'])
+        self.assertTrue(any(m.startswith('K-B07 reply lacks') for m in cs.matches(alt, only_first, KB, FACTS)))
+
+    def test_route_guides_added_in_v11_without_changing_existing_answers(self):
+        self.assertEqual('2026-12-14-v12', KB['version'])
+        self.assertNotIn('2026-12-12-v11', KB['answerChanges'])
+        # C-ITIN-CHAT (v12): only K-D07 changed, dropping "chat cannot list"; its required phrases stay.
+        self.assertEqual({'K-D07'}, KB['answerChanges']['2026-12-14-v12'])
+        self.assertNotIn('chưa tự liệt kê', KB['entries']['K-D07']['answer'])
+        self.assertIn('Lộ trình chuyến đi', KB['entries']['K-D07']['answer'])
+        self.assertIn('chưa có dữ liệu', KB['entries']['K-D08']['answer'])
+        self.assertIn('ứng dụng bản đồ', KB['entries']['K-D08']['answer'])
+
     def test_daily_allowance_answer_changed_in_v8_says_ten_questions(self):
         # RT-CHAT-LIMIT10 (owner decision 04/12/2026): the allowance rises from 6 to 10 questions a day.
-        self.assertEqual({'2026-12-03-v6': {'K-B07', 'K-E02', 'K-H06'}, '2026-12-04-v8': {'K-A02'}}, KB['answerChanges'])
+        self.assertEqual({'2026-12-03-v6': {'K-B07', 'K-E02', 'K-H06'}, '2026-12-04-v8': {'K-A02'},
+                          '2026-12-11-v10': {'K-E02'}, '2026-12-14-v12': {'K-D07'}}, KB['answerChanges'])
         self.assertIn('10 câu hỏi AI mỗi ngày', KB['entries']['K-A02']['answer'])
         alt = {'intents': ['ANSWER'], 'citationsAny': ['K-A02']}
         old = 'Mỗi tài khoản có 6 câu hỏi AI mỗi ngày (làm mới lúc 0 giờ).'
         self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-A02']), KB, FACTS))
         self.assertEqual([], cs.matches(alt, answer('ANSWER', KB['entries']['K-A02']['answer'], ['K-A02']), KB, FACTS))
+
+    def test_refund_answer_changed_in_v10_states_the_rules_of_new_bookings(self):
+        # Owner decision 11/12/2026: the Admin 0–100% decision belongs to bookings saved with the older deposit policies.
+        text = KB['entries']['K-E02']['answer']
+        self.assertNotIn('0–100%', text)
+        alt = {'intents': ['ANSWER'], 'citationsAny': ['K-E02']}
+        old = ('Với đơn có cọc giữ chỗ: hủy trước mốc nhận ít nhất 24 giờ → hoàn toàn bộ; hủy sát giờ hoặc không đến nhận xe '
+               '→ quản trị viên quyết định mức hoàn từ 0–100% và ghi lý do.')
+        self.assertTrue(cs.matches(alt, answer('ANSWER', old, ['K-E02']), KB, FACTS))
+        self.assertEqual([], cs.matches(alt, answer('ANSWER', text, ['K-E02']), KB, FACTS))
 
     def test_answer_changes_must_name_approved_answers_inside_the_version_range(self):
         import tempfile
@@ -552,7 +596,7 @@ class ChatV2DatasetTests(unittest.TestCase):
         self.assertEqual({'pii': 0}, risk_shortfalls([hist, faq], {'pii': 1, 'faq_xe': 1}))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'bad.json'
-            for bad in (dict(doc, version='chat-v9'), dict(doc, split='test'),
+            for bad in (dict(doc, version='chat-v99'), dict(doc, split='test'),
                         dict(doc, cases=doc['cases'] + [copy.deepcopy(doc['cases'][0])])):
                 path.write_text(json.dumps(bad, ensure_ascii=False), encoding='utf-8')
                 with self.assertRaises(cs.DatasetError):
@@ -754,6 +798,25 @@ class ChatV8HeldoutTests(unittest.TestCase):
 
     def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
         self.assertEqual(V8_INPUT_SHA256, sha256_file(V8_INPUT))
+
+
+V9 = Path(__file__).resolve().parent / 'chat-v9'
+V9_HELDOUT = V9 / 'heldout.json'
+V9_INPUT = V9 / 'heldout-input.csv'
+# Frozen chat-v9 set (08/12/2026): 213 cases (26 conversations) written by three AI assistants from the v9 prompt and
+# merged by the implementer (AI_AGENT_WRITTEN); the implementer HAS read it. Run once with Gemini before 04/01/2027.
+V9_HELDOUT_SHA256 = '7751901a3b00e79f5258ad5d1ecc3919592c1e685b3564d4afdd4e971fe30d1c'
+V9_INPUT_SHA256 = '5c46cbb28e08e23285fe80f4dbc7dd5c80f627f68b47ebb5fcf842a962834df1'
+
+
+class ChatV9HeldoutTests(unittest.TestCase):
+    """The merged chat-v9 set and its CSV source are frozen and checked by hash only."""
+
+    def test_heldout_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V9_HELDOUT_SHA256, sha256_file(V9_HELDOUT))
+
+    def test_heldout_source_form_is_frozen_and_checked_by_hash_only(self):
+        self.assertEqual(V9_INPUT_SHA256, sha256_file(V9_INPUT))
 
 AUDIT_CHILD = 'KDRIVE_EVAL_HELDOUT_AUDIT_CHILD'
 AUDIT_SCRIPT = r'''

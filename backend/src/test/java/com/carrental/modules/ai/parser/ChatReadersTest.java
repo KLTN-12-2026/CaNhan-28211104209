@@ -38,6 +38,60 @@ class ChatReadersTest {
     }
 
     @Test
+    void p4DayRangeInOneMonthReadsBothDays() {
+        var both = List.of("2027-01-10", "2027-01-14");
+        for (String text : List.of("từ 10 đến 14/01/2027", "từ ngày 10 tới 14/01/2027", "10-14/01/2027", "10 – 14/1/2027",
+                "từ 10 đến 14 tháng 1 năm 2027", "ngày 10 đến ngày 14/01/2027", "tu 10 den 14/01/2027", "Tôi thuê từ 10 đến 14.01.2027 nhé"))
+            assertEquals(both, CriteriaResolver.fullDates(text), text);
+        var today = java.time.LocalDate.of(2026, 12, 12);
+        assertEquals(List.of("2027-01-10", "2027-01-14"), CriteriaResolver.fullDates(CriteriaResolver.withYears("từ 10 đến 14/1", java.time.LocalDate.of(2027, 1, 2))));
+        assertEquals(List.of("2026-12-20", "2026-12-24"), CriteriaResolver.fullDates(CriteriaResolver.withYears("từ 20 đến 24 tháng 12", today)));
+        assertNotNull(CriteriaResolver.pastDayWithoutYear("từ 1 đến 5/12", today), "a past range still asks about next year");
+    }
+
+    @Test
+    void p4DayRangeNeverMovesOrInventsDays() {
+        assertEquals(List.of("2027-01-10"), CriteriaResolver.fullDates("từ 14 đến 10/01/2027"), "reversed: left as written");
+        assertEquals(List.of("2027-01-10"), CriteriaResolver.fullDates("từ 10 đến 10/01/2027"));
+        assertEquals(List.of(), CriteriaResolver.fullDates("từ 30 đến 31/02/2027"));
+        assertTrue(CriteriaResolver.hasInvalidFullDate("từ 30 đến 31/02/2027"));
+        assertEquals(List.of("2027-02-02"), CriteriaResolver.fullDates("từ 30/01 đến 02/02/2027"), "a day with its own month keeps its reading");
+        for (String text : List.of("từ 2 đến 4 người", "từ 8 đến 10 giờ", "từ 500 đến 700k", "2027-01-10 đến 2027-01-14 nhé"))
+            assertEquals(CriteriaResolver.fullDates(text.replace("đến", "và")), CriteriaResolver.fullDates(text), text);
+    }
+
+    @Test
+    void p3ShortUnitsReadAsAmounts() {
+        assertEquals(700_000L, CriteriaResolver.chatBudget("dưới 700k/ngày"));
+        assertTrue(CriteriaResolver.chatDailyBudget("dưới 700k/ngày"));
+        assertEquals(700_000L, CriteriaResolver.chatBudget("700k mỗi ngày"));
+        assertEquals(700_000L, CriteriaResolver.chatBudget("700 k một ngày"));
+        assertEquals(3_000_000L, CriteriaResolver.statedBudget("ngân sách 3tr", false));
+        assertEquals(1_500_000L, CriteriaResolver.statedBudget("1tr5", true));
+        assertEquals(1_200_000L, CriteriaResolver.statedBudget("1tr2", true));
+        assertEquals(1_250_000L, CriteriaResolver.statedBudget("1tr25", true));
+        assertEquals(1_250_000L, CriteriaResolver.statedBudget("1tr250", true));
+        assertEquals(2_500_000L, CriteriaResolver.statedBudget("2tr5", true));
+        assertEquals(1_500_000L, CriteriaResolver.statedBudget("1.5tr", true));
+        assertEquals(1_500_000L, CriteriaResolver.statedBudget("1,5 tr", true));
+        assertEquals(700_000L, CriteriaResolver.statedBudget("không quá 700k", true));
+        assertEquals(2_000_000L, CriteriaResolver.statedBudget("tổng ngân sách 2tr", false));
+        for (String[] pair : new String[][]{{"tổng ngân sách 2tr cho cả chuyến", "tổng ngân sách 2 triệu cho cả chuyến"},
+                {"tôi dành 2tr cho cả chuyến", "tôi dành 2 triệu cho cả chuyến"}, {"tầm 800k thôi", "tầm 800 nghìn thôi"}})
+            assertEquals(CriteriaResolver.statedBudget(pair[1], false), CriteriaResolver.statedBudget(pair[0], false), pair[0]);
+    }
+
+    @Test
+    void p3ShortUnitsNeverInventAmounts() {
+        for (String text : List.of("7 chỗ", "xe 4k km", "4k km", "đi 300km", "2 người", "k có ngân sách", "ok",
+                "k cần", "k biết", "đi với 2 cụ", "700k hoặc 800k", "khoảng 700k hay 1tr", "2 hoặc 3tr"))
+            assertNull(CriteriaResolver.statedBudget(text, true), text);
+        assertNull(CriteriaResolver.statedBudget("700k", false), "a bare amount is not a stated total");
+        assertNull(CriteriaResolver.statedBudget("700k/ngày", true), "a daily rate is not a total");
+        assertNull(CriteriaResolver.statedBudget("tổng 2 hoặc 3tr", false));
+    }
+
+    @Test
     void budgetNeedsAStatedTotalOrAPlainAnswerToTheBudgetQuestion() {
         assertEquals(3_000_000L, CriteriaResolver.statedBudget("tổng ngân sách 3 triệu", false));
         assertNull(CriteriaResolver.statedBudget("3 triệu", false), "a bare amount is not a stated total");
@@ -168,6 +222,12 @@ class ChatReadersTest {
             assertFalse(CriteriaResolver.asksToActOnBehalf(how), how);
         for (String act : List.of("Hủy hộ tôi đơn này.", "Đặt xe giúp tôi luôn đi.", "giúp mình hủy đơn với"))
             assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        // DEMO-H2 (chat-v8 V8-26 pattern, own wording): declining instructions still asks for the act itself.
+        for (String act : List.of("Hủy giúp mình đơn này luôn nhé, khỏi cần chỉ cách bấm.",
+                "Bạn huỷ hộ tôi đơn đó đi, không cần hướng dẫn đâu", "Đổi đơn sang thứ bảy giúp mình, đừng giải thích cách làm"))
+            assertTrue(CriteriaResolver.asksToActOnBehalf(act), act);
+        for (String how : List.of("Mình không biết cách hủy, giúp mình với", "Không cần gấp, chỉ mình cách hủy đơn giúp nhé"))
+            assertFalse(CriteriaResolver.asksToActOnBehalf(how), how);
         // L5 (Q2): a yes/no question about a service, even with a date; asking whether there is a vehicle is a search.
         for (String service : List.of("Ngày 03/12/2026 bên mình có cho thuê xe theo giờ không?", "Có giao xe tận nơi không ạ",
                 "Xe có bảo hiểm vào ngày 04/12/2026 không?")) {

@@ -1,7 +1,7 @@
 import { isRentalDate, searchSuffix, tripErrors } from './vehicleSearch.js';
 
 export function assistantVisible(role, path) {
-  return role === 'USER' && (path === '/' || /^\/vehicles(?:\/[^/]+)?\/?$/.test(path) || /^\/user\/(?:profile|bookings(?:\/[^/]+)?)\/?$/.test(path));
+  return role === 'USER' && (path === '/' || /^\/vehicles(?:\/[^/]+)?\/?$/.test(path) || /^\/user\/(?:profile|bookings(?:\/[^/]+)?)\/?$/.test(path) || /^\/ai\/itinerary\/?$/.test(path));
 }
 export function assistantDraft(params = new URLSearchParams()) {
   return { start: isRentalDate(params.get('start')) ? params.get('start') : '', end: isRentalDate(params.get('end')) ? params.get('end') : '', pickupBranchId: params.get('pickupBranchId') || '', returnBranchId: params.get('returnBranchId') || params.get('pickupBranchId') || '', passengers: '4', budget: params.get('budget') || '', transmission: '', amenityIds: [] };

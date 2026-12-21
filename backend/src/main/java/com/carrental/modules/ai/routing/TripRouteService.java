@@ -132,6 +132,81 @@ public class TripRouteService {
         }
     }
 
+    /** P7b: at most this many catalog places are listed along a route in the chat. */
+    public static final int MAX_ALONG = 5;
+
+    public enum AlongStatus { VERIFIED, NO_ROUTE, UNAVAILABLE }
+    /** A catalog place near the route, with the extra driving OSRM estimates for a detour through it. */
+    public record AlongPlace(String locationId, String name, String categoryName, double alongRouteKm, double detourMeters) {}
+    public record AlongRoute(AlongStatus status, End pickup, End destination, double corridorKm, List<AlongPlace> places,
+                             String attribution) {}
+
+    /**
+     * P7b (chat): up to {@link #MAX_ALONG} ACTIVE catalog places near the driving route between two different ACTIVE
+     * branches, spread along the route, each kept only when OSRM verified a detour through it; no date, no opening hours.
+     * Throws when routing is off, the user may not use it, or a branch is closed or has no coordinates.
+     */
+    public AlongRoute placesAlong(Actor actor, String pickupId, String returnId, AiRequestDeadline deadline) {
+        if (emailVerification != null) emailVerification.requireVerifiedUser(actor);
+        actor.require("USER");
+        if (!enabled) throw new DomainException(HttpStatus.SERVICE_UNAVAILABLE, "Tính năng xem tuyến chưa được bật.");
+        if (blank(pickupId) || blank(returnId) || pickupId.strip().equals(returnId.strip()))
+            throw DomainException.bad("Cần hai chi nhánh khác nhau.");
+        requireActive(pickupId.strip()); requireActive(returnId.strip());
+        End a = end(pickupId.strip()), b = end(returnId.strip());
+        var catalog = locations.activeCatalog(actor);
+        try {
+            var main = routing.routeWithPath(List.of(point(a), point(b)), deadline);
+            var estimate = main.estimate();
+            if (estimate.status() != OsrmRoutingClient.Status.VERIFIED)
+                return new AlongRoute(estimate.status() == OsrmRoutingClient.Status.NO_ROUTE ? AlongStatus.NO_ROUTE : AlongStatus.UNAVAILABLE,
+                    a, b, corridorKm, List.of(), estimate.attribution());
+            var near = new ArrayList<Near>();
+            double length = 0;
+            for (int i = 0; i + 1 < main.path().size(); i++) length += haversineKm(main.path().get(i), main.path().get(i + 1));
+            for (var item : catalog) {
+                var p = new OsrmRoutingClient.Point(item.latitude().doubleValue(), item.longitude().doubleValue());
+                double[] offAlong = offAndAlong(p, main.path());
+                if (offAlong[0] <= corridorKm) near.add(new Near(item, p, offAlong[0], offAlong[1]));
+            }
+            var places = new ArrayList<AlongPlace>();
+            for (var n : spread(near, length, MAX_ALONG)) {
+                var via = routing.route(List.of(point(a), n.point(), point(b)), deadline);
+                if (via.status() != OsrmRoutingClient.Status.VERIFIED || via.distanceMeters() == null) continue;
+                double extra = Math.max(0, via.distanceMeters() - estimate.distanceMeters());
+                places.add(new AlongPlace(n.item().id(), n.item().name(), n.item().categoryName(), round(n.alongKm()), Math.round(extra)));
+            }
+            // NEWFEATURES F2: places near the road whose detour could not be verified are not "no place in the catalog".
+            if (places.isEmpty() && !near.isEmpty())
+                return new AlongRoute(AlongStatus.UNAVAILABLE, a, b, corridorKm, List.of(), estimate.attribution());
+            return new AlongRoute(AlongStatus.VERIFIED, a, b, corridorKm, List.copyOf(places), estimate.attribution());
+        } catch (AiProviderCapacity.CapacityExceededException error) {
+            return new AlongRoute(AlongStatus.UNAVAILABLE, a, b, corridorKm, List.of(), null);
+        }
+    }
+
+    /** A catalog place within the corridor: its distance off the route and along it (km). */
+    record Near(LocationService.PublicView item, OsrmRoutingClient.Point point, double offKm, double alongKm) {}
+
+    /**
+     * P7b: at most {@code max} places spread over the route: the route is cut into {@code max} equal stretches and the
+     * place closest to the road is taken from each; spare slots go to the next closest places. Returned in route order.
+     * Taking the first places in route order instead could list only places at the start of the trip.
+     */
+    static List<Near> spread(List<Near> near, double routeKm, int max) {
+        var byOff = near.stream().sorted(Comparator.comparingDouble(Near::offKm).thenComparing(n -> n.item().id())).toList();
+        var chosen = new LinkedHashSet<Near>();
+        if (routeKm > 0) {
+            var taken = new java.util.HashSet<Integer>();
+            for (var n : byOff) {
+                int stretch = (int) Math.min(max - 1, Math.max(0, Math.floor(n.alongKm() / routeKm * max)));
+                if (taken.add(stretch)) chosen.add(n);
+            }
+        }
+        for (var n : byOff) { if (chosen.size() >= max) break; chosen.add(n); }
+        return chosen.stream().limit(max).sorted(Comparator.comparingDouble(Near::alongKm).thenComparing(n -> n.item().id())).toList();
+    }
+
     /** Trip date, optional departure and the curated facts of the active catalog, by location id. */
     private record Trip(LocalDate date, LocalDateTime departure, Map<String, VisitMetadata> facts) {
         Moment departureMoment() { return departure == null ? null : moment(departure); }

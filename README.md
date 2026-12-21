@@ -108,6 +108,14 @@ Script dừng với thông báo, không dừng dịch vụ khác, khi:
 
 Script không in secrets. Đơn mới tạo trong lúc chạy sẽ lưu chính sách cọc QR DEMO; đơn cũ giữ chính sách đã lưu. VNPAY cần merchant thật. Vẽ tuyến/hành trình cần OSRM: bật container OSRM trước (script không khởi động Docker), rồi chạy với `--routing` để bật `AI_ROUTING_ENABLED=true`; thiếu OSRM ở 127.0.0.1:5000 thì script dừng với thông báo. Tùy chọn: `--routing`, `--skip-build`, `--rebuild`, `--env-file`, `--backend-port`, `--frontend-port`.
 
+## Cấu hình ảnh hiện trạng và giấy tờ xe
+
+- `CONDITION_PHOTO_DIRECTORY`: thư mục riêng lưu ảnh hiện trạng, mặc định `../.runtime/private-condition-photos` tính từ thư mục chạy backend; không phục vụ như tài nguyên tĩnh.
+- `CONDITION_PHOTOS_REQUIRED=true` (mặc định): yêu cầu đủ ảnh khi giao/nhận trả và phản hồi của khách cho bộ ảnh trước giao mới nhất. Xem [ảnh hiện trạng xe](docs/modules/condition-photos.md).
+- `VEHICLE_DOCUMENTS_REQUIRED=true` (mặc định): kiểm tra hạn đăng kiểm và bảo hiểm bắt buộc đến hết chuyến; xe chưa nhập giấy tờ không đủ điều kiện cho thuê.
+
+Khi chạy bằng script Git Bash, export các biến này trong terminal trước khi chạy backend. Launcher Python đọc cấu hình từ môi trường và file env theo thứ tự ưu tiên nêu trên. Không tắt điều kiện để bỏ qua hồ sơ thiếu khi vận hành.
+
 ## Tài khoản dùng thử
 
 Repository không chứa tài khoản hay mật khẩu dùng chung. Admin đầu tiên chỉ được tạo bằng seed; trên web không có cách đăng ký Admin hoặc Staff.

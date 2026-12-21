@@ -70,6 +70,10 @@ public class ItineraryStorageService {
                 || (request.fingerprint() != null && request.fingerprint().startsWith("preview-branch:"))) {
             throw DomainException.bad("Hành trình xuất phát từ chi nhánh hiện chỉ xem trước, chưa lưu được.");
         }
+        // ITIN-Q-2 (Q4, 17/12/2026): plans with a lunch break are preview only.
+        if (request.lunchBreak() || (request.fingerprint() != null && request.fingerprint().startsWith("preview-lunch:"))) {
+            throw DomainException.bad("Hành trình có nghỉ trưa hiện chỉ xem trước, chưa lưu được.");
+        }
         String title = request.title().strip();
         if (title.length() > 200) {
             throw DomainException.bad("Tiêu đề hành trình không được vượt quá 200 ký tự.");
@@ -91,6 +95,8 @@ public class ItineraryStorageService {
             request.preferredCategoryId(),
             request.orderedLocationIds(),
             request.fingerprint(),
+            request.mustVisitIds(),
+            request.excludedIds(),
             deadline
         );
 
@@ -116,7 +122,7 @@ public class ItineraryStorageService {
             verified.criteria().startLocationName(),
             verified.criteria().preferredCategoryId(),
             verified.fingerprint()
-        );
+        ).withConstraints(verified.criteria().mustVisitIds(), verified.criteria().excludedIds());
         try {
             itinerary.criteria = json.writeValueAsString(savedCriteria);
         } catch (JsonProcessingException e) {

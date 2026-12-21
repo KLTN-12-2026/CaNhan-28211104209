@@ -13,7 +13,10 @@ import PaymentSchedule from "../../components/booking/PaymentSchedule";
 import { invoiceSummary } from "../../utils/invoiceSummary";
 import ContractDocument, { isNumberedContract } from "../../components/booking/ContractDocument";
 import ContractAcceptance from "../../components/booking/ContractAcceptance";
+import VehicleSwap from "../../components/booking/VehicleSwap";
+import { BookingConditionPanel, VehicleConditionPanel } from "../../components/booking/ConditionPhotos";
 import TripRoutePanel from "../../components/ai/TripRoutePanel";
+import TripPlanEntry from "../../components/booking/TripPlanEntry";
 import Tabs from "../../components/common/Tabs";
 import { contractAcceptance, handoverBlockedByContract } from "../../utils/contractAcceptance";
 import HandoverReadingsFields from "../../components/booking/HandoverReadingsFields";
@@ -87,6 +90,7 @@ import { useAuth } from "../../context/AuthContext";
 import { getStoredToken } from "../../utils/storage";
 import { useApiData } from "../../hooks/useApiData";
 import useNow from "../../hooks/useNow";
+import { MaintenanceImpactPanel } from "../../components/vehicle/MaintenanceImpact";
 
 function StaffQrReconciliationSummary({ booking }) {
   const summary = booking.qrReconciliation;
@@ -180,6 +184,8 @@ function localDateTime(value) {
 
 function IncidentSection({ booking, records = [], area }) {
   const [reportKind, setReportKind] = useState("DAMAGE");
+  const [blockedVehicle, setBlockedVehicle] = useState(null);
+  const blockSeq = useRef(0);
   const request = useApiData(
     `/incidents?bookingId=${encodeURIComponent(booking.id)}`,
   );
@@ -217,13 +223,14 @@ function IncidentSection({ booking, records = [], area }) {
     const target = event.currentTarget;
     const form = new FormData(target);
     try {
+      const blockVehicle = area !== "user" && form.get("blockVehicle") === "on";
       await apiClient.post("/incidents", {
         bookingId: booking.id,
         kind: String(form.get("kind") || ""),
         occurredAt: toUTC(String(form.get("occurredAt") || "")),
         description: String(form.get("description") || ""),
         evidenceReference: String(form.get("evidenceReference") || "") || null,
-        blockVehicle: area !== "user" && form.get("blockVehicle") === "on",
+        blockVehicle,
         ...(area !== "user" && form.get("kind") === "VIOLATION" ? { fine: {
           noticeNumber: form.get("noticeNumber"), issuingAuthority: form.get("issuingAuthority"),
           violationAct: form.get("violationAct"), fineAmount: form.get("fineAmount"), fineDueDate: form.get("fineDueDate"),
@@ -232,6 +239,8 @@ function IncidentSection({ booking, records = [], area }) {
       setNotice(
         "Đã lập hồ sơ sự cố. Chưa có kết luận trách nhiệm hoặc khấu trừ.",
       );
+      // NV5: the car is locked at once; show the trips it can no longer serve.
+      if (blockVehicle) setBlockedVehicle({ id: booking.vehicleId, key: `${booking.vehicleId}-${++blockSeq.current}` });
       request.reload();
       target.reset();
       setReportKind("DAMAGE");
@@ -314,6 +323,8 @@ function IncidentSection({ booking, records = [], area }) {
         </p>
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
+      {blockedVehicle ? <MaintenanceImpactPanel key={blockedVehicle.key} vehicleId={blockedVehicle.id}
+        vehicleName={booking.vehicleName || "xe của đơn"} onClose={() => setBlockedVehicle(null)} /> : null}
       {formError ? <Notice error>{formError}</Notice> : null}
       <RequestState
         loading={request.loading}
@@ -889,6 +900,7 @@ export function ApiVehicleDetailPage() {
               ) : null}
               <div className="vehicle-card-actions mt-4"><FavoriteToggle vehicleId={vehicle.id} name={vehicle.name} /><CompareToggle vehicleId={vehicle.id} name={vehicle.name} /></div>
             </aside>
+            <VehicleConditionPanel vehicleId={vehicle.id} branchName={branchName} />
             <section className="panel lg:col-span-2">
               <h2 className="mb-4 text-lg font-semibold">
                 Đánh giá của khách hàng
@@ -1105,6 +1117,21 @@ export function ApiNewBookingPage() {
     vehicleRequest.loading || branchesRequest.loading || routesRequest.loading;
   const loadError =
     vehicleRequest.error || branchesRequest.error || routesRequest.error;
+  const reloading = loading || licenseRequest.loading;
+  // Fetches the data again (e.g. staff just reviewed the licence) and keeps the trip on the form; the quote is checked again.
+  function reloadPage() {
+    quoteRequestGeneration.invalidate();
+    setQuote(null);
+    setQuoteInput(null);
+    setAccepted(false);
+    setReturnPolicyAccepted(false);
+    setError("");
+    setBusy(false);
+    vehicleRequest.reload();
+    branchesRequest.reload();
+    routesRequest.reload();
+    licenseRequest.reload();
+  }
   const readiness = licenseReadiness({
     loading: licenseRequest.loading,
     error: licenseRequest.error,
@@ -1118,9 +1145,14 @@ export function ApiNewBookingPage() {
       title="Chuyến đi của bạn"
       description="Chọn thời gian và nơi nhận/trả, kiểm tra báo giá rồi gửi yêu cầu thuê."
       actions={
-        <Link className="btn-secondary" to={`/vehicles${searchSuffix(params)}`}>
-          Quay lại danh sách xe
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className="btn-secondary" onClick={reloadPage} disabled={reloading || submitting}>
+            {reloading ? "Đang tải lại..." : "Tải lại trang"}
+          </button>
+          <Link className="btn-secondary" to={`/vehicles${searchSuffix(params)}`}>
+            Quay lại danh sách xe
+          </Link>
+        </div>
       }
     >
       {pendingEmailVerification ? <Notice error>Hãy <Link className="underline" to="/verify-email">xác thực email</Link> trước khi gửi yêu cầu thuê hoặc vào luồng cọc.</Notice> : null}
@@ -1764,6 +1796,10 @@ export function ApiBookingDetailPage({ area = "user" }) {
   const [condition, setCondition] = useState("");
   const [licenseChecked, setLicenseChecked] = useState(false);
   const [maintenance, setMaintenance] = useState(false);
+  // NV5: a return flagged for maintenance locks the car at once; the trips it cannot serve are listed here.
+  const [returnImpact, setReturnImpact] = useState(null);
+  const returnImpactSeq = useRef(0);
+  const showReturnImpact = () => setReturnImpact(`impact-${++returnImpactSeq.current}`);
   const [fuelLevel, setFuelLevel] = useState("");
   const [odometerKm, setOdometerKm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1840,6 +1876,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
         ...(needsReadings && readings.payload.odometerKm !== null ? readings.payload : {}),
       });
       setNotice(next === "IN_PROGRESS" ? "Đã bàn giao xe thành công — đơn chuyển sang Đang thuê." : "Đã cập nhật trạng thái đơn.");
+      if (next === "RETURNED" && maintenance) showReturnImpact();
       setNext("");
       setReason("");
       setCancellationKind('');
@@ -1888,6 +1925,8 @@ export function ApiBookingDetailPage({ area = "user" }) {
   // RT-TABS: actions, branch notices and the return receipt stay beside the tabs, never inside one.
   const actionColumn = booking ? (
     <div className="space-y-4">
+      {returnImpact && isStaff ? <MaintenanceImpactPanel key={returnImpact} vehicleId={booking.vehicleId}
+        vehicleName={booking.vehicleName || "xe của đơn"} onClose={() => setReturnImpact(null)} /> : null}
       {isStaff && branchAssignmentsRequest.loading ? (
         <p role="status" className="panel text-sm text-slate-600">
           Đang tải phân công chi nhánh...
@@ -1913,7 +1952,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
           thao tác vận hành khả dụng.
         </Notice>
       ) : null}
-      {availableActions.includes('RETURNED') && booking.returnPolicy ? <ReturnReceipt key={`${booking.id}-${booking.version}`} booking={booking} records={detail.records || []} onSaved={request.reload} /> : null}
+      {availableActions.includes('RETURNED') && booking.returnPolicy ? <ReturnReceipt key={`${booking.id}-${booking.version}`} booking={booking} records={detail.records || []} onSaved={request.reload} onMaintenance={showReturnImpact} /> : null}
       {regularActions.length ? (
         <form
           className="panel h-fit space-y-4"
@@ -2093,6 +2132,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
                 </Notice>
               </div>
             ) : null}
+            <BookingConditionPanel key={`condition-${booking.id}`} booking={booking} role={currentUser?.role} onChanged={request.reload} />
             {area === "user" ? (
               <Tabs
                 label="Phần của đơn thuê"
@@ -2104,6 +2144,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
                     label: "Thông tin đơn thuê",
                     content: (
                       <>
+                        <VehicleSwap key={`swap-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
                         <ReturnPolicySummary policy={booking.returnPolicy} />
                         <ReturnAssessmentSummary assessment={booking.returnAssessment} settlement={booking.returnSettlement} />
                         <OtherPenalties key={`penalties-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedReturn={assignedBranchIds.has(booking.returnBranchId)} onSaved={request.reload} />
@@ -2212,7 +2253,12 @@ export function ApiBookingDetailPage({ area = "user" }) {
                     id: "route",
                     label: "Lộ trình chuyến đi",
                     hidden: !(currentUser?.role === "USER" && TRIP_ROUTE_STATUSES.includes(booking.status)),
-                    content: <TripRoutePanel key={`trip-${booking.id}`} bookingId={booking.id} />,
+                    content: (
+                      <div className="space-y-4">
+                        <TripPlanEntry booking={booking} />
+                        <TripRoutePanel key={`trip-${booking.id}`} bookingId={booking.id} />
+                      </div>
+                    ),
                   },
                 ]}
               />
@@ -2229,6 +2275,7 @@ export function ApiBookingDetailPage({ area = "user" }) {
                       label: "Tổng quan",
                       content: (
                         <div className="space-y-5">
+                          <VehicleSwap key={`swap-${booking.id}-${booking.version}`} booking={booking} role={currentUser?.role} assignedPickup={assignedBranchIds.has(booking.pickupBranchId)} onSaved={request.reload} />
                           <section className="panel">
                             <h2 className="mb-4 text-lg font-semibold">Thông tin thuê</h2>
                             <dl className="grid gap-4 text-sm sm:grid-cols-2">
@@ -2515,6 +2562,9 @@ export function ApiDocumentPage({ kind, area }) {
         ) : (
           kind === "contract" && isNumberedContract(doc) ? (
           <section className="panel mx-auto max-w-3xl">
+            {doc.revision > 1 ? (
+              <Notice>Hợp đồng phát hành lại (bản {doc.revision}): {doc.revisionReason}</Notice>
+            ) : null}
             <ContractDocument doc={doc} formatDate={formatValue}>
               <ReturnPolicySummary policy={doc.returnPolicy} />
             </ContractDocument>
@@ -2614,6 +2664,7 @@ export function ApiProfilePage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phoneChanged, setPhoneChanged] = useState(false);
   const profile = profileRequest.data || {};
   const license = licenseRequest.data;
   const schemeInitialized = useRef(false);
@@ -2647,25 +2698,37 @@ export function ApiProfilePage() {
     setError("");
     setMessage("");
     setBusy(true);
-    const form = new FormData(event.currentTarget);
+    const profileForm = event.currentTarget;
+    const form = new FormData(profileForm);
     try {
       const phone = String(form.get("phone") || "").trim().replace(/[\s-]/g, "");
       if (phone && !/^\+?[0-9]{7,15}$/.test(phone)) {
         setError("Số điện thoại cần 7–15 chữ số, có thể bắt đầu bằng +.");
         return;
       }
+      // NV2: changing the phone needs the current password; a name edit alone does not.
+      const currentPassword = String(form.get("currentPassword") || "");
+      const changesPhone = phone !== (profile.phone || "");
+      if (changesPhone && !currentPassword) {
+        setError("Nhập mật khẩu hiện tại để đổi số điện thoại.");
+        return;
+      }
       const updatedProfile = await updateProfile({
         fullName: String(form.get("fullName") || ""),
         phone,
+        ...(changesPhone ? { currentPassword } : {}),
         version: profile.version,
       });
       if (getStoredToken() !== token) return;
       refreshUser(updatedProfile);
+      setPhoneChanged(false);
       setMessage("Đã cập nhật hồ sơ.");
       profileRequest.reload();
     } catch (requestError) {
       if (getStoredToken() !== token) return;
       setError(getErrorMessage(requestError, "Không thể cập nhật hồ sơ."));
+      const passwordInput = profileForm.querySelector('[name="currentPassword"]');
+      if (passwordInput) passwordInput.value = "";
     } finally {
       writeInFlight.current = false;
       setBusy(false);
@@ -2787,9 +2850,11 @@ export function ApiProfilePage() {
                       defaultValue={profile.fullName || ""}
                     />
                   </Field>
-                  <Field label="Email">
-                    <input readOnly value={profile.email || ""} />
-                  </Field>
+                  <div className="text-sm">
+                    <p className="font-medium text-slate-700">Email</p>
+                    <p className="mt-1 break-words text-base" data-testid="profile-email">{profile.email || ""}</p>
+                    <p className="mt-1 text-slate-600">Email dùng để đăng nhập, không thay đổi được.</p>
+                  </div>
                   <Field label="Số điện thoại" hint="7–15 chữ số, có thể bắt đầu bằng +; chỉ kiểm tra định dạng, chưa xác minh sở hữu.">
                     <input
                       name="phone"
@@ -2798,8 +2863,12 @@ export function ApiProfilePage() {
                       pattern="[+0-9 -]*"
                       maxLength={20}
                       defaultValue={profile.phone || ""}
+                      onChange={(event) => setPhoneChanged(event.target.value.trim().replace(/[\s-]/g, "") !== (profile.phone || ""))}
                     />
                   </Field>
+                  {phoneChanged ? (
+                    <PasswordField label="Mật khẩu hiện tại (để đổi số điện thoại)" name="currentPassword" required maxLength={72} autoComplete="current-password" />
+                  ) : null}
                   <button className="btn" disabled={busy}>
                     Lưu hồ sơ
                   </button>
@@ -2893,7 +2962,7 @@ export function ApiProfilePage() {
             },
             {
               id: "security",
-              label: "Bảo mật",
+              label: "Đổi mật khẩu",
               content: (
                 <div className="max-w-2xl">
                 <form className="panel space-y-4" onSubmit={changePassword}>

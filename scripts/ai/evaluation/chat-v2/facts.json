@@ -122,6 +122,12 @@
         "chưa hỗ trợ gia hạn"
       ]
     },
+    "K-D07": {
+      "mustContain": ["Lập hành trình", "Lộ trình chuyến đi", "chi nhánh nhận", "chi nhánh trả", "danh mục gần tuyến"]
+    },
+    "K-D08": {
+      "mustContain": ["chưa có dữ liệu", "chưa thể liệt kê, đếm hay ước lượng", "ứng dụng bản đồ"]
+    },
     "K-E01": {
       "mustContain": [
         "24 giờ"
@@ -130,8 +136,9 @@
     "K-E02": {
       "mustContain": [
         "cọc giữ chỗ",
+        "hủy sát giờ qua nhân viên",
         "hoàn toàn bộ",
-        "0–100%"
+        "không hoàn phần cọc đã áp dụng"
       ]
     },
     "K-F01": {

@@ -22,7 +22,7 @@ export function ReturnAssessmentSummary({ assessment, preview = false, settlemen
   </section>;
 }
 
-export default function ReturnReceipt({ booking, records = [], onSaved }) {
+export default function ReturnReceipt({ booking, records = [], onSaved, onMaintenance }) {
   const [condition, setCondition] = useState('');
   const [fuel, setFuel] = useState('');
   const [odometer, setOdometer] = useState('');
@@ -78,6 +78,7 @@ export default function ReturnReceipt({ booking, records = [], onSaved }) {
           setSent(true); throw e;
         }
         setSent(true);
+        if (maintenance) onMaintenance?.();
         await readback();
       })}>Xác nhận đã nhận xe</button>}
     </>}
